@@ -1,0 +1,117 @@
+# BRIQUE
+
+BRIQUE is a statically typed programming language implemented in Rust. This
+repository is a Cargo monorepo containing the compiler, bytecode format,
+verifier and virtual machine.
+
+**Status: version 0.1.0 — "Foundation".** Only what is listed below exists. The
+rest of the [roadmap](#roadmap) (native backend, package manager, standard
+library, LSP, …) is planned, not implemented.
+
+## What works in 0.1.0
+
+* Types: `Int` (64-bit, checked arithmetic), `Bool`, `String`, `Unit`
+* `let` bindings with optional type annotation and local type inference
+* Arithmetic, comparison and logical operators (`&&`/`||` short-circuit)
+* `if` / `else if` / `else`, lexical scopes and shadowing
+* `print(...)`
+* Pipeline: lexer → Pratt parser → AST → type checker → typed HIR → bytecode →
+  verifier → VM
+* Compile-time diagnostics with line, column and source excerpt; parser error
+  recovery (several errors per run)
+* `.bbc` bytecode files (`brique compile`) that are decoded **and verified**
+  before they run
+* VM resource limits (instruction count, string size)
+
+Not yet implemented (reserved words are rejected with a clear message):
+mutable variables, loops, functions, collections, structs, traits, pattern
+matching, modules, async, floats and the other numeric types, string
+interpolation.
+
+## Build and run
+
+```sh
+cargo build --release
+./target/release/brique run examples/hello.bq
+```
+
+```bq
+let name: String = "BRIQUE";
+let answer: Int = 40 + 2;
+
+print(name);
+print(answer);
+
+if answer == 42 {
+    print("Language successfully executed");
+} else {
+    print("Unexpected result");
+}
+```
+
+## CLI
+
+| Command | Purpose |
+|---|---|
+| `brique run <file.bq \| file.bbc>` | compile if needed, verify, run |
+| `brique check <file.bq>` | parse and type-check only |
+| `brique compile <file.bq> [-o out.bbc]` | write verified bytecode |
+| `brique version` / `brique help` | |
+
+Exit codes: `0` ok · `1` compile error · `2` usage · `3` runtime error ·
+`4` I/O error · `5` invalid bytecode.
+
+`brique build` (native compilation), `new`, `test`, `fmt`, `clean`, `repl`,
+`add`, `remove` and `doc` from the specification are **not implemented yet**.
+
+## Quality checks
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+CI runs these on Linux, Windows and macOS (`.github/workflows/ci.yml`).
+
+## Layout
+
+```
+crates/
+  brique-diagnostics  spans, diagnostics, rendering
+  brique-ast          syntax tree
+  brique-lexer        tokens
+  brique-parser       Pratt parser with error recovery
+  brique-types        semantic types
+  brique-semantics    name resolution, type checking, typed HIR
+  brique-bytecode     instruction set, .bbc format, verifier
+  brique-vm           reference virtual machine
+  brique-compiler     driver: source -> verified bytecode
+  brique-cli          the `brique` executable
+docs/                 specification, architecture, bytecode
+examples/  tests/     sample programs and end-to-end fixtures
+```
+
+Crates from the master specification that have no code yet (`brique-ir`,
+`brique-codegen`, `brique-runtime`, `brique-stdlib`, `brique-formatter`,
+`brique-project`, `brique-package`, `brique-test`, `compiler/`, `stdlib/`,
+`editors/`, `benchmarks/`) are deliberately not created as empty shells; each is
+added in the milestone that needs it.
+
+## Roadmap
+
+0.1.0 Foundation ✅ · 0.2.0 control flow · 0.3.0 functions · 0.4.0 data types ·
+0.5.0 modules · 0.6.0 typed IR · 0.7.0 native (Cranelift) · 0.8.0 developer
+tools · 0.9.0 runtime & stdlib · 1.0.0 stable.
+
+## Documentation
+
+* [Language reference (0.1.0)](docs/specification/language-0.1.md)
+* [Grammar (EBNF)](docs/specification/grammar.ebnf)
+* [Architecture](docs/architecture/overview.md)
+* [Bytecode and VM](docs/runtime/bytecode.md)
+
+## License
+
+MIT (see `LICENSE-MIT`). The manifests declare `MIT OR Apache-2.0`; the
+`LICENSE-APACHE` text still has to be added to the repository.

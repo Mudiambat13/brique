@@ -1,0 +1,2 @@
+// runtime-error: remainder by zero
+print(5 % 0);

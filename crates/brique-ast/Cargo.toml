@@ -1,0 +1,13 @@
+[package]
+name = "brique-ast"
+description = "Abstract syntax tree for BRIQUE"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+brique-diagnostics.workspace = true

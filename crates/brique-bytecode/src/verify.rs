@@ -1,0 +1,348 @@
+//! Bytecode verifier.
+//!
+//! Establishes, for every function, before anything executes:
+//! * every instruction decodes and lies fully inside the code;
+//! * constant and local indices are in range, `PUSH_STRING` names a string;
+//! * jump targets are instruction boundaries inside the function;
+//! * the operand stack never underflows or exceeds [`MAX_STACK_DEPTH`] on any
+//!   path, and every join point is reached with one consistent depth;
+//! * execution cannot fall off the end of the code.
+//!
+//! It does **not** prove value types (an `ADD` on a `Bool`); the VM checks
+//! those dynamically and reports a runtime error instead of misbehaving.
+
+use std::fmt;
+
+use crate::{Const, Module, Op};
+
+/// Largest operand-stack depth the verifier accepts.
+pub const MAX_STACK_DEPTH: u32 = 1024;
+/// Largest number of local slots per function.
+pub const MAX_LOCALS: u32 = 65_536;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyError {
+    pub function: Option<String>,
+    pub offset: Option<usize>,
+    pub message: String,
+}
+
+impl fmt::Display for VerifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid bytecode")?;
+        if let Some(func) = &self.function {
+            write!(f, " in function `{func}`")?;
+        }
+        if let Some(o) = self.offset {
+            write!(f, " at offset {o}")?;
+        }
+        write!(f, ": {}", self.message)
+    }
+}
+
+impl std::error::Error for VerifyError {}
+
+/// A module that passed [`verify`]. The VM accepts nothing else.
+#[derive(Debug, Clone)]
+pub struct VerifiedModule(Module);
+
+impl VerifiedModule {
+    pub fn module(&self) -> &Module {
+        &self.0
+    }
+}
+
+fn module_err(message: impl Into<String>) -> VerifyError {
+    VerifyError {
+        function: None,
+        offset: None,
+        message: message.into(),
+    }
+}
+
+pub fn verify(module: Module) -> Result<VerifiedModule, VerifyError> {
+    let Some(entry) = module.functions.first() else {
+        return Err(module_err("module has no functions"));
+    };
+    if entry.arity != 0 {
+        return Err(module_err("the entry function must take no parameters"));
+    }
+    for f in &module.functions {
+        verify_function(&module, f).map_err(|(offset, message)| VerifyError {
+            function: Some(f.name.clone()),
+            offset,
+            message,
+        })?;
+    }
+    Ok(VerifiedModule(module))
+}
+
+type FnResult<T> = Result<T, (Option<usize>, String)>;
+
+fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
+    if f.local_count > MAX_LOCALS {
+        return Err((None, format!("too many locals ({})", f.local_count)));
+    }
+    if f.arity > f.local_count {
+        return Err((None, "arity exceeds local count".into()));
+    }
+    if f.code.is_empty() {
+        return Err((None, "function has no code".into()));
+    }
+    if u32::try_from(f.code.len()).is_err() {
+        return Err((None, "function code is too large".into()));
+    }
+    let mut prev = None;
+    for e in &f.lines {
+        if prev.is_some_and(|p| e.offset < p) {
+            return Err((None, "line table is not sorted".into()));
+        }
+        prev = Some(e.offset);
+    }
+
+    // Pass 1: decode linearly, validating operands and recording boundaries.
+    let mut ops: Vec<(usize, Op)> = Vec::new();
+    let mut is_start = vec![false; f.code.len()];
+    let mut pc = 0;
+    while pc < f.code.len() {
+        let op = Op::decode(&f.code, pc).map_err(|e| (Some(pc), e.to_string()))?;
+        match op {
+            Op::PushString(i) => match module.constants.get(i as usize) {
+                Some(Const::Str(_)) => {}
+                None => return Err((Some(pc), format!("constant index {i} out of range"))),
+            },
+            Op::LoadLocal(i) | Op::StoreLocal(i) if i >= f.local_count => {
+                return Err((Some(pc), format!("local index {i} out of range")));
+            }
+            _ => {}
+        }
+        is_start[pc] = true;
+        ops.push((pc, op));
+        pc += op.len();
+    }
+
+    // Pass 2: abstract interpretation of stack depth over all paths.
+    let index_of = |offset: usize| ops.binary_search_by_key(&offset, |(o, _)| *o).ok();
+    let mut depth_at: Vec<Option<u32>> = vec![None; ops.len()];
+    let mut work: Vec<(usize, u32)> = vec![(0, 0)];
+
+    while let Some((idx, depth)) = work.pop() {
+        match depth_at[idx] {
+            Some(seen) if seen == depth => continue,
+            Some(seen) => {
+                return Err((
+                    Some(ops[idx].0),
+                    format!("inconsistent stack depth at join point ({seen} vs {depth})"),
+                ));
+            }
+            None => depth_at[idx] = Some(depth),
+        }
+        let (offset, op) = ops[idx];
+        let (pops, pushes) = op.stack_effect();
+        if pops > depth {
+            return Err((Some(offset), "operand stack underflow".into()));
+        }
+        // The peak is reached mid-instruction only for DUP-like ops, where
+        // pushes >= pops, so checking the result depth suffices.
+        let after = depth - pops + pushes;
+        if after > MAX_STACK_DEPTH {
+            return Err((Some(offset), "operand stack too deep".into()));
+        }
+
+        let mut successors: Vec<usize> = Vec::with_capacity(2);
+        let falls_through = !matches!(op, Op::Jump(_) | Op::Halt);
+        if falls_through {
+            if idx + 1 >= ops.len() {
+                return Err((
+                    Some(offset),
+                    "execution can run past the end of the code".into(),
+                ));
+            }
+            successors.push(idx + 1);
+        }
+        if let Op::Jump(t) | Op::JumpIfFalse(t) | Op::JumpIfTrue(t) = op {
+            let target = t as usize;
+            match index_of(target).filter(|_| target < f.code.len() && is_start[target]) {
+                Some(i) => successors.push(i),
+                None => {
+                    return Err((
+                        Some(offset),
+                        format!("jump target {t} is not an instruction boundary"),
+                    ));
+                }
+            }
+        }
+        for s in successors {
+            work.push((s, after));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CodeBuilder, Function};
+
+    fn module_with(code: Vec<u8>, locals: u32, consts: Vec<Const>) -> Module {
+        Module {
+            constants: consts,
+            functions: vec![Function {
+                name: "main".into(),
+                arity: 0,
+                local_count: locals,
+                code,
+                lines: vec![],
+            }],
+        }
+    }
+
+    fn build(ops: &[Op]) -> Vec<u8> {
+        let mut b = CodeBuilder::new();
+        for op in ops {
+            b.emit(*op);
+        }
+        b.finish()
+    }
+
+    fn err(m: Module) -> String {
+        verify(m).expect_err("should be rejected").message
+    }
+
+    #[test]
+    fn accepts_simple_program() {
+        let code = build(&[Op::PushInt(1), Op::PushInt(2), Op::Add, Op::Print, Op::Halt]);
+        assert!(verify(module_with(code, 0, vec![])).is_ok());
+    }
+
+    #[test]
+    fn rejects_empty_module_and_bad_entry() {
+        assert!(err(Module::default()).contains("no functions"));
+        let mut m = module_with(build(&[Op::Halt]), 1, vec![]);
+        m.functions[0].arity = 1;
+        assert!(err(m).contains("no parameters"));
+    }
+
+    #[test]
+    fn rejects_empty_code() {
+        assert!(err(module_with(vec![], 0, vec![])).contains("no code"));
+    }
+
+    #[test]
+    fn rejects_unknown_opcode_and_truncation() {
+        assert!(err(module_with(vec![0xEE], 0, vec![])).contains("unknown opcode"));
+        assert!(err(module_with(vec![0x01, 1, 2], 0, vec![])).contains("truncated"));
+    }
+
+    #[test]
+    fn rejects_stack_underflow() {
+        let code = build(&[Op::Add, Op::Halt]);
+        assert!(err(module_with(code, 0, vec![])).contains("underflow"));
+        let code = build(&[Op::Pop, Op::Halt]);
+        assert!(err(module_with(code, 0, vec![])).contains("underflow"));
+    }
+
+    #[test]
+    fn rejects_falling_off_the_end() {
+        let code = build(&[Op::PushInt(1), Op::Pop]);
+        assert!(err(module_with(code, 0, vec![])).contains("past the end"));
+    }
+
+    #[test]
+    fn rejects_bad_indices() {
+        let code = build(&[Op::PushString(0), Op::Halt]);
+        assert!(err(module_with(code, 0, vec![])).contains("constant index"));
+        let code = build(&[Op::LoadLocal(0), Op::Halt]);
+        assert!(err(module_with(code, 0, vec![])).contains("local index"));
+        let code = build(&[Op::PushInt(1), Op::StoreLocal(5), Op::Halt]);
+        assert!(err(module_with(code, 2, vec![])).contains("local index"));
+    }
+
+    #[test]
+    fn rejects_jump_into_operand_bytes_and_out_of_range() {
+        // PUSH_INT occupies offsets 0..9; offset 3 is inside its operand.
+        let code = build(&[Op::PushInt(0), Op::Jump(3), Op::Halt]);
+        assert!(err(module_with(code, 0, vec![])).contains("not an instruction boundary"));
+        let code = build(&[Op::Jump(9999), Op::Halt]);
+        assert!(err(module_with(code, 0, vec![])).contains("not an instruction boundary"));
+    }
+
+    #[test]
+    fn rejects_inconsistent_join_depth() {
+        // if-like diamond where one arm leaves an extra value on the stack
+        let mut b = CodeBuilder::new();
+        b.emit(Op::PushBool(true));
+        let jf = b.emit(Op::JumpIfFalse(0));
+        b.emit(Op::PushInt(1)); // leaves +1 on this arm
+        let end = b.here();
+        b.emit(Op::Halt);
+        b.patch_jump(jf, end);
+        assert!(err(module_with(b.finish(), 0, vec![])).contains("inconsistent stack depth"));
+    }
+
+    #[test]
+    fn rejects_unbounded_stack_growth_via_loop() {
+        // loop: push; jump loop — depth differs on each visit of the join point
+        let mut b = CodeBuilder::new();
+        let top = b.here();
+        b.emit(Op::PushInt(1));
+        let j = b.emit(Op::Jump(0));
+        b.patch_jump(j, top);
+        assert!(err(module_with(b.finish(), 0, vec![])).contains("inconsistent stack depth"));
+    }
+
+    #[test]
+    fn rejects_overly_deep_stack() {
+        let mut ops = vec![Op::PushInt(0); MAX_STACK_DEPTH as usize + 1];
+        ops.push(Op::Halt);
+        assert!(err(module_with(build(&ops), 0, vec![])).contains("too deep"));
+        let mut ops = vec![Op::PushInt(0); MAX_STACK_DEPTH as usize];
+        ops.push(Op::Halt);
+        assert!(verify(module_with(build(&ops), 0, vec![])).is_ok());
+    }
+
+    #[test]
+    fn accepts_short_circuit_shape() {
+        // a && b:  a; DUP; JIF end; POP; b; end:
+        let mut b = CodeBuilder::new();
+        b.emit(Op::PushBool(true));
+        b.emit(Op::Dup);
+        let jf = b.emit(Op::JumpIfFalse(0));
+        b.emit(Op::Pop);
+        b.emit(Op::PushBool(false));
+        let end = b.here();
+        b.emit(Op::Print);
+        b.emit(Op::Halt);
+        b.patch_jump(jf, end);
+        assert!(verify(module_with(b.finish(), 0, vec![])).is_ok());
+    }
+
+    #[test]
+    fn rejects_too_many_locals_and_unsorted_lines() {
+        let m = module_with(build(&[Op::Halt]), MAX_LOCALS + 1, vec![]);
+        assert!(err(m).contains("too many locals"));
+        let mut m = module_with(build(&[Op::Halt]), 0, vec![]);
+        m.functions[0].lines = vec![
+            crate::LineEntry { offset: 5, line: 1 },
+            crate::LineEntry { offset: 1, line: 2 },
+        ];
+        assert!(err(m).contains("not sorted"));
+    }
+
+    #[test]
+    fn random_byte_soup_never_panics() {
+        // Deterministic xorshift so the test is reproducible.
+        let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        for _ in 0..5_000 {
+            let len = (next() % 40) as usize + 1;
+            let code: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+            let _ = verify(module_with(code, 3, vec![Const::Str("a".into())]));
+        }
+    }
+}

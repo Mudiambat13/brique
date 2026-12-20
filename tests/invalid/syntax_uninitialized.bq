@@ -1,0 +1,2 @@
+// error: variables must be initialized
+let x: Int;

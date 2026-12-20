@@ -1,0 +1,667 @@
+//! Recursive-descent statement parser with a Pratt expression parser.
+//!
+//! Errors are collected, not thrown: after a bad statement the parser skips to
+//! a synchronisation point and keeps going, so one run reports many problems.
+
+use brique_ast::*;
+use brique_diagnostics::{Diagnostic, Span};
+use brique_lexer::{lex, Token, TokenKind};
+
+/// Maximum syntactic nesting (blocks, parentheses, operator chains). Bounds the
+/// recursion depth of every later phase, so hostile input cannot overflow the
+/// stack.
+pub const MAX_NESTING: usize = 256;
+
+/// After this many diagnostics the parser gives up: later errors are almost
+/// always cascades, and unbounded output helps nobody.
+pub const MAX_ERRORS: usize = 100;
+
+/// Parse `source`. The program is only meaningful when no diagnostics are returned.
+pub fn parse(source: &str) -> (Program, Vec<Diagnostic>) {
+    let (tokens, diags) = lex(source);
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        diags,
+        depth: 0,
+    };
+    let mut stmts = Vec::new();
+    while !p.at(&TokenKind::Eof) && !p.too_many_errors() {
+        let before = p.pos;
+        match p.stmt() {
+            Ok(s) => stmts.push(s),
+            Err(()) => p.recover(before),
+        }
+    }
+    p.diags.truncate(MAX_ERRORS + 1);
+    if p.diags.len() > MAX_ERRORS {
+        let span = p.cur().span;
+        p.diags.push(Diagnostic::error(
+            format!("too many errors; stopped parsing after {MAX_ERRORS}"),
+            span,
+        ));
+    }
+    (Program { stmts }, p.diags)
+}
+
+type PResult<T> = Result<T, ()>;
+
+struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+    diags: Vec<Diagnostic>,
+    depth: usize,
+}
+
+fn same_variant(a: &TokenKind, b: &TokenKind) -> bool {
+    std::mem::discriminant(a) == std::mem::discriminant(b)
+}
+
+impl Parser {
+    fn cur(&self) -> &Token {
+        &self.tokens[self.pos.min(self.tokens.len() - 1)]
+    }
+
+    fn at(&self, k: &TokenKind) -> bool {
+        same_variant(&self.cur().kind, k)
+    }
+
+    fn advance(&mut self) -> Token {
+        let t = self.cur().clone();
+        if self.pos < self.tokens.len() - 1 {
+            self.pos += 1;
+        }
+        t
+    }
+
+    fn too_many_errors(&self) -> bool {
+        self.diags.len() > MAX_ERRORS
+    }
+
+    fn prev_end(&self) -> usize {
+        if self.pos == 0 {
+            0
+        } else {
+            self.tokens[self.pos - 1].span.end
+        }
+    }
+
+    fn err<T>(&mut self, d: Diagnostic) -> PResult<T> {
+        self.diags.push(d);
+        Err(())
+    }
+
+    fn expect(&mut self, kind: TokenKind, context: &str) -> PResult<Token> {
+        if self.at(&kind) {
+            Ok(self.advance())
+        } else {
+            let found = self.cur().clone();
+            let msg = format!(
+                "expected {}{}, found {}",
+                kind.describe(),
+                context,
+                found.kind.describe()
+            );
+            self.err(Diagnostic::error(msg, found.span))
+        }
+    }
+
+    /// A missing `;` is reported just after the previous token, where the
+    /// programmer forgot it, rather than at whatever follows.
+    fn expect_semi(&mut self, context: &str) -> PResult<()> {
+        if self.at(&TokenKind::Semi) {
+            self.advance();
+            Ok(())
+        } else {
+            let found = self.cur().kind.describe();
+            let at = self.prev_end();
+            self.err(Diagnostic::error(
+                format!("expected `;`{context}, found {found}"),
+                Span::new(at, at),
+            ))
+        }
+    }
+
+    /// Skip tokens until a likely statement boundary.
+    fn recover(&mut self, stmt_start: usize) {
+        if self.pos == stmt_start && !self.at(&TokenKind::Eof) {
+            self.advance(); // guarantee progress
+        }
+        loop {
+            match self.cur().kind {
+                TokenKind::Eof | TokenKind::RBrace => return,
+                TokenKind::Semi => {
+                    self.advance();
+                    return;
+                }
+                TokenKind::Let | TokenKind::If => return,
+                _ => {
+                    self.advance();
+                }
+            }
+        }
+    }
+
+    fn enter(&mut self) -> PResult<()> {
+        self.depth += 1;
+        if self.depth > MAX_NESTING {
+            let span = self.cur().span;
+            return self.err(Diagnostic::error(
+                format!("code is nested too deeply (limit is {MAX_NESTING})"),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
+    // ---- statements -------------------------------------------------------
+
+    fn stmt(&mut self) -> PResult<Stmt> {
+        match &self.cur().kind {
+            TokenKind::Let => self.let_stmt(),
+            TokenKind::If => self.if_stmt(),
+            TokenKind::Reserved(w) => {
+                let (w, span) = (w.clone(), self.cur().span);
+                self.err(
+                    Diagnostic::error(format!("`{w}` is reserved but not implemented yet"), span)
+                        .with_note("this word is reserved for a future version of BRIQUE"),
+                )
+            }
+            TokenKind::RBrace => {
+                let span = self.cur().span;
+                self.err(Diagnostic::error("unmatched `}`", span))
+            }
+            _ => {
+                let e = self.expr()?;
+                let start = e.span.start;
+                self.expect_semi(" after expression")?;
+                Ok(Stmt {
+                    span: Span::new(start, self.prev_end()),
+                    kind: StmtKind::Expr(e),
+                })
+            }
+        }
+    }
+
+    fn let_stmt(&mut self) -> PResult<Stmt> {
+        let start = self.advance().span.start; // `let`
+        let name = self.ident("after `let`")?;
+        let ty = if self.at(&TokenKind::Colon) {
+            self.advance();
+            Some(self.type_ref()?)
+        } else {
+            None
+        };
+        self.expect(TokenKind::Assign, " (variables must be initialized)")?;
+        let init = self.expr()?;
+        self.expect_semi(" after variable declaration")?;
+        Ok(Stmt {
+            span: Span::new(start, self.prev_end()),
+            kind: StmtKind::Let { name, ty, init },
+        })
+    }
+
+    fn ident(&mut self, context: &str) -> PResult<Ident> {
+        if let TokenKind::Ident(n) = &self.cur().kind {
+            let id = Ident {
+                name: n.clone(),
+                span: self.cur().span,
+            };
+            self.advance();
+            Ok(id)
+        } else {
+            let found = self.cur().clone();
+            let msg = format!(
+                "expected identifier {context}, found {}",
+                found.kind.describe()
+            );
+            self.err(Diagnostic::error(msg, found.span))
+        }
+    }
+
+    fn type_ref(&mut self) -> PResult<TypeRef> {
+        let id = self.ident("as a type name")?;
+        Ok(TypeRef {
+            name: id.name,
+            span: id.span,
+        })
+    }
+
+    fn block(&mut self) -> PResult<Block> {
+        let open = self.expect(TokenKind::LBrace, "")?;
+        self.enter()?;
+        let mut stmts = Vec::new();
+        while !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Eof) && !self.too_many_errors() {
+            let before = self.pos;
+            match self.stmt() {
+                Ok(s) => stmts.push(s),
+                Err(()) => self.recover(before),
+            }
+        }
+        self.leave();
+        if !self.at(&TokenKind::RBrace) {
+            let span = self.cur().span;
+            return self.err(
+                Diagnostic::error("expected `}` to close this block, found end of file", span)
+                    .with_note(format!(
+                        "the block opened at byte offset {}",
+                        open.span.start
+                    )),
+            );
+        }
+        let close = self.advance();
+        Ok(Block {
+            stmts,
+            span: Span::new(open.span.start, close.span.end),
+        })
+    }
+
+    fn if_stmt(&mut self) -> PResult<Stmt> {
+        let start = self.advance().span.start; // `if`
+        self.enter()?;
+        let cond = self.expr()?;
+        let then_block = self.block()?;
+        let else_branch = if self.at(&TokenKind::Else) {
+            self.advance();
+            if self.at(&TokenKind::If) {
+                Some(Else::If(Box::new(self.if_stmt()?)))
+            } else {
+                Some(Else::Block(self.block()?))
+            }
+        } else {
+            None
+        };
+        self.leave();
+        Ok(Stmt {
+            span: Span::new(start, self.prev_end()),
+            kind: StmtKind::If {
+                cond,
+                then_block,
+                else_branch,
+            },
+        })
+    }
+
+    // ---- expressions (Pratt) ---------------------------------------------
+
+    fn expr(&mut self) -> PResult<Expr> {
+        self.expr_bp(0)
+    }
+
+    /// Binding powers: higher binds tighter; all binary operators are left-associative.
+    fn infix_bp(kind: &TokenKind) -> Option<(BinaryOp, u8, u8)> {
+        Some(match kind {
+            TokenKind::PipePipe => (BinaryOp::Or, 1, 2),
+            TokenKind::AmpAmp => (BinaryOp::And, 3, 4),
+            TokenKind::EqEq => (BinaryOp::Eq, 5, 6),
+            TokenKind::BangEq => (BinaryOp::Ne, 5, 6),
+            TokenKind::Lt => (BinaryOp::Lt, 7, 8),
+            TokenKind::Le => (BinaryOp::Le, 7, 8),
+            TokenKind::Gt => (BinaryOp::Gt, 7, 8),
+            TokenKind::Ge => (BinaryOp::Ge, 7, 8),
+            TokenKind::Plus => (BinaryOp::Add, 9, 10),
+            TokenKind::Minus => (BinaryOp::Sub, 9, 10),
+            TokenKind::Star => (BinaryOp::Mul, 11, 12),
+            TokenKind::Slash => (BinaryOp::Div, 11, 12),
+            TokenKind::Percent => (BinaryOp::Rem, 11, 12),
+            _ => return None,
+        })
+    }
+
+    const PREFIX_BP: u8 = 13;
+
+    fn expr_bp(&mut self, min_bp: u8) -> PResult<Expr> {
+        self.enter()?;
+        let result = self.expr_bp_inner(min_bp);
+        self.leave();
+        result
+    }
+
+    fn expr_bp_inner(&mut self, min_bp: u8) -> PResult<Expr> {
+        let mut lhs = self.prefix()?;
+        // Each loop iteration deepens the left-leaning tree, so count it
+        // against the nesting budget too.
+        let mut chain = 0usize;
+        while let Some((op, l_bp, r_bp)) = Self::infix_bp(&self.cur().kind) {
+            if l_bp < min_bp {
+                break;
+            }
+            chain += 1;
+            if self.depth + chain > MAX_NESTING {
+                let span = self.cur().span;
+                return self.err(Diagnostic::error(
+                    format!("expression is too long or deeply nested (limit is {MAX_NESTING})"),
+                    span,
+                ));
+            }
+            self.advance();
+            let rhs = self.expr_bp(r_bp)?;
+            let span = lhs.span.merge(rhs.span);
+            lhs = Expr {
+                kind: ExprKind::Binary {
+                    op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                },
+                span,
+            };
+        }
+        Ok(lhs)
+    }
+
+    fn prefix(&mut self) -> PResult<Expr> {
+        let tok = self.cur().clone();
+        match tok.kind {
+            TokenKind::Int(n) => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Int(n),
+                    span: tok.span,
+                })
+            }
+            TokenKind::Str(s) => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Str(s),
+                    span: tok.span,
+                })
+            }
+            TokenKind::True | TokenKind::False => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Bool(tok.kind == TokenKind::True),
+                    span: tok.span,
+                })
+            }
+            TokenKind::Ident(name) => {
+                self.advance();
+                if self.at(&TokenKind::LParen) {
+                    self.call(Ident {
+                        name,
+                        span: tok.span,
+                    })
+                } else {
+                    Ok(Expr {
+                        kind: ExprKind::Ident(name),
+                        span: tok.span,
+                    })
+                }
+            }
+            TokenKind::LParen => {
+                self.advance();
+                let inner = self.expr()?;
+                self.expect(TokenKind::RParen, " to close this parenthesis")?;
+                Ok(inner)
+            }
+            TokenKind::Minus | TokenKind::Bang => {
+                self.advance();
+                let op = if tok.kind == TokenKind::Minus {
+                    UnaryOp::Neg
+                } else {
+                    UnaryOp::Not
+                };
+                let operand = self.expr_bp(Self::PREFIX_BP)?;
+                let span = tok.span.merge(operand.span);
+                Ok(Expr {
+                    kind: ExprKind::Unary {
+                        op,
+                        operand: Box::new(operand),
+                    },
+                    span,
+                })
+            }
+            TokenKind::Reserved(w) => self.err(Diagnostic::error(
+                format!("`{w}` is reserved but not implemented yet"),
+                tok.span,
+            )),
+            other => self.err(Diagnostic::error(
+                format!("expected expression, found {}", other.describe()),
+                tok.span,
+            )),
+        }
+    }
+
+    fn call(&mut self, callee: Ident) -> PResult<Expr> {
+        self.expect(TokenKind::LParen, "")?;
+        let mut args = Vec::new();
+        if !self.at(&TokenKind::RParen) {
+            loop {
+                args.push(self.expr()?);
+                if self.at(&TokenKind::Comma) {
+                    self.advance();
+                    if self.at(&TokenKind::RParen) {
+                        break; // trailing comma
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+        let close = self.expect(TokenKind::RParen, " to close this call")?;
+        let span = callee.span.merge(close.span);
+        Ok(Expr {
+            kind: ExprKind::Call { callee, args },
+            span,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ok(src: &str) -> Program {
+        let (p, d) = parse(src);
+        assert!(d.is_empty(), "unexpected diagnostics: {d:?}");
+        p
+    }
+
+    fn errs(src: &str) -> Vec<String> {
+        parse(src).1.into_iter().map(|d| d.message).collect()
+    }
+
+    /// S-expression rendering to assert precedence/associativity.
+    fn sexp(e: &Expr) -> String {
+        match &e.kind {
+            ExprKind::Int(n) => n.to_string(),
+            ExprKind::Bool(b) => b.to_string(),
+            ExprKind::Str(s) => format!("{s:?}"),
+            ExprKind::Ident(n) => n.clone(),
+            ExprKind::Unary { op, operand } => format!("({} {})", op.symbol(), sexp(operand)),
+            ExprKind::Binary { op, lhs, rhs } => {
+                format!("({} {} {})", op.symbol(), sexp(lhs), sexp(rhs))
+            }
+            ExprKind::Call { callee, args } => {
+                let a: Vec<_> = args.iter().map(sexp).collect();
+                format!("{}({})", callee.name, a.join(", "))
+            }
+        }
+    }
+
+    fn expr_of(src: &str) -> String {
+        let p = ok(&format!("{src};"));
+        match &p.stmts[0].kind {
+            StmtKind::Expr(e) => sexp(e),
+            other => panic!("not an expression statement: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn precedence_and_associativity() {
+        assert_eq!(expr_of("1 + 2 * 3"), "(+ 1 (* 2 3))");
+        assert_eq!(expr_of("1 - 2 - 3"), "(- (- 1 2) 3)");
+        assert_eq!(expr_of("(1 + 2) * 3"), "(* (+ 1 2) 3)");
+        assert_eq!(expr_of("a || b && c"), "(|| a (&& b c))");
+        assert_eq!(expr_of("a == b < c"), "(== a (< b c))");
+        assert_eq!(expr_of("1 + 2 < 3 + 4"), "(< (+ 1 2) (+ 3 4))");
+        assert_eq!(expr_of("-a * b"), "(* (- a) b)");
+        assert_eq!(expr_of("!a && b"), "(&& (! a) b)");
+        assert_eq!(expr_of("- -1"), "(- (- 1))");
+        assert_eq!(expr_of("10 % 3 * 2"), "(* (% 10 3) 2)");
+    }
+
+    #[test]
+    fn calls() {
+        assert_eq!(expr_of("print(1 + 2)"), "print((+ 1 2))");
+        assert_eq!(expr_of("f()"), "f()");
+        assert_eq!(expr_of("f(1, 2,)"), "f(1, 2)");
+    }
+
+    #[test]
+    fn let_with_and_without_annotation() {
+        let p = ok("let a: Int = 1; let b = true;");
+        assert!(matches!(
+            &p.stmts[0].kind,
+            StmtKind::Let { ty: Some(t), .. } if t.name == "Int"
+        ));
+        assert!(matches!(&p.stmts[1].kind, StmtKind::Let { ty: None, .. }));
+    }
+
+    #[test]
+    fn if_else_chain() {
+        let p = ok("if a { x; } else if b { y; } else { z; }");
+        let StmtKind::If { else_branch, .. } = &p.stmts[0].kind else {
+            panic!()
+        };
+        let Some(Else::If(inner)) = else_branch else {
+            panic!("expected else-if")
+        };
+        assert!(matches!(
+            &inner.kind,
+            StmtKind::If {
+                else_branch: Some(Else::Block(_)),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn spans_cover_statements() {
+        let src = "let x = 1;";
+        let p = ok(src);
+        assert_eq!(p.stmts[0].span, Span::new(0, src.len()));
+    }
+
+    #[test]
+    fn missing_semicolon_points_after_previous_token() {
+        let src = "let x = 1\nprint(x);";
+        let (_, d) = parse(src);
+        assert_eq!(d.len(), 1);
+        assert!(d[0].message.contains("expected `;`"));
+        assert_eq!(d[0].span.start, 9); // right after the `1`
+    }
+
+    #[test]
+    fn uninitialized_let_is_rejected() {
+        let e = errs("let x: Int;");
+        assert!(e[0].contains("expected `=`"), "{e:?}");
+        assert!(e[0].contains("must be initialized"));
+    }
+
+    #[test]
+    fn reports_expected_expression() {
+        let e = errs("let x = ;");
+        assert!(e[0].contains("expected expression, found `;`"), "{e:?}");
+    }
+
+    #[test]
+    fn reserved_words_get_a_clear_error() {
+        let e = errs("while true { }");
+        assert!(e[0].contains("`while` is reserved"), "{e:?}");
+        let e = errs("let x = fn;");
+        assert!(e[0].contains("`fn` is reserved"), "{e:?}");
+    }
+
+    #[test]
+    fn recovers_and_reports_multiple_errors() {
+        let (p, d) = parse("let = 1;\nlet ok = 2;\nlet y = ;\nlet z = 3;");
+        assert_eq!(d.len(), 2, "{d:?}");
+        // the valid statements still parse
+        assert_eq!(p.stmts.len(), 2);
+    }
+
+    #[test]
+    fn recovery_inside_blocks() {
+        let (p, d) = parse("if true { let = 1; let a = 2; }\nlet b = 3;");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(p.stmts.len(), 2);
+    }
+
+    #[test]
+    fn unclosed_block_and_paren() {
+        assert!(errs("if true { let a = 1;")[0].contains("expected `}`"));
+        assert!(errs("print((1 + 2);")[0].contains("expected `)`"));
+        assert!(errs("print(1;")[0].contains("expected `)`"));
+    }
+
+    #[test]
+    fn stray_closing_brace() {
+        assert!(errs("}")[0].contains("unmatched `}`"));
+    }
+
+    #[test]
+    fn lexer_errors_are_included() {
+        let e = errs("let s = \"abc;");
+        assert!(e.iter().any(|m| m.contains("unterminated string")));
+    }
+
+    #[test]
+    fn terminates_on_garbage() {
+        for src in [
+            "",
+            ")",
+            "(((",
+            "let let let",
+            "} } }",
+            "if if if",
+            ";;;;",
+            "else",
+        ] {
+            let _ = parse(src);
+        }
+    }
+
+    #[test]
+    fn deep_nesting_is_rejected_not_overflowed() {
+        let src = format!("{}1{};", "(".repeat(10_000), ")".repeat(10_000));
+        assert!(errs(&src)[0].contains("nested too deeply"));
+
+        let src = format!("let x = {};", vec!["1"; 10_000].join(" + "));
+        assert!(errs(&src)[0].contains("too long or deeply nested"));
+
+        let src = format!("{}{}", "if true {".repeat(5_000), "}".repeat(5_000));
+        assert!(errs(&src)[0].contains("nested too deeply"));
+    }
+
+    #[test]
+    fn error_count_is_capped() {
+        let src = "let = 1;\n".repeat(10_000);
+        let (_, d) = parse(&src);
+        assert!(d.len() <= MAX_ERRORS + 2, "{} diagnostics", d.len());
+        assert!(d.last().unwrap().message.contains("too many errors"));
+
+        // Hostile nesting must not produce one error per nesting level.
+        let (_, d) = parse(&"if true {".repeat(20_000));
+        assert!(d.len() <= MAX_ERRORS + 2, "{} diagnostics", d.len());
+    }
+
+    #[test]
+    fn moderately_long_chains_are_fine() {
+        let src = format!("let x = {};", vec!["1"; 200].join(" + "));
+        ok(&src);
+    }
+
+    #[test]
+    fn never_panics_on_prefixes() {
+        let src = "let a: Int = 1 + 2 * (3 - 4);\nif a >= 1 && !false { print(\"x\"); } else if a { } else { }";
+        for end in 0..=src.len() {
+            if src.is_char_boundary(end) {
+                let _ = parse(&src[..end]);
+            }
+        }
+    }
+}

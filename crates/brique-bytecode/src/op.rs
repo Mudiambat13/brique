@@ -1,0 +1,357 @@
+//! Instruction set and its byte encoding.
+//!
+//! Encoding: one opcode byte followed by little-endian operands.
+//! Jump operands are absolute byte offsets within the function's code.
+
+use std::fmt;
+
+pub mod opcode {
+    pub const PUSH_INT: u8 = 0x01;
+    pub const PUSH_BOOL: u8 = 0x02;
+    pub const PUSH_STRING: u8 = 0x03;
+    pub const LOAD_LOCAL: u8 = 0x10;
+    pub const STORE_LOCAL: u8 = 0x11;
+    pub const DUP: u8 = 0x12;
+    pub const POP: u8 = 0x13;
+    pub const ADD: u8 = 0x20;
+    pub const SUB: u8 = 0x21;
+    pub const MUL: u8 = 0x22;
+    pub const DIV: u8 = 0x23;
+    pub const REM: u8 = 0x24;
+    pub const NEG: u8 = 0x25;
+    pub const CONCAT: u8 = 0x26;
+    pub const EQ: u8 = 0x30;
+    pub const NE: u8 = 0x31;
+    pub const LT: u8 = 0x32;
+    pub const LE: u8 = 0x33;
+    pub const GT: u8 = 0x34;
+    pub const GE: u8 = 0x35;
+    pub const NOT: u8 = 0x36;
+    pub const JUMP: u8 = 0x40;
+    pub const JUMP_IF_FALSE: u8 = 0x41;
+    pub const JUMP_IF_TRUE: u8 = 0x42;
+    pub const PRINT: u8 = 0x50;
+    pub const HALT: u8 = 0xFF;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    PushInt(i64),
+    PushBool(bool),
+    /// Operand: constant-pool index of a string.
+    PushString(u32),
+    LoadLocal(u32),
+    StoreLocal(u32),
+    Dup,
+    Pop,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Neg,
+    /// String concatenation.
+    Concat,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Not,
+    Jump(u32),
+    /// Pops a `Bool`; jumps when it is false.
+    JumpIfFalse(u32),
+    /// Pops a `Bool`; jumps when it is true.
+    JumpIfTrue(u32),
+    /// Pops a value and writes it, followed by a newline, to the output.
+    Print,
+    Halt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodeOpError {
+    UnknownOpcode(u8),
+    Truncated,
+    BadBool(u8),
+}
+
+impl fmt::Display for DecodeOpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DecodeOpError::UnknownOpcode(b) => write!(f, "unknown opcode 0x{b:02X}"),
+            DecodeOpError::Truncated => write!(f, "instruction operand is truncated"),
+            DecodeOpError::BadBool(b) => write!(f, "invalid boolean operand {b}"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeOpError {}
+
+fn u32_at(code: &[u8], at: usize) -> Result<u32, DecodeOpError> {
+    let bytes = code
+        .get(at..at.checked_add(4).ok_or(DecodeOpError::Truncated)?)
+        .ok_or(DecodeOpError::Truncated)?;
+    Ok(u32::from_le_bytes(bytes.try_into().expect("slice of 4")))
+}
+
+impl Op {
+    /// Encoded size in bytes.
+    pub fn len(&self) -> usize {
+        match self {
+            Op::PushInt(_) => 9,
+            Op::PushBool(_) => 2,
+            Op::PushString(_)
+            | Op::LoadLocal(_)
+            | Op::StoreLocal(_)
+            | Op::Jump(_)
+            | Op::JumpIfFalse(_)
+            | Op::JumpIfTrue(_) => 5,
+            _ => 1,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        use opcode::*;
+        let simple = |out: &mut Vec<u8>, b: u8| out.push(b);
+        let with_u32 = |out: &mut Vec<u8>, b: u8, v: u32| {
+            out.push(b);
+            out.extend_from_slice(&v.to_le_bytes());
+        };
+        match *self {
+            Op::PushInt(v) => {
+                out.push(PUSH_INT);
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            Op::PushBool(v) => {
+                out.push(PUSH_BOOL);
+                out.push(u8::from(v));
+            }
+            Op::PushString(i) => with_u32(out, PUSH_STRING, i),
+            Op::LoadLocal(i) => with_u32(out, LOAD_LOCAL, i),
+            Op::StoreLocal(i) => with_u32(out, STORE_LOCAL, i),
+            Op::Jump(t) => with_u32(out, JUMP, t),
+            Op::JumpIfFalse(t) => with_u32(out, JUMP_IF_FALSE, t),
+            Op::JumpIfTrue(t) => with_u32(out, JUMP_IF_TRUE, t),
+            Op::Dup => simple(out, DUP),
+            Op::Pop => simple(out, POP),
+            Op::Add => simple(out, ADD),
+            Op::Sub => simple(out, SUB),
+            Op::Mul => simple(out, MUL),
+            Op::Div => simple(out, DIV),
+            Op::Rem => simple(out, REM),
+            Op::Neg => simple(out, NEG),
+            Op::Concat => simple(out, CONCAT),
+            Op::Eq => simple(out, EQ),
+            Op::Ne => simple(out, NE),
+            Op::Lt => simple(out, LT),
+            Op::Le => simple(out, LE),
+            Op::Gt => simple(out, GT),
+            Op::Ge => simple(out, GE),
+            Op::Not => simple(out, NOT),
+            Op::Print => simple(out, PRINT),
+            Op::Halt => simple(out, HALT),
+        }
+    }
+
+    /// Decode the instruction at `pc`. Never panics on malformed input.
+    pub fn decode(code: &[u8], pc: usize) -> Result<Op, DecodeOpError> {
+        use opcode::*;
+        let b = *code.get(pc).ok_or(DecodeOpError::Truncated)?;
+        Ok(match b {
+            PUSH_INT => {
+                let s = code.get(pc + 1..pc + 9).ok_or(DecodeOpError::Truncated)?;
+                Op::PushInt(i64::from_le_bytes(s.try_into().expect("slice of 8")))
+            }
+            PUSH_BOOL => match *code.get(pc + 1).ok_or(DecodeOpError::Truncated)? {
+                0 => Op::PushBool(false),
+                1 => Op::PushBool(true),
+                other => return Err(DecodeOpError::BadBool(other)),
+            },
+            PUSH_STRING => Op::PushString(u32_at(code, pc + 1)?),
+            LOAD_LOCAL => Op::LoadLocal(u32_at(code, pc + 1)?),
+            STORE_LOCAL => Op::StoreLocal(u32_at(code, pc + 1)?),
+            JUMP => Op::Jump(u32_at(code, pc + 1)?),
+            JUMP_IF_FALSE => Op::JumpIfFalse(u32_at(code, pc + 1)?),
+            JUMP_IF_TRUE => Op::JumpIfTrue(u32_at(code, pc + 1)?),
+            DUP => Op::Dup,
+            POP => Op::Pop,
+            ADD => Op::Add,
+            SUB => Op::Sub,
+            MUL => Op::Mul,
+            DIV => Op::Div,
+            REM => Op::Rem,
+            NEG => Op::Neg,
+            CONCAT => Op::Concat,
+            EQ => Op::Eq,
+            NE => Op::Ne,
+            LT => Op::Lt,
+            LE => Op::Le,
+            GT => Op::Gt,
+            GE => Op::Ge,
+            NOT => Op::Not,
+            PRINT => Op::Print,
+            HALT => Op::Halt,
+            other => return Err(DecodeOpError::UnknownOpcode(other)),
+        })
+    }
+
+    /// `(values popped, values pushed)`.
+    pub fn stack_effect(&self) -> (u32, u32) {
+        match self {
+            Op::PushInt(_) | Op::PushBool(_) | Op::PushString(_) | Op::LoadLocal(_) => (0, 1),
+            Op::StoreLocal(_) | Op::Pop | Op::Print => (1, 0),
+            Op::Dup => (1, 2),
+            Op::Add
+            | Op::Sub
+            | Op::Mul
+            | Op::Div
+            | Op::Rem
+            | Op::Concat
+            | Op::Eq
+            | Op::Ne
+            | Op::Lt
+            | Op::Le
+            | Op::Gt
+            | Op::Ge => (2, 1),
+            Op::Neg | Op::Not => (1, 1),
+            Op::Jump(_) | Op::Halt => (0, 0),
+            Op::JumpIfFalse(_) | Op::JumpIfTrue(_) => (1, 0),
+        }
+    }
+}
+
+/// Appends instructions and supports forward-jump patching.
+#[derive(Debug, Default)]
+pub struct CodeBuilder {
+    code: Vec<u8>,
+}
+
+impl CodeBuilder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Current end-of-code offset.
+    pub fn here(&self) -> usize {
+        self.code.len()
+    }
+
+    /// Emit an instruction; returns its offset.
+    pub fn emit(&mut self, op: Op) -> usize {
+        let at = self.code.len();
+        op.encode(&mut self.code);
+        at
+    }
+
+    /// Point the jump instruction at `jump_at` to `target`.
+    ///
+    /// # Panics
+    /// Panics if `jump_at` is not the offset of a jump emitted by this builder
+    /// (a compiler bug, never caused by user input).
+    pub fn patch_jump(&mut self, jump_at: usize, target: usize) {
+        let target = u32::try_from(target).expect("code size checked by caller");
+        match self.code[jump_at] {
+            opcode::JUMP | opcode::JUMP_IF_FALSE | opcode::JUMP_IF_TRUE => {
+                self.code[jump_at + 1..jump_at + 5].copy_from_slice(&target.to_le_bytes());
+            }
+            other => panic!("patch_jump on non-jump opcode 0x{other:02X}"),
+        }
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        self.code
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all_ops() -> Vec<Op> {
+        vec![
+            Op::PushInt(i64::MIN),
+            Op::PushInt(42),
+            Op::PushBool(true),
+            Op::PushBool(false),
+            Op::PushString(7),
+            Op::LoadLocal(3),
+            Op::StoreLocal(9),
+            Op::Dup,
+            Op::Pop,
+            Op::Add,
+            Op::Sub,
+            Op::Mul,
+            Op::Div,
+            Op::Rem,
+            Op::Neg,
+            Op::Concat,
+            Op::Eq,
+            Op::Ne,
+            Op::Lt,
+            Op::Le,
+            Op::Gt,
+            Op::Ge,
+            Op::Not,
+            Op::Jump(12),
+            Op::JumpIfFalse(34),
+            Op::JumpIfTrue(56),
+            Op::Print,
+            Op::Halt,
+        ]
+    }
+
+    #[test]
+    fn every_op_round_trips_with_correct_length() {
+        for op in all_ops() {
+            let mut buf = Vec::new();
+            op.encode(&mut buf);
+            assert_eq!(buf.len(), op.len(), "{op:?}");
+            assert_eq!(Op::decode(&buf, 0), Ok(op));
+        }
+    }
+
+    #[test]
+    fn truncated_operands_are_errors_not_panics() {
+        for op in all_ops() {
+            let mut buf = Vec::new();
+            op.encode(&mut buf);
+            for cut in 1..buf.len() {
+                assert_eq!(
+                    Op::decode(&buf[..cut], 0),
+                    Err(DecodeOpError::Truncated),
+                    "{op:?} cut at {cut}"
+                );
+            }
+        }
+        assert_eq!(Op::decode(&[], 0), Err(DecodeOpError::Truncated));
+    }
+
+    #[test]
+    fn unknown_opcode_and_bad_bool() {
+        assert_eq!(
+            Op::decode(&[0xEE], 0),
+            Err(DecodeOpError::UnknownOpcode(0xEE))
+        );
+        assert_eq!(
+            Op::decode(&[opcode::PUSH_BOOL, 2], 0),
+            Err(DecodeOpError::BadBool(2))
+        );
+    }
+
+    #[test]
+    fn builder_patches_jumps() {
+        let mut b = CodeBuilder::new();
+        let j = b.emit(Op::Jump(0));
+        b.emit(Op::Halt);
+        let target = b.here();
+        b.emit(Op::Halt);
+        b.patch_jump(j, target);
+        let code = b.finish();
+        assert_eq!(Op::decode(&code, 0), Ok(Op::Jump(6)));
+    }
+}

@@ -1,0 +1,4 @@
+// runtime-error: division by zero
+print("before");
+let z = 0;
+print(1 / z);

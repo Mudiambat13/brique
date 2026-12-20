@@ -1,0 +1,18 @@
+[package]
+name = "brique-semantics"
+description = "Name resolution, type checking and typed HIR for BRIQUE"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+brique-diagnostics.workspace = true
+brique-ast.workspace = true
+brique-types.workspace = true
+
+[dev-dependencies]
+brique-parser.workspace = true

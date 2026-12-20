@@ -1,0 +1,2 @@
+// runtime-error: integer overflow in addition
+print(9223372036854775807 + 1);

@@ -1,0 +1,5 @@
+let greeting = "Hello, ";
+let who: String = "wörld ✓";
+print(greeting + who);
+print(greeting == "Hello, ");
+print("tab:\there");

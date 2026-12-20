@@ -1,0 +1,595 @@
+//! The BRIQUE virtual machine: the reference implementation of language
+//! semantics. Written in safe Rust; accepts only verified bytecode.
+//!
+//! Semantics fixed here (and documented in `docs/specification`):
+//! * `Int` is a 64-bit signed integer. `+ - * / % neg` are **checked**:
+//!   overflow is a runtime error, never wrap-around.
+//! * Division or remainder by zero is a runtime error.
+//! * `String` is immutable UTF-8; `+` concatenates, bounded by
+//!   [`Limits::max_string_len`].
+
+use std::fmt;
+use std::io::Write;
+use std::rc::Rc;
+
+use brique_bytecode::{Const, Function, Op, VerifiedModule};
+
+/// Resource limits applied to every run.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Maximum number of instructions executed.
+    pub max_steps: u64,
+    /// Maximum byte length of any string value.
+    pub max_string_len: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_steps: 1_000_000_000,
+            max_string_len: 16 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeErrorKind {
+    IntegerOverflow,
+    DivisionByZero,
+    StepLimitExceeded,
+    StringTooLong,
+    /// Operand of the wrong type. Unreachable for programs produced by the
+    /// compiler; possible for hand-crafted bytecode.
+    TypeMismatch,
+    Io,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeError {
+    pub kind: RuntimeErrorKind,
+    pub message: String,
+    pub function: String,
+    /// Source line, when the bytecode carries a line table.
+    pub line: Option<u32>,
+}
+
+impl fmt::Display for RuntimeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "runtime error: {}", self.message)?;
+        match self.line {
+            Some(l) => write!(f, " (in `{}`, line {l})", self.function),
+            None => write!(f, " (in `{}`)", self.function),
+        }
+    }
+}
+
+impl std::error::Error for RuntimeError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Value {
+    Unit,
+    Int(i64),
+    Bool(bool),
+    Str(Rc<str>),
+}
+
+/// Run the entry function of `module`, writing program output to `out`.
+pub fn run<W: Write>(
+    module: &VerifiedModule,
+    out: &mut W,
+    limits: Limits,
+) -> Result<(), RuntimeError> {
+    let m = module.module();
+    let func = &m.functions[0]; // verified: exists
+    let mut frame = Frame {
+        func,
+        stack: Vec::new(),
+        locals: vec![Value::Unit; func.local_count as usize],
+        pc: 0,
+    };
+    frame.exec(&m.constants, out, limits)
+}
+
+struct Frame<'a> {
+    func: &'a Function,
+    stack: Vec<Value>,
+    locals: Vec<Value>,
+    pc: usize,
+}
+
+impl Frame<'_> {
+    fn fail(&self, at: usize, kind: RuntimeErrorKind, message: impl Into<String>) -> RuntimeError {
+        RuntimeError {
+            kind,
+            message: message.into(),
+            function: self.func.name.clone(),
+            line: self.func.line_for(at),
+        }
+    }
+
+    fn exec<W: Write>(
+        &mut self,
+        constants: &[Const],
+        out: &mut W,
+        limits: Limits,
+    ) -> Result<(), RuntimeError> {
+        let mut steps: u64 = 0;
+        loop {
+            let at = self.pc;
+            steps += 1;
+            if steps > limits.max_steps {
+                return Err(self.fail(
+                    at,
+                    RuntimeErrorKind::StepLimitExceeded,
+                    format!("instruction limit of {} exceeded", limits.max_steps),
+                ));
+            }
+            // Verified code always decodes; map the impossible case to an
+            // error rather than panicking.
+            let op = Op::decode(&self.func.code, at).map_err(|e| {
+                self.fail(
+                    at,
+                    RuntimeErrorKind::TypeMismatch,
+                    format!("corrupt code: {e}"),
+                )
+            })?;
+            self.pc = at + op.len();
+
+            match op {
+                Op::PushInt(v) => self.stack.push(Value::Int(v)),
+                Op::PushBool(v) => self.stack.push(Value::Bool(v)),
+                Op::PushString(i) => {
+                    let Some(Const::Str(s)) = constants.get(i as usize) else {
+                        return Err(self.fail(at, RuntimeErrorKind::TypeMismatch, "bad constant"));
+                    };
+                    self.stack.push(Value::Str(Rc::from(s.as_str())));
+                }
+                Op::LoadLocal(i) => {
+                    let v = self.locals[i as usize].clone();
+                    self.stack.push(v);
+                }
+                Op::StoreLocal(i) => {
+                    let v = self.pop(at)?;
+                    self.locals[i as usize] = v;
+                }
+                Op::Dup => {
+                    let v = self.pop(at)?;
+                    self.stack.push(v.clone());
+                    self.stack.push(v);
+                }
+                Op::Pop => {
+                    self.pop(at)?;
+                }
+                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem => self.arith(op, at)?,
+                Op::Neg => {
+                    let v = self.pop_int(at)?;
+                    match v.checked_neg() {
+                        Some(r) => self.stack.push(Value::Int(r)),
+                        None => return Err(self.overflow(at, "negation")),
+                    }
+                }
+                Op::Concat => {
+                    let b = self.pop_str(at)?;
+                    let a = self.pop_str(at)?;
+                    if a.len().saturating_add(b.len()) > limits.max_string_len {
+                        return Err(self.fail(
+                            at,
+                            RuntimeErrorKind::StringTooLong,
+                            format!(
+                                "string exceeds the limit of {} bytes",
+                                limits.max_string_len
+                            ),
+                        ));
+                    }
+                    let mut s = String::with_capacity(a.len() + b.len());
+                    s.push_str(&a);
+                    s.push_str(&b);
+                    self.stack.push(Value::Str(Rc::from(s)));
+                }
+                Op::Eq | Op::Ne => {
+                    let b = self.pop(at)?;
+                    let a = self.pop(at)?;
+                    if std::mem::discriminant(&a) != std::mem::discriminant(&b) {
+                        return Err(self.mismatch(at, "equality operands differ in type"));
+                    }
+                    let eq = a == b;
+                    self.stack
+                        .push(Value::Bool(if op == Op::Eq { eq } else { !eq }));
+                }
+                Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                    let b = self.pop_int(at)?;
+                    let a = self.pop_int(at)?;
+                    let r = match op {
+                        Op::Lt => a < b,
+                        Op::Le => a <= b,
+                        Op::Gt => a > b,
+                        _ => a >= b,
+                    };
+                    self.stack.push(Value::Bool(r));
+                }
+                Op::Not => {
+                    let v = self.pop_bool(at)?;
+                    self.stack.push(Value::Bool(!v));
+                }
+                Op::Jump(t) => self.pc = t as usize,
+                Op::JumpIfFalse(t) => {
+                    if !self.pop_bool(at)? {
+                        self.pc = t as usize;
+                    }
+                }
+                Op::JumpIfTrue(t) => {
+                    if self.pop_bool(at)? {
+                        self.pc = t as usize;
+                    }
+                }
+                Op::Print => {
+                    let v = self.pop(at)?;
+                    let res = match &v {
+                        Value::Int(n) => writeln!(out, "{n}"),
+                        Value::Bool(b) => writeln!(out, "{b}"),
+                        Value::Str(s) => writeln!(out, "{s}"),
+                        Value::Unit => writeln!(out, "()"),
+                    };
+                    if let Err(e) = res {
+                        return Err(self.fail(
+                            at,
+                            RuntimeErrorKind::Io,
+                            format!("write failed: {e}"),
+                        ));
+                    }
+                }
+                Op::Halt => return Ok(()),
+            }
+        }
+    }
+
+    fn arith(&mut self, op: Op, at: usize) -> Result<(), RuntimeError> {
+        let b = self.pop_int(at)?;
+        let a = self.pop_int(at)?;
+        let (result, what) = match op {
+            Op::Add => (a.checked_add(b), "addition"),
+            Op::Sub => (a.checked_sub(b), "subtraction"),
+            Op::Mul => (a.checked_mul(b), "multiplication"),
+            Op::Div | Op::Rem => {
+                if b == 0 {
+                    let what = if op == Op::Div {
+                        "division"
+                    } else {
+                        "remainder"
+                    };
+                    return Err(self.fail(
+                        at,
+                        RuntimeErrorKind::DivisionByZero,
+                        format!("{what} by zero"),
+                    ));
+                }
+                if op == Op::Div {
+                    (a.checked_div(b), "division")
+                } else {
+                    (a.checked_rem(b), "remainder")
+                }
+            }
+            _ => unreachable!("arith called with non-arithmetic op"),
+        };
+        match result {
+            Some(r) => {
+                self.stack.push(Value::Int(r));
+                Ok(())
+            }
+            None => Err(self.overflow(at, what)),
+        }
+    }
+
+    fn overflow(&self, at: usize, what: &str) -> RuntimeError {
+        self.fail(
+            at,
+            RuntimeErrorKind::IntegerOverflow,
+            format!("integer overflow in {what}"),
+        )
+    }
+
+    fn mismatch(&self, at: usize, msg: &str) -> RuntimeError {
+        self.fail(at, RuntimeErrorKind::TypeMismatch, msg)
+    }
+
+    fn pop(&mut self, at: usize) -> Result<Value, RuntimeError> {
+        // Verified code cannot underflow; stay panic-free regardless.
+        self.stack
+            .pop()
+            .ok_or_else(|| self.mismatch(at, "operand stack underflow"))
+    }
+
+    fn pop_int(&mut self, at: usize) -> Result<i64, RuntimeError> {
+        match self.pop(at)? {
+            Value::Int(n) => Ok(n),
+            _ => Err(self.mismatch(at, "expected an Int operand")),
+        }
+    }
+
+    fn pop_bool(&mut self, at: usize) -> Result<bool, RuntimeError> {
+        match self.pop(at)? {
+            Value::Bool(b) => Ok(b),
+            _ => Err(self.mismatch(at, "expected a Bool operand")),
+        }
+    }
+
+    fn pop_str(&mut self, at: usize) -> Result<Rc<str>, RuntimeError> {
+        match self.pop(at)? {
+            Value::Str(s) => Ok(s),
+            _ => Err(self.mismatch(at, "expected a String operand")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brique_bytecode::{verify, CodeBuilder, LineEntry, Module};
+
+    fn module(ops: &[Op], locals: u32, consts: Vec<Const>) -> VerifiedModule {
+        let mut b = CodeBuilder::new();
+        for op in ops {
+            b.emit(*op);
+        }
+        let m = Module {
+            constants: consts,
+            functions: vec![Function {
+                name: "main".into(),
+                arity: 0,
+                local_count: locals,
+                code: b.finish(),
+                lines: vec![LineEntry { offset: 0, line: 7 }],
+            }],
+        };
+        verify(m).expect("test program must verify")
+    }
+
+    fn run_ops(ops: &[Op]) -> Result<String, RuntimeError> {
+        run_with(ops, 0, vec![], Limits::default())
+    }
+
+    fn run_with(
+        ops: &[Op],
+        locals: u32,
+        consts: Vec<Const>,
+        limits: Limits,
+    ) -> Result<String, RuntimeError> {
+        let m = module(ops, locals, consts);
+        let mut out = Vec::new();
+        run(&m, &mut out, limits)?;
+        Ok(String::from_utf8(out).unwrap())
+    }
+
+    fn binop(a: i64, b: i64, op: Op) -> Result<String, RuntimeError> {
+        run_ops(&[Op::PushInt(a), Op::PushInt(b), op, Op::Print, Op::Halt])
+    }
+
+    #[test]
+    fn arithmetic() {
+        assert_eq!(binop(40, 2, Op::Add).unwrap(), "42\n");
+        assert_eq!(binop(5, 7, Op::Sub).unwrap(), "-2\n");
+        assert_eq!(binop(6, 7, Op::Mul).unwrap(), "42\n");
+        assert_eq!(binop(7, 2, Op::Div).unwrap(), "3\n");
+        assert_eq!(binop(-7, 2, Op::Div).unwrap(), "-3\n"); // truncates toward zero
+        assert_eq!(binop(-7, 2, Op::Rem).unwrap(), "-1\n"); // sign follows dividend
+    }
+
+    #[test]
+    fn overflow_is_an_error() {
+        for (a, b, op) in [
+            (i64::MAX, 1, Op::Add),
+            (i64::MIN, 1, Op::Sub),
+            (i64::MAX, 2, Op::Mul),
+            (i64::MIN, -1, Op::Div),
+            (i64::MIN, -1, Op::Rem),
+        ] {
+            let e = binop(a, b, op).unwrap_err();
+            assert_eq!(e.kind, RuntimeErrorKind::IntegerOverflow, "{op:?}");
+            assert_eq!(e.line, Some(7));
+        }
+        let e = run_ops(&[Op::PushInt(i64::MIN), Op::Neg, Op::Print, Op::Halt]).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::IntegerOverflow);
+    }
+
+    #[test]
+    fn boundary_values_that_do_not_overflow() {
+        assert_eq!(
+            binop(i64::MAX, 0, Op::Add).unwrap(),
+            format!("{}\n", i64::MAX)
+        );
+        assert_eq!(
+            binop(i64::MIN, 1, Op::Div).unwrap(),
+            format!("{}\n", i64::MIN)
+        );
+        assert_eq!(binop(i64::MIN, 1, Op::Rem).unwrap(), "0\n");
+    }
+
+    #[test]
+    fn division_by_zero() {
+        for op in [Op::Div, Op::Rem] {
+            let e = binop(1, 0, op).unwrap_err();
+            assert_eq!(e.kind, RuntimeErrorKind::DivisionByZero);
+        }
+        assert!(binop(1, 0, Op::Div)
+            .unwrap_err()
+            .to_string()
+            .contains("division by zero"));
+    }
+
+    #[test]
+    fn comparisons_and_logic() {
+        let t =
+            |a, b, op| run_ops(&[Op::PushInt(a), Op::PushInt(b), op, Op::Print, Op::Halt]).unwrap();
+        assert_eq!(t(1, 2, Op::Lt), "true\n");
+        assert_eq!(t(2, 2, Op::Le), "true\n");
+        assert_eq!(t(2, 2, Op::Gt), "false\n");
+        assert_eq!(t(3, 2, Op::Ge), "true\n");
+        assert_eq!(t(2, 2, Op::Eq), "true\n");
+        assert_eq!(t(2, 3, Op::Ne), "true\n");
+        let o = run_ops(&[Op::PushBool(true), Op::Not, Op::Print, Op::Halt]).unwrap();
+        assert_eq!(o, "false\n");
+    }
+
+    #[test]
+    fn strings_concat_and_equality() {
+        let consts = vec![Const::Str("foo".into()), Const::Str("bar".into())];
+        let out = run_with(
+            &[
+                Op::PushString(0),
+                Op::PushString(1),
+                Op::Concat,
+                Op::Dup,
+                Op::Print,
+                Op::PushString(0),
+                Op::Eq,
+                Op::Print,
+                Op::Halt,
+            ],
+            0,
+            consts,
+            Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(out, "foobar\nfalse\n");
+    }
+
+    #[test]
+    fn locals() {
+        let out = run_with(
+            &[
+                Op::PushInt(5),
+                Op::StoreLocal(1),
+                Op::LoadLocal(1),
+                Op::LoadLocal(1),
+                Op::Mul,
+                Op::Print,
+                Op::Halt,
+            ],
+            2,
+            vec![],
+            Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(out, "25\n");
+    }
+
+    #[test]
+    fn jumps_select_branches() {
+        let mut b = CodeBuilder::new();
+        b.emit(Op::PushBool(false));
+        let jf = b.emit(Op::JumpIfFalse(0));
+        b.emit(Op::PushInt(1));
+        b.emit(Op::Print);
+        let j = b.emit(Op::Jump(0));
+        let else_at = b.here();
+        b.emit(Op::PushInt(2));
+        b.emit(Op::Print);
+        let end = b.here();
+        b.emit(Op::Halt);
+        b.patch_jump(jf, else_at);
+        b.patch_jump(j, end);
+        let m = verify(Module {
+            constants: vec![],
+            functions: vec![Function {
+                name: "main".into(),
+                arity: 0,
+                local_count: 0,
+                code: b.finish(),
+                lines: vec![],
+            }],
+        })
+        .unwrap();
+        let mut out = Vec::new();
+        run(&m, &mut out, Limits::default()).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "2\n");
+    }
+
+    #[test]
+    fn step_limit_stops_infinite_loops() {
+        let mut b = CodeBuilder::new();
+        let top = b.here();
+        let j = b.emit(Op::Jump(0));
+        b.patch_jump(j, top);
+        let m = verify(Module {
+            constants: vec![],
+            functions: vec![Function {
+                name: "main".into(),
+                arity: 0,
+                local_count: 0,
+                code: b.finish(),
+                lines: vec![],
+            }],
+        })
+        .unwrap();
+        let limits = Limits {
+            max_steps: 1_000,
+            ..Limits::default()
+        };
+        let e = run(&m, &mut Vec::new(), limits).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::StepLimitExceeded);
+        assert_eq!(e.line, None);
+    }
+
+    #[test]
+    fn string_growth_is_bounded() {
+        let consts = vec![Const::Str("xxxxxxxx".into())];
+        let e = run_with(
+            &[
+                Op::PushString(0),
+                Op::PushString(0),
+                Op::Concat,
+                Op::Print,
+                Op::Halt,
+            ],
+            0,
+            consts,
+            Limits {
+                max_string_len: 10,
+                ..Limits::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::StringTooLong);
+    }
+
+    #[test]
+    fn hand_crafted_type_confusion_is_an_error_not_a_panic() {
+        // Verifier cannot see value types; the VM must catch them.
+        let e = run_ops(&[
+            Op::PushBool(true),
+            Op::PushInt(1),
+            Op::Add,
+            Op::Print,
+            Op::Halt,
+        ])
+        .unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::TypeMismatch);
+        let e = run_ops(&[
+            Op::PushInt(1),
+            Op::PushBool(true),
+            Op::Eq,
+            Op::Print,
+            Op::Halt,
+        ])
+        .unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::TypeMismatch);
+        let e = run_ops(&[Op::PushInt(1), Op::Not, Op::Halt]).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::TypeMismatch);
+    }
+
+    #[test]
+    fn write_errors_surface() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("disk on fire"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let m = module(&[Op::PushInt(1), Op::Print, Op::Halt], 0, vec![]);
+        let e = run(&m, &mut Broken, Limits::default()).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::Io);
+    }
+}

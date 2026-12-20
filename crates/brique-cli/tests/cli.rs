@@ -1,0 +1,331 @@
+//! End-to-end tests: run the real `brique` binary against fixture programs.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn brique() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_brique"))
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn fixtures(dir: &str) -> Vec<PathBuf> {
+    let mut v: Vec<_> = fs::read_dir(root().join("tests").join(dir))
+        .expect("fixture dir exists")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "bq"))
+        .collect();
+    v.sort();
+    assert!(!v.is_empty(), "no fixtures in {dir}");
+    v
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+fn marker(path: &Path, key: &str) -> String {
+    let first = fs::read_to_string(path).unwrap();
+    let first = first.lines().next().unwrap_or_default().to_string();
+    first
+        .strip_prefix(&format!("// {key}: "))
+        .unwrap_or_else(|| panic!("{} must start with `// {key}: ...`", path.display()))
+        .to_string()
+}
+
+#[test]
+fn valid_programs_produce_expected_output() {
+    for p in fixtures("programs") {
+        let expected = fs::read_to_string(p.with_extension("expected")).unwrap();
+        let out = brique().arg("run").arg(&p).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}: {}",
+            p.display(),
+            stderr(&out)
+        );
+        assert_eq!(stdout(&out), expected, "{}", p.display());
+    }
+}
+
+#[test]
+fn invalid_programs_are_rejected_with_the_expected_diagnostic() {
+    for p in fixtures("invalid") {
+        let want = marker(&p, "error");
+        for cmd in ["run", "check"] {
+            let out = brique().arg(cmd).arg(&p).output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{cmd} {}", p.display());
+            assert_eq!(stdout(&out), "", "no program output for invalid code");
+            let err = stderr(&out);
+            assert!(
+                err.contains(&want),
+                "{}: expected `{want}` in:\n{err}",
+                p.display()
+            );
+            assert!(err.contains("-->"), "diagnostic has a location:\n{err}");
+        }
+    }
+}
+
+#[test]
+fn runtime_errors_exit_3_and_keep_prior_output() {
+    for p in fixtures("runtime") {
+        let want = marker(&p, "runtime-error");
+        let out = brique().arg("run").arg(&p).output().unwrap();
+        assert_eq!(out.status.code(), Some(3), "{}", p.display());
+        let err = stderr(&out);
+        assert!(err.contains(&want), "{}: {err}", p.display());
+        assert!(err.contains("line "), "runtime errors name a line: {err}");
+    }
+    let p = root().join("tests/runtime/division_by_zero.bq");
+    let out = brique().arg("run").arg(&p).output().unwrap();
+    assert_eq!(
+        stdout(&out),
+        "before\n",
+        "output before the error is preserved"
+    );
+}
+
+#[test]
+fn diagnostics_show_line_column_and_caret() {
+    let p = root().join("tests/invalid/type_mismatch_annotation.bq");
+    let err = stderr(&brique().arg("check").arg(&p).output().unwrap());
+    assert!(err.contains(":2:14"), "{err}");
+    assert!(err.contains("2 | let x: Int = \"no\";"), "{err}");
+    assert!(err.contains("^^^^"), "{err}");
+    assert!(err.contains("aborting due to 1 previous error"), "{err}");
+}
+
+#[test]
+fn multiple_errors_are_reported_in_one_run() {
+    let dir = tempdir("multi");
+    let f = dir.join("m.bq");
+    fs::write(&f, "let a: Int = true;\nlet b: Bool = 1;\nprint(zzz);\n").unwrap();
+    let err = stderr(&brique().arg("check").arg(&f).output().unwrap());
+    assert!(err.contains("aborting due to 3 previous errors"), "{err}");
+}
+
+#[test]
+fn check_succeeds_on_valid_code() {
+    let p = root().join("examples/hello.bq");
+    let out = brique().arg("check").arg(&p).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(stdout(&out).contains("no errors"));
+}
+
+#[test]
+fn compile_then_run_bytecode() {
+    let dir = tempdir("compile");
+    let bbc = dir.join("hello.bbc");
+    let src = root().join("examples/hello.bq");
+    let out = brique()
+        .arg("compile")
+        .arg(&src)
+        .arg("-o")
+        .arg(&bbc)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let bytes = fs::read(&bbc).unwrap();
+    assert_eq!(&bytes[..4], b"BQBC");
+
+    let run = brique().arg("run").arg(&bbc).output().unwrap();
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "BRIQUE\n42\nLanguage successfully executed\n");
+}
+
+#[test]
+fn compile_defaults_output_next_to_input() {
+    let dir = tempdir("default_out");
+    let src = dir.join("prog.bq");
+    fs::write(&src, "print(1);\n").unwrap();
+    let out = brique().arg("compile").arg(&src).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(dir.join("prog.bbc").exists());
+}
+
+#[test]
+fn malformed_bytecode_is_rejected_with_exit_5() {
+    let dir = tempdir("badbbc");
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("empty.bbc", vec![]),
+        ("garbage.bbc", b"this is not bytecode at all".to_vec()),
+        ("magic_only.bbc", b"BQBC".to_vec()),
+    ];
+    for (name, bytes) in cases {
+        let f = dir.join(name);
+        fs::write(&f, bytes).unwrap();
+        let out = brique().arg("run").arg(&f).output().unwrap();
+        assert_eq!(out.status.code(), Some(5), "{name}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "");
+    }
+
+    // Structurally valid container whose code fails verification: PUSH_INT is
+    // truncated. Build it from a real module so the header stays correct.
+    let src = dir.join("ok.bq");
+    fs::write(&src, "print(1);\n").unwrap();
+    let bbc = dir.join("ok.bbc");
+    assert_eq!(
+        brique()
+            .arg("compile")
+            .arg(&src)
+            .arg("-o")
+            .arg(&bbc)
+            .status()
+            .unwrap()
+            .code(),
+        Some(0)
+    );
+    let mut bytes = fs::read(&bbc).unwrap();
+    // Truncated file
+    let truncated = dir.join("truncated.bbc");
+    fs::write(&truncated, &bytes[..bytes.len() - 3]).unwrap();
+    let out = brique().arg("run").arg(&truncated).output().unwrap();
+    assert_eq!(out.status.code(), Some(5));
+
+    // Corrupt every byte after the header in turn: must never crash the CLI.
+    let corrupt = dir.join("corrupt.bbc");
+    for i in 8..bytes.len() {
+        let orig = bytes[i];
+        bytes[i] = orig ^ 0xA5;
+        fs::write(&corrupt, &bytes).unwrap();
+        let out = brique().arg("run").arg(&corrupt).output().unwrap();
+        let code = out.status.code();
+        assert!(
+            matches!(code, Some(0) | Some(3) | Some(5)),
+            "byte {i}: unexpected exit {code:?}: {}",
+            stderr(&out)
+        );
+        bytes[i] = orig;
+    }
+}
+
+#[test]
+fn missing_and_non_utf8_files_exit_4() {
+    let out = brique()
+        .arg("run")
+        .arg("/definitely/not/here.bq")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4));
+    assert!(stderr(&out).contains("cannot read"));
+
+    let dir = tempdir("utf8");
+    let f = dir.join("bad.bq");
+    fs::write(&f, [0xFF, 0xFE, 0x00]).unwrap();
+    let out = brique().arg("run").arg(&f).output().unwrap();
+    assert_eq!(out.status.code(), Some(4));
+    assert!(stderr(&out).contains("UTF-8"));
+}
+
+#[test]
+fn byte_order_mark_and_crlf_are_accepted() {
+    let dir = tempdir("bom");
+    let f = dir.join("bom.bq");
+    fs::write(&f, "\u{feff}let a = 1;\r\nprint(a);\r\n").unwrap();
+    let out = brique().arg("run").arg(&f).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "1\n");
+}
+
+#[test]
+fn version_and_help() {
+    let out = brique().arg("version").output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        stdout(&out).trim(),
+        format!("brique {}", env!("CARGO_PKG_VERSION"))
+    );
+
+    for flag in ["help", "--help", "-h"] {
+        let out = brique().arg(flag).output().unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        assert!(stdout(&out).contains("USAGE"));
+    }
+}
+
+#[test]
+fn usage_errors_exit_2() {
+    for args in [
+        vec![],
+        vec!["frobnicate"],
+        vec!["run"],
+        vec!["run", "a.bq", "b.bq"],
+        vec!["check"],
+        vec!["compile"],
+        vec!["compile", "a.bq", "--bogus"],
+        vec!["compile", "a.bq", "-o"],
+    ] {
+        let out = brique().args(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn hostile_inputs_do_not_crash_the_compiler() {
+    let dir = tempdir("hostile");
+    let cases = [
+        (
+            "deep_parens.bq",
+            format!("print({}1{});", "(".repeat(50_000), ")".repeat(50_000)),
+        ),
+        (
+            "long_chain.bq",
+            format!("print({});", vec!["1"; 50_000].join("+")),
+        ),
+        ("deep_blocks.bq", "if true {".repeat(20_000)),
+        ("garbage.bq", "@#$%^&*`~\\ \u{0} \u{1F4A5}".repeat(1000)),
+    ];
+    for (name, src) in cases {
+        let f = dir.join(name);
+        fs::write(&f, src).unwrap();
+        let started = std::time::Instant::now();
+        let out = brique().arg("check").arg(&f).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", stderr(&out));
+        // Regression: error cascades once produced gigabytes of output.
+        assert!(
+            out.stderr.len() < 200_000,
+            "{name}: {} bytes of diagnostics",
+            out.stderr.len()
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "{name} took {:?}",
+            started.elapsed()
+        );
+    }
+}
+
+#[test]
+fn string_doubling_bomb_hits_the_limit_instead_of_exhausting_memory() {
+    let dir = tempdir("bomb");
+    let mut src = String::from("let s0 = \"xxxxxxxxxxxxxxxx\";\n");
+    for i in 1..=40 {
+        src.push_str(&format!("let s{i} = s{} + s{};\n", i - 1, i - 1));
+    }
+    src.push_str("print(s40);\n");
+    let f = dir.join("bomb.bq");
+    fs::write(&f, src).unwrap();
+    let out = brique().arg("run").arg(&f).output().unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(
+        stderr(&out).contains("exceeds the limit"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+fn tempdir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("brique-cli-test-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}

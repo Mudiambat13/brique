@@ -1,0 +1,3 @@
+// runtime-error: integer overflow in division
+let m = -9223372036854775807 - 1;
+print(m / -1);

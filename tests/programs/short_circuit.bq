@@ -1,0 +1,4 @@
+// The right-hand sides would be runtime errors if they were evaluated.
+print(false && 1 / 0 == 0);
+print(true || 1 / 0 == 0);
+print(!(1 > 2) && 3 >= 3);

@@ -1,0 +1,19 @@
+[package]
+name = "brique-compiler"
+description = "BRIQUE compiler driver: source to verified bytecode"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+brique-diagnostics.workspace = true
+brique-ast.workspace = true
+brique-parser.workspace = true
+brique-semantics.workspace = true
+brique-types.workspace = true
+brique-bytecode.workspace = true
+brique-vm.workspace = true

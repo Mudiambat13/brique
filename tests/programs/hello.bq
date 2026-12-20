@@ -1,0 +1,12 @@
+// The BRIQUE 0.1.0 vertical slice.
+let name: String = "BRIQUE";
+let answer: Int = 40 + 2;
+
+print(name);
+print(answer);
+
+if answer == 42 {
+    print("Language successfully executed");
+} else {
+    print("Unexpected result");
+}

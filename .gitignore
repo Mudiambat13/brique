@@ -1,0 +1,4 @@
+/target
+*.bbc
+*.swp
+.DS_Store

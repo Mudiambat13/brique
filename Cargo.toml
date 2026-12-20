@@ -1,0 +1,39 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/brique-diagnostics",
+    "crates/brique-ast",
+    "crates/brique-lexer",
+    "crates/brique-parser",
+    "crates/brique-types",
+    "crates/brique-semantics",
+    "crates/brique-bytecode",
+    "crates/brique-vm",
+    "crates/brique-compiler",
+    "crates/brique-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.82"
+repository = "https://example.invalid/brique"
+authors = ["The BRIQUE developers"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+brique-diagnostics = { path = "crates/brique-diagnostics" }
+brique-ast = { path = "crates/brique-ast" }
+brique-lexer = { path = "crates/brique-lexer" }
+brique-parser = { path = "crates/brique-parser" }
+brique-types = { path = "crates/brique-types" }
+brique-semantics = { path = "crates/brique-semantics" }
+brique-bytecode = { path = "crates/brique-bytecode" }
+brique-vm = { path = "crates/brique-vm" }
+brique-compiler = { path = "crates/brique-compiler" }
+
+[profile.release]
+lto = "thin"

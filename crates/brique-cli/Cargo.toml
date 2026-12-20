@@ -1,0 +1,20 @@
+[package]
+name = "brique-cli"
+description = "The `brique` command-line tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "brique"
+path = "src/main.rs"
+
+[dependencies]
+brique-diagnostics.workspace = true
+brique-bytecode.workspace = true
+brique-compiler.workspace = true
+brique-vm.workspace = true

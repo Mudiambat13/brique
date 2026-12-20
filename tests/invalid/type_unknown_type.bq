@@ -1,0 +1,2 @@
+// error: unknown type `Banana`
+let x: Banana = 1;

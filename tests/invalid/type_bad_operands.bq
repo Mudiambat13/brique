@@ -1,0 +1,2 @@
+// error: cannot be applied to `Int` and `String`
+print(1 + "a");

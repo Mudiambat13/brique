@@ -1,0 +1,262 @@
+//! The `brique` command-line tool (0.1.0: run, check, compile, version, help).
+//!
+//! Exit codes (stable):
+//! * 0 success
+//! * 1 compile error (syntax or type diagnostics)
+//! * 2 usage error
+//! * 3 runtime error in the program
+//! * 4 I/O error (cannot read or write a file)
+//! * 5 invalid bytecode file
+
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use brique_bytecode::{verify, Module};
+use brique_compiler::{check, compile, compile_verified};
+use brique_diagnostics::{Diagnostic, SourceFile};
+use brique_vm::{run, Limits};
+
+const EXIT_OK: u8 = 0;
+const EXIT_COMPILE: u8 = 1;
+const EXIT_USAGE: u8 = 2;
+const EXIT_RUNTIME: u8 = 3;
+const EXIT_IO: u8 = 4;
+const EXIT_BYTECODE: u8 = 5;
+
+const HELP: &str = "\
+BRIQUE programming language
+
+USAGE:
+    brique <COMMAND> [ARGS]
+
+COMMANDS:
+    run <file.bq | file.bbc>       Compile (if needed), verify and run a program
+    check <file.bq>                Parse and type-check without running
+    compile <file.bq> [-o <out>]   Write verified bytecode to a .bbc file
+    version                        Print the version
+    help                           Print this help
+
+EXIT CODES:
+    0 success   1 compile error   2 usage error
+    3 runtime error   4 I/O error   5 invalid bytecode
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    ExitCode::from(dispatch(&args))
+}
+
+fn usage_error(msg: &str) -> u8 {
+    eprintln!("error: {msg}\n\nRun `brique help` for usage.");
+    EXIT_USAGE
+}
+
+fn dispatch(args: &[String]) -> u8 {
+    let Some(cmd) = args.first() else {
+        print!("{HELP}");
+        return EXIT_USAGE;
+    };
+    let rest = &args[1..];
+    match cmd.as_str() {
+        "run" => match rest {
+            [file] => cmd_run(Path::new(file)),
+            _ => usage_error("`brique run` takes exactly one file"),
+        },
+        "check" => match rest {
+            [file] => cmd_check(Path::new(file)),
+            _ => usage_error("`brique check` takes exactly one file"),
+        },
+        "compile" => cmd_compile(rest),
+        "version" | "--version" | "-V" => {
+            println!("brique {}", env!("CARGO_PKG_VERSION"));
+            EXIT_OK
+        }
+        "help" | "--help" | "-h" => {
+            print!("{HELP}");
+            EXIT_OK
+        }
+        other => usage_error(&format!("unknown command `{other}`")),
+    }
+}
+
+enum LoadError {
+    Io(String),
+}
+
+fn read_source(path: &Path) -> Result<SourceFile, LoadError> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| LoadError::Io(format!("cannot read `{}`: {e}", path.display())))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| LoadError::Io(format!("`{}` is not valid UTF-8", path.display())))?;
+    // A leading byte-order mark is not part of the program.
+    let text = text
+        .strip_prefix('\u{feff}')
+        .map(str::to_owned)
+        .unwrap_or(text);
+    Ok(SourceFile::new(path.display().to_string(), text))
+}
+
+/// Most diagnostics printed in one run; the rest are only counted.
+const MAX_PRINTED_DIAGNOSTICS: usize = 50;
+
+fn report(file: &SourceFile, diags: &[Diagnostic]) {
+    for d in diags.iter().take(MAX_PRINTED_DIAGNOSTICS) {
+        eprintln!("{}", file.render(d));
+    }
+    let n = diags.len();
+    if n > MAX_PRINTED_DIAGNOSTICS {
+        eprintln!("... and {} more not shown", n - MAX_PRINTED_DIAGNOSTICS);
+    }
+    eprintln!(
+        "aborting due to {n} previous error{}",
+        if n == 1 { "" } else { "s" }
+    );
+}
+
+fn is_bytecode(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "bbc")
+}
+
+fn cmd_check(path: &Path) -> u8 {
+    let file = match read_source(path) {
+        Ok(f) => f,
+        Err(LoadError::Io(m)) => {
+            eprintln!("error: {m}");
+            return EXIT_IO;
+        }
+    };
+    match check(&file) {
+        Ok(_) => {
+            println!("{}: no errors", path.display());
+            EXIT_OK
+        }
+        Err(d) => {
+            report(&file, &d);
+            EXIT_COMPILE
+        }
+    }
+}
+
+fn cmd_run(path: &Path) -> u8 {
+    let module = if is_bytecode(path) {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("error: cannot read `{}`: {e}", path.display());
+                return EXIT_IO;
+            }
+        };
+        let decoded = match Module::decode(&bytes) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("error: `{}`: {e}", path.display());
+                return EXIT_BYTECODE;
+            }
+        };
+        match verify(decoded) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("error: `{}`: {e}", path.display());
+                return EXIT_BYTECODE;
+            }
+        }
+    } else {
+        let file = match read_source(path) {
+            Ok(f) => f,
+            Err(LoadError::Io(m)) => {
+                eprintln!("error: {m}");
+                return EXIT_IO;
+            }
+        };
+        match compile_verified(&file) {
+            Ok(m) => m,
+            Err(d) => {
+                report(&file, &d);
+                return EXIT_COMPILE;
+            }
+        }
+    };
+
+    let stdout = std::io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    let result = run(&module, &mut out, Limits::default());
+    // Flush program output before any error text so the order is sensible.
+    let flushed = out.flush();
+    match result {
+        Ok(()) => {
+            if let Err(e) = flushed {
+                if e.kind() != std::io::ErrorKind::BrokenPipe {
+                    eprintln!("error: cannot write output: {e}");
+                    return EXIT_IO;
+                }
+            }
+            EXIT_OK
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            EXIT_RUNTIME
+        }
+    }
+}
+
+fn cmd_compile(args: &[String]) -> u8 {
+    let mut input: Option<&str> = None;
+    let mut output: Option<PathBuf> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" | "--output" => match it.next() {
+                Some(p) => output = Some(PathBuf::from(p)),
+                None => return usage_error("`-o` needs a file name"),
+            },
+            s if s.starts_with('-') => return usage_error(&format!("unknown option `{s}`")),
+            s => {
+                if input.replace(s).is_some() {
+                    return usage_error("`brique compile` takes exactly one input file");
+                }
+            }
+        }
+    }
+    let Some(input) = input else {
+        return usage_error("`brique compile` needs an input file");
+    };
+    let input = Path::new(input);
+    let output = output.unwrap_or_else(|| input.with_extension("bbc"));
+
+    let file = match read_source(input) {
+        Ok(f) => f,
+        Err(LoadError::Io(m)) => {
+            eprintln!("error: {m}");
+            return EXIT_IO;
+        }
+    };
+    let module = match compile(&file) {
+        Ok(m) => m,
+        Err(d) => {
+            report(&file, &d);
+            return EXIT_COMPILE;
+        }
+    };
+    // Never write bytecode that our own verifier would reject.
+    let module = match verify(module) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("internal compiler error: {e}");
+            return EXIT_COMPILE;
+        }
+    };
+    let bytes = match module.module().encode() {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return EXIT_COMPILE;
+        }
+    };
+    if let Err(e) = std::fs::write(&output, bytes) {
+        eprintln!("error: cannot write `{}`: {e}", output.display());
+        return EXIT_IO;
+    }
+    println!("wrote {}", output.display());
+    EXIT_OK
+}
