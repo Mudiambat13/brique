@@ -531,6 +531,13 @@ impl Parser {
                     span: tok.span,
                 })
             }
+            TokenKind::Float(n) => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Float(n),
+                    span: tok.span,
+                })
+            }
             TokenKind::Str(s) => {
                 self.advance();
                 Ok(Expr {
@@ -636,6 +643,7 @@ mod tests {
     fn sexp(e: &Expr) -> String {
         match &e.kind {
             ExprKind::Int(n) => n.to_string(),
+            ExprKind::Float(n) => format!("{n:?}"),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Str(s) => format!("{s:?}"),
             ExprKind::Ident(n) => n.clone(),
@@ -670,6 +678,13 @@ mod tests {
         assert_eq!(expr_of("!a && b"), "(&& (! a) b)");
         assert_eq!(expr_of("- -1"), "(- (- 1))");
         assert_eq!(expr_of("10 % 3 * 2"), "(* (% 10 3) 2)");
+    }
+
+    #[test]
+    fn float_expressions() {
+        assert_eq!(expr_of("1.5 + 2.0 * 3.25"), "(+ 1.5 (* 2.0 3.25))");
+        assert_eq!(expr_of("-1.5"), "(- 1.5)");
+        assert_eq!(expr_of("f(0.5, 1e2)"), "f(0.5, 100.0)");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-(* BRIQUE 0.3.0 grammar. Notation: ISO-style EBNF; {x} zero or more, [x] optional. *)
+(* BRIQUE 0.4.0-dev grammar. Notation: ISO-style EBNF; {x} zero or more, [x] optional. *)
 
 program        = { function | statement } ;
 
@@ -18,12 +18,12 @@ if_stmt        = "if" , expression , block ,
                  [ "else" , ( if_stmt | block ) ] ;
 block          = "{" , { statement } , "}" ;
 
-type           = identifier ;            (* Int | Bool | String | Unit *)
+type           = identifier ;            (* Int | Float | Float64 | Bool | String | Unit *)
 
 expression     = binary ;                (* precedence table below *)
 binary         = unary , { binary_op , unary } ;
 unary          = ( "-" | "!" ) , unary | primary ;
-primary        = integer | string | "true" | "false"
+primary        = integer | float | string | "true" | "false"
                | identifier
                | identifier , "(" , [ expression , { "," , expression } , [ "," ] ] , ")"
                | "(" , expression , ")" ;
@@ -39,6 +39,8 @@ primary        = integer | string | "true" | "false"
 
 identifier     = ( letter | "_" ) , { letter | digit | "_" } ;
 integer        = digit , { digit } ;     (* must fit in a signed 64-bit Int *)
+float          = digit , { digit } , ( "." , digit , { digit } , [ exponent ] | exponent ) ;
+exponent       = ( "e" | "E" ) , [ "+" | "-" ] , digit , { digit } ;
 string         = '"' , { char | escape } , '"' ;
 escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
 comment        = "//" , { any - newline } | "/*" , { any } , "*/" ;

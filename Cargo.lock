@@ -4,18 +4,18 @@ version = 3
 
 [[package]]
 name = "brique-ast"
-version = "0.3.0"
+version = "0.4.0-dev"
 dependencies = [
  "brique-diagnostics",
 ]
 
 [[package]]
 name = "brique-bytecode"
-version = "0.3.0"
+version = "0.4.0-dev"
 
 [[package]]
 name = "brique-cli"
-version = "0.3.0"
+version = "0.4.0-dev"
 dependencies = [
  "brique-bytecode",
  "brique-compiler",
@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "brique-compiler"
-version = "0.3.0"
+version = "0.4.0-dev"
 dependencies = [
  "brique-ast",
  "brique-bytecode",
@@ -38,18 +38,18 @@ dependencies = [
 
 [[package]]
 name = "brique-diagnostics"
-version = "0.3.0"
+version = "0.4.0-dev"
 
 [[package]]
 name = "brique-lexer"
-version = "0.3.0"
+version = "0.4.0-dev"
 dependencies = [
  "brique-diagnostics",
 ]
 
 [[package]]
 name = "brique-parser"
-version = "0.3.0"
+version = "0.4.0-dev"
 dependencies = [
  "brique-ast",
  "brique-diagnostics",
@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "brique-semantics"
-version = "0.3.0"
+version = "0.4.0-dev"
 dependencies = [
  "brique-ast",
  "brique-diagnostics",
@@ -68,11 +68,11 @@ dependencies = [
 
 [[package]]
 name = "brique-types"
-version = "0.3.0"
+version = "0.4.0-dev"
 
 [[package]]
 name = "brique-vm"
-version = "0.3.0"
+version = "0.4.0-dev"
 dependencies = [
  "brique-bytecode",
 ]

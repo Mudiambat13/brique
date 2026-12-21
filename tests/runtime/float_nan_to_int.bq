@@ -1,0 +1,3 @@
+// runtime-error: cannot convert NaN to Int
+let nan = 0.0 / 0.0;
+print(to_int(nan));

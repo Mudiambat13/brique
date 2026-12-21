@@ -10,6 +10,7 @@ pub mod opcode {
     pub const PUSH_BOOL: u8 = 0x02;
     pub const PUSH_STRING: u8 = 0x03;
     pub const PUSH_UNIT: u8 = 0x04;
+    pub const PUSH_FLOAT: u8 = 0x05;
     pub const LOAD_LOCAL: u8 = 0x10;
     pub const STORE_LOCAL: u8 = 0x11;
     pub const DUP: u8 = 0x12;
@@ -21,6 +22,12 @@ pub mod opcode {
     pub const REM: u8 = 0x24;
     pub const NEG: u8 = 0x25;
     pub const CONCAT: u8 = 0x26;
+    pub const FADD: u8 = 0x27;
+    pub const FSUB: u8 = 0x28;
+    pub const FMUL: u8 = 0x29;
+    pub const FDIV: u8 = 0x2A;
+    pub const FREM: u8 = 0x2B;
+    pub const FNEG: u8 = 0x2C;
     pub const EQ: u8 = 0x30;
     pub const NE: u8 = 0x31;
     pub const LT: u8 = 0x32;
@@ -28,6 +35,10 @@ pub mod opcode {
     pub const GT: u8 = 0x34;
     pub const GE: u8 = 0x35;
     pub const NOT: u8 = 0x36;
+    pub const FLT: u8 = 0x38;
+    pub const FLE: u8 = 0x39;
+    pub const FGT: u8 = 0x3A;
+    pub const FGE: u8 = 0x3B;
     pub const JUMP: u8 = 0x40;
     pub const JUMP_IF_FALSE: u8 = 0x41;
     pub const JUMP_IF_TRUE: u8 = 0x42;
@@ -35,12 +46,17 @@ pub mod opcode {
     pub const TRAP: u8 = 0x52;
     pub const CALL: u8 = 0x60;
     pub const RETURN: u8 = 0x61;
+    pub const INT_TO_FLOAT: u8 = 0x70;
+    pub const FLOAT_TO_INT: u8 = 0x71;
     pub const HALT: u8 = 0xFF;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Not `Eq`: `PushFloat` carries an `f64`.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Op {
     PushInt(i64),
+    /// Pushes an IEEE 754 binary64 value (operand stored as its 8 bytes, LE).
+    PushFloat(f64),
     PushBool(bool),
     /// Operand: constant-pool index of a string.
     PushString(u32),
@@ -58,6 +74,23 @@ pub enum Op {
     Neg,
     /// String concatenation.
     Concat,
+    // Float arithmetic follows IEEE 754: no overflow or division-by-zero errors.
+    FAdd,
+    FSub,
+    FMul,
+    FDiv,
+    /// Remainder with the sign of the dividend (`fmod`).
+    FRem,
+    FNeg,
+    FLt,
+    FLe,
+    FGt,
+    FGe,
+    /// `Int` to `Float` (rounds to nearest for magnitudes above 2^53).
+    IntToFloat,
+    /// `Float` to `Int`, truncating toward zero; NaN or an out-of-range value
+    /// is a runtime error.
+    FloatToInt,
     Eq,
     Ne,
     Lt,
@@ -115,7 +148,7 @@ impl Op {
     /// Encoded size in bytes.
     pub fn len(&self) -> usize {
         match self {
-            Op::PushInt(_) => 9,
+            Op::PushInt(_) | Op::PushFloat(_) => 9,
             Op::PushBool(_) => 2,
             Op::PushString(_)
             | Op::LoadLocal(_)
@@ -155,6 +188,22 @@ impl Op {
             Op::JumpIfFalse(t) => with_u32(out, JUMP_IF_FALSE, t),
             Op::JumpIfTrue(t) => with_u32(out, JUMP_IF_TRUE, t),
             Op::Call(i) => with_u32(out, CALL, i),
+            Op::PushFloat(v) => {
+                out.push(PUSH_FLOAT);
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            Op::FAdd => simple(out, FADD),
+            Op::FSub => simple(out, FSUB),
+            Op::FMul => simple(out, FMUL),
+            Op::FDiv => simple(out, FDIV),
+            Op::FRem => simple(out, FREM),
+            Op::FNeg => simple(out, FNEG),
+            Op::FLt => simple(out, FLT),
+            Op::FLe => simple(out, FLE),
+            Op::FGt => simple(out, FGT),
+            Op::FGe => simple(out, FGE),
+            Op::IntToFloat => simple(out, INT_TO_FLOAT),
+            Op::FloatToInt => simple(out, FLOAT_TO_INT),
             Op::PushUnit => simple(out, PUSH_UNIT),
             Op::Return => simple(out, RETURN),
             Op::Trap => simple(out, TRAP),
@@ -200,6 +249,22 @@ impl Op {
             JUMP_IF_FALSE => Op::JumpIfFalse(u32_at(code, pc + 1)?),
             JUMP_IF_TRUE => Op::JumpIfTrue(u32_at(code, pc + 1)?),
             CALL => Op::Call(u32_at(code, pc + 1)?),
+            PUSH_FLOAT => {
+                let s = code.get(pc + 1..pc + 9).ok_or(DecodeOpError::Truncated)?;
+                Op::PushFloat(f64::from_le_bytes(s.try_into().expect("slice of 8")))
+            }
+            FADD => Op::FAdd,
+            FSUB => Op::FSub,
+            FMUL => Op::FMul,
+            FDIV => Op::FDiv,
+            FREM => Op::FRem,
+            FNEG => Op::FNeg,
+            FLT => Op::FLt,
+            FLE => Op::FLe,
+            FGT => Op::FGt,
+            FGE => Op::FGe,
+            INT_TO_FLOAT => Op::IntToFloat,
+            FLOAT_TO_INT => Op::FloatToInt,
             PUSH_UNIT => Op::PushUnit,
             RETURN => Op::Return,
             TRAP => Op::Trap,
@@ -236,6 +301,7 @@ impl Op {
             | Op::PushBool(_)
             | Op::PushString(_)
             | Op::PushUnit
+            | Op::PushFloat(_)
             | Op::LoadLocal(_)
             | Op::Call(_) => (0, 1),
             Op::StoreLocal(_) | Op::Pop | Op::Print | Op::Return => (1, 0),
@@ -246,13 +312,22 @@ impl Op {
             | Op::Div
             | Op::Rem
             | Op::Concat
+            | Op::FAdd
+            | Op::FSub
+            | Op::FMul
+            | Op::FDiv
+            | Op::FRem
+            | Op::FLt
+            | Op::FLe
+            | Op::FGt
+            | Op::FGe
             | Op::Eq
             | Op::Ne
             | Op::Lt
             | Op::Le
             | Op::Gt
             | Op::Ge => (2, 1),
-            Op::Neg | Op::Not => (1, 1),
+            Op::Neg | Op::Not | Op::FNeg | Op::IntToFloat | Op::FloatToInt => (1, 1),
             Op::Jump(_) | Op::Halt | Op::Trap => (0, 0),
             Op::JumpIfFalse(_) | Op::JumpIfTrue(_) => (1, 0),
         }
@@ -310,6 +385,20 @@ mod tests {
         vec![
             Op::PushInt(i64::MIN),
             Op::PushInt(42),
+            Op::PushFloat(-2.5),
+            Op::PushFloat(f64::INFINITY),
+            Op::FAdd,
+            Op::FSub,
+            Op::FMul,
+            Op::FDiv,
+            Op::FRem,
+            Op::FNeg,
+            Op::FLt,
+            Op::FLe,
+            Op::FGt,
+            Op::FGe,
+            Op::IntToFloat,
+            Op::FloatToInt,
             Op::PushBool(true),
             Op::PushBool(false),
             Op::PushString(7),

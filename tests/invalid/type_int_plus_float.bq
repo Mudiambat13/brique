@@ -1,0 +1,2 @@
+// error: cannot be applied to `Int` and `Float`
+print(1 + 2.5);

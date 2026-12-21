@@ -1,11 +1,11 @@
-# Bytecode and VM (format version 2)
+# Bytecode and VM (format version 3)
 
 ## `.bbc` container
 
 All integers little-endian.
 
 ```
-"BQBC"  u16 version(=2)  u16 reserved(=0)
+"BQBC"  u16 version(=3)  u16 reserved(=0)
 u32 const_count   { u8 tag(=1 string)  u32 len  utf8 bytes }*
 u32 func_count    { u32 name_len name · u32 arity · u32 local_count
                     u32 code_len code · u32 line_count { u32 offset · u32 line }* }*
@@ -25,12 +25,16 @@ remaining input are rejected.
 | PUSH_BOOL | 02 | u8 (0/1) | → v |
 | PUSH_STRING | 03 | u32 const index | → v |
 | PUSH_UNIT | 04 | | → unit |
+| PUSH_FLOAT | 05 | f64 (8 bytes LE) | → v |
 | LOAD_LOCAL / STORE_LOCAL | 10 / 11 | u32 slot | → v / v → |
 | DUP / POP | 12 / 13 | | v → v v / v → |
 | ADD SUB MUL DIV REM | 20–24 | | a b → r (checked) |
 | NEG | 25 | | a → r (checked) |
+| FADD FSUB FMUL FDIV FREM | 27–2B | | a b → r (IEEE 754, never errors) |
+| FNEG | 2C | | a → r |
 | CONCAT | 26 | | s1 s2 → s |
-| EQ NE LT LE GT GE | 30–35 | | a b → Bool |
+| EQ NE LT LE GT GE | 30–35 | | a b → Bool (`EQ`/`NE` also compare floats per IEEE 754) |
+| FLT FLE FGT FGE | 38–3B | | a b → Bool |
 | NOT | 36 | | b → Bool |
 | JUMP | 40 | u32 target | |
 | JUMP_IF_FALSE / JUMP_IF_TRUE | 41 / 42 | u32 target | b → |
@@ -38,6 +42,8 @@ remaining input are rejected.
 | TRAP | 52 | | aborts: unreachable code was reached |
 | CALL | 60 | u32 function index | a₀ … aₙ₋₁ → result |
 | RETURN | 61 | | result → (back to caller) |
+| INT_TO_FLOAT | 70 | | Int → Float |
+| FLOAT_TO_INT | 71 | | Float → Int (truncates; NaN/out of range is a runtime error) |
 | HALT | FF | | |
 
 ## Calls
@@ -57,7 +63,8 @@ The VM keeps its frames on the heap and never recurses, so deep recursion
 cannot overflow the host stack; it stops at `max_call_depth` instead.
 
 Version history: format 1 (0.1 and 0.2) had no calls; version 2 adds `CALL`,
-`RETURN`, `PUSH_UNIT` and `TRAP`. Version 1 files are rejected.
+`RETURN`, `PUSH_UNIT` and `TRAP`; version 3 adds `PUSH_FLOAT`, the float
+arithmetic/comparison ops and the two conversions. Older files are rejected.
 
 Deviation from the master spec's initial list: `AND`/`OR` are compiled to
 `DUP` + conditional jump so that `&&`/`||` short-circuit, and `CONCAT`/`NEG`

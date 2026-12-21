@@ -1,0 +1,2 @@
+// error: `to_int` expects `Float`, found `Int`
+print(to_int(3));

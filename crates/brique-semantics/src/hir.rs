@@ -81,6 +81,7 @@ pub struct Expr {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     Int(i64),
+    Float(f64),
     Bool(bool),
     Str(String),
     Local(u32),
@@ -88,6 +89,11 @@ pub enum ExprKind {
         /// Index in the module's function table.
         func: u32,
         args: Vec<Expr>,
+    },
+    /// Built-in `to_float(Int)` / `to_int(Float)`.
+    Convert {
+        kind: Conversion,
+        operand: Box<Expr>,
     },
     Unary {
         op: UnaryOp,
@@ -98,4 +104,11 @@ pub enum ExprKind {
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conversion {
+    IntToFloat,
+    /// Truncates toward zero; fails at run time on NaN or out-of-range values.
+    FloatToInt,
 }

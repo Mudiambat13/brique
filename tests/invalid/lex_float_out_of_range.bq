@@ -1,0 +1,2 @@
+// error: float literal is out of range
+let x = 1e999;

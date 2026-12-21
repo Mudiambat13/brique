@@ -1,0 +1,38 @@
+// Float: IEEE 754 binary64, explicit conversions, no implicit mixing with Int.
+fn circle_area(r: Float) -> Float {
+    return 3.14159 * r * r;
+}
+
+fn sqrt(x: Float) -> Float {
+    var guess = x / 2.0;
+    var i = 0;
+    while i < 30 {
+        guess = (guess + x / guess) / 2.0;
+        i += 1;
+    }
+    return guess;
+}
+
+fn average(sum: Int, count: Int) -> Float {
+    return to_float(sum) / to_float(count);
+}
+
+print(0.1 + 0.2);
+print(circle_area(2.0));
+print(sqrt(2.0));
+print(average(7, 2));
+print(to_int(9.99));
+print(to_int(-9.99));
+
+let zero = 0.0;
+print(1.0 / zero);
+print(zero / zero == zero / zero);
+
+var total = 0.0;
+var n = 1;
+while n <= 10 {
+    total += 1.0 / to_float(n);
+    n += 1;
+}
+print(total);
+print(total > 2.9 && total < 3.0);
