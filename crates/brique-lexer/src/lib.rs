@@ -29,6 +29,7 @@ pub enum TokenKind {
     // literals / names
     Ident(String),
     Int(i64),
+    Float(f64),
     Str(String),
     // punctuation
     LParen,
@@ -87,6 +88,7 @@ impl TokenKind {
             TokenKind::Reserved(w) => format!("reserved word `{w}`"),
             TokenKind::Ident(n) => format!("identifier `{n}`"),
             TokenKind::Int(n) => format!("integer `{n}`"),
+            TokenKind::Float(n) => format!("float `{n:?}`"),
             TokenKind::Str(_) => "string literal".into(),
             TokenKind::LParen => "`(`".into(),
             TokenKind::RParen => "`)`".into(),
@@ -255,14 +257,31 @@ impl Lexer<'_> {
         while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
             self.bump();
         }
+        let mut is_float = false;
         if self.peek() == Some('.') && matches!(self.peek2(), Some(c) if c.is_ascii_digit()) {
             self.bump();
             while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
                 self.bump();
             }
-            self.error("floating-point literals are not supported yet", start);
-            self.push(TokenKind::Int(0), start);
-            return;
+            is_float = true;
+        }
+        // Exponent: `e`/`E`, optional sign, at least one digit.
+        if matches!(self.peek(), Some('e' | 'E')) {
+            let mut ahead = self.src[self.pos..].chars().skip(1);
+            let mut c = ahead.next();
+            if matches!(c, Some('+' | '-')) {
+                c = ahead.next();
+            }
+            if matches!(c, Some(d) if d.is_ascii_digit()) {
+                self.bump();
+                if matches!(self.peek(), Some('+' | '-')) {
+                    self.bump();
+                }
+                while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                    self.bump();
+                }
+                is_float = true;
+            }
         }
         if matches!(self.peek(), Some(c) if c.is_alphabetic() || c == '_') {
             while matches!(self.peek(), Some(c) if c.is_alphanumeric() || c == '_') {
@@ -270,6 +289,16 @@ impl Lexer<'_> {
             }
             self.error("invalid number literal: unexpected suffix", start);
             self.push(TokenKind::Int(0), start);
+            return;
+        }
+        if is_float {
+            match self.src[start..self.pos].parse::<f64>() {
+                Ok(f) if f.is_finite() => self.push(TokenKind::Float(f), start),
+                _ => {
+                    self.error("float literal is out of range for `Float`", start);
+                    self.push(TokenKind::Float(0.0), start);
+                }
+            }
             return;
         }
         match self.src[start..self.pos].parse::<i64>() {
@@ -585,10 +614,33 @@ mod tests {
     }
 
     #[test]
-    fn rejects_floats_and_suffixes_for_now() {
-        let (_, d) = lex("1.5");
-        assert!(d[0].message.contains("floating-point"));
+    fn float_literals() {
+        for (src, want) in [
+            ("1.5", 1.5),
+            ("0.25", 0.25),
+            ("10.0", 10.0),
+            ("1e3", 1000.0),
+            ("2.5e-2", 0.025),
+            ("1E+2", 100.0),
+            ("6.25", 6.25),
+        ] {
+            assert_eq!(kinds(src)[0], TokenKind::Float(want), "{src}");
+        }
+        // an integer followed by `.` and a non-digit is not a float
+        let (t, d) = lex("1.x");
+        assert_eq!(t[0].kind, TokenKind::Int(1));
+        assert!(!d.is_empty());
+    }
+
+    #[test]
+    fn float_literal_errors() {
+        let (_, d) = lex("1e999");
+        assert!(d[0].message.contains("out of range"));
         let (_, d) = lex("12abc");
+        assert!(d[0].message.contains("invalid number"));
+        let (_, d) = lex("1.5abc");
+        assert!(d[0].message.contains("invalid number"));
+        let (_, d) = lex("2e");
         assert!(d[0].message.contains("invalid number"));
     }
 

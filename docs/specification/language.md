@@ -13,12 +13,38 @@ UTF-8. A leading byte-order mark is ignored. Line endings may be `\n` or
 | Type | Values |
 |---|---|
 | `Int` | 64-bit signed integers |
+| `Float` (alias `Float64`) | IEEE 754 binary64 numbers |
 | `Bool` | `true`, `false` |
 | `String` | immutable UTF-8 text |
 | `Unit` | no value (the type of statements; cannot be bound or printed) |
 
 There are **no implicit conversions**. `Int` and `String` never mix; `1 + "a"`
 is a compile error.
+
+### Float semantics
+
+`Float` is an IEEE 754 binary64 value. Literals need a fractional part or an
+exponent: `1.5`, `0.25`, `1e3`, `2.5e-3` (`1.` and `.5` are not literals; a
+literal that overflows to infinity is a compile error).
+
+Float arithmetic never raises a runtime error: overflow gives `inf`/`-inf`,
+`x / 0.0` gives `inf`, `-inf` or `NaN`, and `%` is the C `fmod` (the result
+takes the sign of the dividend). `NaN` is unequal to everything including
+itself, and every ordering comparison involving `NaN` is false. `-0.0 == 0.0`
+is true. Printing uses the shortest decimal text that reads back as the same
+value, always with a `.0` or an exponent for whole numbers: `3.0`,
+`0.30000000000000004`, `1e21`, `-0.0`, `inf`, `-inf`, `NaN`.
+
+**There is no implicit conversion between `Int` and `Float`**: `1 + 2.5` and
+`let x: Float = 1;` are compile errors. Use the built-in functions:
+
+* `to_float(i)` — `Int` to `Float`; values above 2^53 in magnitude are rounded
+  to the nearest representable float.
+* `to_int(f)` — `Float` to `Int`, truncating toward zero (`to_int(-2.9)` is
+  `-2`). `NaN`, infinities and values outside the `Int` range are a runtime
+  error ("cannot convert ... to Int").
+
+`to_float`, `to_int` and `print` are built in and cannot be redefined.
 
 ### Integer semantics
 
@@ -93,12 +119,14 @@ Operators and typing:
 | Operators | Operands | Result |
 |---|---|---|
 | `+` | `Int`,`Int` | `Int` |
+| `+` | `Float`,`Float` | `Float` |
 | `+` | `String`,`String` | `String` (concatenation) |
 | `- * / %` | `Int`,`Int` | `Int` |
-| `< <= > >=` | `Int`,`Int` | `Bool` |
-| `== !=` | two equal types (`Int`, `Bool` or `String`) | `Bool` |
+| `- * / %` | `Float`,`Float` | `Float` |
+| `< <= > >=` | `Int`,`Int` or `Float`,`Float` | `Bool` |
+| `== !=` | two equal types (`Int`, `Float`, `Bool` or `String`) | `Bool` |
 | `&& \|\|` | `Bool`,`Bool` | `Bool`, short-circuit |
-| unary `-` | `Int` | `Int` |
+| unary `-` | `Int` or `Float` | same type |
 | `!` | `Bool` | `Bool` |
 
 Evaluation order is left to right; `&&`/`||` do not evaluate the right operand
@@ -116,7 +144,7 @@ when the left decides the result. Precedence is in `grammar.ebnf`.
 * `{ ... }` — a bare block; it only introduces a scope.
 * `return;` / `return expr;` — see Functions.
 * `print(expr);` — writes the value and a newline. Takes exactly one argument
-  of type `Int`, `Bool` or `String`. `print` is a statement, not a value.
+  of type `Int`, `Float`, `Bool` or `String`. `print` is a statement, not a value.
 * An expression followed by `;` is allowed; its value is discarded.
 
 ## Strings

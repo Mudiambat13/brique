@@ -7,6 +7,8 @@ use std::fmt;
 pub enum Type {
     /// 64-bit signed integer with checked arithmetic.
     Int,
+    /// IEEE 754 binary64 (`f64`). Written `Float` or `Float64`.
+    Float,
     Bool,
     /// Immutable UTF-8 text.
     String,
@@ -20,6 +22,7 @@ impl Type {
     pub fn from_name(name: &str) -> Option<Type> {
         match name {
             "Int" => Some(Type::Int),
+            "Float" | "Float64" => Some(Type::Float),
             "Bool" => Some(Type::Bool),
             "String" => Some(Type::String),
             "Unit" => Some(Type::Unit),
@@ -40,9 +43,7 @@ impl Type {
                 | "UInt16"
                 | "UInt32"
                 | "UInt64"
-                | "Float"
                 | "Float32"
-                | "Float64"
                 | "Char"
                 | "Byte"
                 | "List"
@@ -60,6 +61,7 @@ impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Type::Int => "Int",
+            Type::Float => "Float",
             Type::Bool => "Bool",
             Type::String => "String",
             Type::Unit => "Unit",
@@ -73,15 +75,16 @@ mod tests {
 
     #[test]
     fn names_round_trip() {
-        for t in [Type::Int, Type::Bool, Type::String, Type::Unit] {
+        for t in [Type::Int, Type::Float, Type::Bool, Type::String, Type::Unit] {
             assert_eq!(Type::from_name(&t.to_string()), Some(t));
         }
     }
 
     #[test]
     fn planned_types_are_not_available_yet() {
-        assert_eq!(Type::from_name("Float64"), None);
-        assert!(Type::is_planned("Float64"));
+        assert_eq!(Type::from_name("Float32"), None);
+        assert!(Type::is_planned("Float32"));
+        assert_eq!(Type::from_name("Float64"), Some(Type::Float));
         assert!(!Type::is_planned("Banana"));
     }
 }

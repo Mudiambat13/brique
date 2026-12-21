@@ -20,6 +20,9 @@ use brique_ast::{self as ast, BinaryOp, ExprKind as AE, StmtKind as AS, UnaryOp}
 use brique_diagnostics::{Diagnostic, Span};
 use brique_types::Type;
 
+/// Names the language defines itself; user functions cannot reuse them.
+const BUILTINS: &[&str] = &["print", "to_float", "to_int"];
+
 /// Check a parsed program. Returns the typed HIR or every diagnostic found.
 pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
     /// Most parameters a function may declare; call arguments live on the VM
@@ -106,10 +109,13 @@ impl Checker {
     fn collect_signatures(&mut self, funcs: &[ast::FnDecl], max_params: usize) {
         for (i, f) in funcs.iter().enumerate() {
             let name = &f.name.name;
-            if name == "print" {
+            if BUILTINS.contains(&name.as_str()) {
                 self.error(
-                    Diagnostic::error("`print` is built in and cannot be redefined", f.name.span)
-                        .with_note("choose another name for this function"),
+                    Diagnostic::error(
+                        format!("`{name}` is built in and cannot be redefined"),
+                        f.name.span,
+                    )
+                    .with_note("choose another name for this function"),
                 );
                 self.decl_sigs.push(None);
                 continue;
@@ -611,6 +617,7 @@ impl Checker {
         let span = e.span;
         let (kind, ty) = match &e.kind {
             AE::Int(n) => (hir::ExprKind::Int(*n), Type::Int),
+            AE::Float(n) => (hir::ExprKind::Float(*n), Type::Float),
             AE::Bool(b) => (hir::ExprKind::Bool(*b), Type::Bool),
             AE::Str(s) => (hir::ExprKind::Str(s.clone()), Type::String),
             AE::Ident(name) => match self.lookup(name) {
@@ -624,6 +631,7 @@ impl Checker {
                 let operand = self.expr(operand)?;
                 let ty = match (op, operand.ty) {
                     (UnaryOp::Neg, Type::Int) => Type::Int,
+                    (UnaryOp::Neg, Type::Float) => Type::Float,
                     (UnaryOp::Not, Type::Bool) => Type::Bool,
                     (op, t) => {
                         self.error(Diagnostic::error(
@@ -685,6 +693,48 @@ impl Checker {
                         .with_note("use `print(...)` as a statement on its own line"),
                     );
                     return None;
+                }
+                let conversion = match callee.name.as_str() {
+                    "to_float" => Some((hir::Conversion::IntToFloat, Type::Int, Type::Float)),
+                    "to_int" => Some((hir::Conversion::FloatToInt, Type::Float, Type::Int)),
+                    _ => None,
+                };
+                if let Some((kind, from, to)) = conversion {
+                    if checked.len() != 1 {
+                        self.error(Diagnostic::error(
+                            format!(
+                                "`{}` takes exactly 1 argument, but {} were supplied",
+                                callee.name,
+                                checked.len()
+                            ),
+                            span,
+                        ));
+                        return None;
+                    }
+                    let arg = checked.pop().flatten()?;
+                    if arg.ty != from {
+                        self.error(
+                            Diagnostic::error(
+                                format!(
+                                    "mismatched types: `{}` expects `{from}`, found `{}`",
+                                    callee.name, arg.ty
+                                ),
+                                arg.span,
+                            )
+                            .with_note(
+                                "there are no implicit conversions between `Int` and `Float`",
+                            ),
+                        );
+                        return None;
+                    }
+                    return Some(hir::Expr {
+                        kind: hir::ExprKind::Convert {
+                            kind,
+                            operand: Box::new(arg),
+                        },
+                        ty: to,
+                        span,
+                    });
                 }
                 let Some(sig) = self.fns.get(&callee.name).cloned() else {
                     self.error(Diagnostic::error(
@@ -792,9 +842,12 @@ fn binary_type(op: BinaryOp, l: Type, r: Type) -> Option<Type> {
     use BinaryOp::*;
     match (op, l, r) {
         (Add, Type::Int, Type::Int) => Some(Type::Int),
+        (Add, Type::Float, Type::Float) => Some(Type::Float),
         (Add, Type::String, Type::String) => Some(Type::String),
         (Sub | Mul | Div | Rem, Type::Int, Type::Int) => Some(Type::Int),
+        (Sub | Mul | Div | Rem, Type::Float, Type::Float) => Some(Type::Float),
         (Lt | Le | Gt | Ge, Type::Int, Type::Int) => Some(Type::Bool),
+        (Lt | Le | Gt | Ge, Type::Float, Type::Float) => Some(Type::Bool),
         (Eq | Ne, a, b) if a == b && a != Type::Unit => Some(Type::Bool),
         (And | Or, Type::Bool, Type::Bool) => Some(Type::Bool),
         _ => None,
@@ -804,9 +857,9 @@ fn binary_type(op: BinaryOp, l: Type, r: Type) -> Option<Type> {
 fn binary_hint(op: BinaryOp) -> &'static str {
     use BinaryOp::*;
     match op {
-        Add => "`+` works on two `Int`s or two `String`s; there are no implicit conversions",
-        Sub | Mul | Div | Rem => "arithmetic operators work on `Int` operands only",
-        Lt | Le | Gt | Ge => "ordering comparisons work on `Int` operands only",
+        Add => "`+` works on two `Int`s, two `Float`s or two `String`s; there are no implicit conversions (use `to_float` / `to_int`)",
+        Sub | Mul | Div | Rem => "arithmetic operators need two `Int`s or two `Float`s; convert explicitly with `to_float` / `to_int`",
+        Lt | Le | Gt | Ge => "ordering comparisons need two `Int`s or two `Float`s",
         Eq | Ne => "`==` and `!=` require both sides to have the same type",
         And | Or => "`&&` and `||` work on `Bool` operands only",
     }
@@ -923,7 +976,7 @@ mod tests {
     #[test]
     fn unknown_and_planned_types() {
         assert!(errors("let x: Banana = 1;")[0].contains("unknown type `Banana`"));
-        let d = check_src("let x: Float64 = 1;").unwrap_err();
+        let d = check_src("let x: Float32 = 1;").unwrap_err();
         assert!(d[0].notes[0].contains("not implemented"));
     }
 
@@ -1176,6 +1229,69 @@ mod tests {
         sorted.sort();
         assert_eq!(starts, sorted);
         assert_eq!(d.len(), 3);
+    }
+
+    #[test]
+    fn float_typing() {
+        let h = ok(
+            "let a = 1.5; let b = a * 2.0 - 0.5; let c = -b; let d = a < b; let e: Float64 = 1e3;",
+        );
+        let tys: Vec<Type> = h
+            .body
+            .iter()
+            .map(|s| match &s.kind {
+                hir::StmtKind::Let { init, .. } => init.ty,
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            tys,
+            [
+                Type::Float,
+                Type::Float,
+                Type::Float,
+                Type::Bool,
+                Type::Float
+            ]
+        );
+        ok("var x = 1.0; x += 2.5; x *= x; x -= 1.0; x /= 2.0; x %= 3.0;");
+        ok("print(1.5 == 1.5); print(1.5 != 2.5);");
+    }
+
+    #[test]
+    fn int_and_float_never_mix_implicitly() {
+        for src in [
+            "let x = 1 + 1.5;",
+            "let x = 1.5 + 1;",
+            "let x = 1 < 1.5;",
+            "let x = 1 == 1.0;",
+            "let x: Float = 1;",
+            "let x: Int = 1.5;",
+            "var f = 1.0; f = 2;",
+            "var i = 1; i += 1.5;",
+            "var f = 1.0; f += 1;",
+            "fn g(x: Float) { } g(1);",
+            "fn g() -> Int { return 1.5; }",
+        ] {
+            let e = errors(src);
+            assert_eq!(e.len(), 1, "{src}: {e:?}");
+        }
+        assert!(errors("let x = !1.5;")[0].contains("operator `!`"));
+        assert!(errors("let x = 1.5 && true;")[0].contains("cannot be applied"));
+    }
+
+    #[test]
+    fn conversions() {
+        let h = ok("let f = to_float(3); let i = to_int(2.9); print(to_int(to_float(1)));");
+        assert_eq!(h.local_count, 2);
+        assert!(
+            errors("let x = to_float(1.5);")[0].contains("`to_float` expects `Int`, found `Float`")
+        );
+        assert!(errors("let x = to_int(1);")[0].contains("`to_int` expects `Float`, found `Int`"));
+        assert!(errors("let x = to_float(1, 2);")[0].contains("exactly 1 argument"));
+        assert!(errors("let x = to_float();")[0].contains("exactly 1 argument"));
+        assert!(errors("let x = to_int(\"s\");")[0].contains("expects `Float`"));
+        assert!(errors("fn to_int() { }")[0].contains("`to_int` is built in"));
     }
 
     #[test]

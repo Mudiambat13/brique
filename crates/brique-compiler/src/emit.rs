@@ -8,7 +8,7 @@ use brique_bytecode::{
     CodeBuilder, Const, Function, LineEntry, Module, Op, MAX_LOCALS, MAX_STACK_DEPTH,
 };
 use brique_diagnostics::{Diagnostic, SourceFile, Span};
-use brique_semantics::hir::{Expr, ExprKind, Program, Stmt, StmtKind};
+use brique_semantics::hir::{Conversion, Expr, ExprKind, Program, Stmt, StmtKind};
 use brique_types::Type;
 
 pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> {
@@ -300,6 +300,17 @@ impl Emitter<'_> {
             ExprKind::Local(slot) => {
                 self.op(Op::LoadLocal(*slot));
             }
+            ExprKind::Float(n) => {
+                self.op(Op::PushFloat(*n));
+            }
+            ExprKind::Convert { kind, operand } => {
+                self.expr(operand);
+                self.mark(e.span);
+                self.op(match kind {
+                    Conversion::IntToFloat => Op::IntToFloat,
+                    Conversion::FloatToInt => Op::FloatToInt,
+                });
+            }
             ExprKind::Call { func, args } => {
                 for a in args {
                     self.expr(a);
@@ -309,9 +320,10 @@ impl Emitter<'_> {
             }
             ExprKind::Unary { op, operand } => {
                 self.expr(operand);
-                self.op(match op {
-                    UnaryOp::Neg => Op::Neg,
-                    UnaryOp::Not => Op::Not,
+                self.op(match (op, operand.ty) {
+                    (UnaryOp::Neg, Type::Float) => Op::FNeg,
+                    (UnaryOp::Neg, _) => Op::Neg,
+                    (UnaryOp::Not, _) => Op::Not,
                 });
             }
             ExprKind::Binary { op, lhs, rhs } => match op {
@@ -321,18 +333,29 @@ impl Emitter<'_> {
                     self.expr(lhs);
                     self.expr(rhs);
                     self.mark(e.span); // attribute the operation itself to its own line
+                    let float = lhs.ty == Type::Float;
                     self.op(match op {
                         BinaryOp::Add if lhs.ty == Type::String => Op::Concat,
+                        BinaryOp::Add if float => Op::FAdd,
                         BinaryOp::Add => Op::Add,
+                        BinaryOp::Sub if float => Op::FSub,
                         BinaryOp::Sub => Op::Sub,
+                        BinaryOp::Mul if float => Op::FMul,
                         BinaryOp::Mul => Op::Mul,
+                        BinaryOp::Div if float => Op::FDiv,
                         BinaryOp::Div => Op::Div,
+                        BinaryOp::Rem if float => Op::FRem,
                         BinaryOp::Rem => Op::Rem,
+                        // `==`/`!=` compare any two equal types, floats per IEEE 754
                         BinaryOp::Eq => Op::Eq,
                         BinaryOp::Ne => Op::Ne,
+                        BinaryOp::Lt if float => Op::FLt,
                         BinaryOp::Lt => Op::Lt,
+                        BinaryOp::Le if float => Op::FLe,
                         BinaryOp::Le => Op::Le,
+                        BinaryOp::Gt if float => Op::FGt,
                         BinaryOp::Gt => Op::Gt,
+                        BinaryOp::Ge if float => Op::FGe,
                         BinaryOp::Ge => Op::Ge,
                         BinaryOp::And | BinaryOp::Or => unreachable!("handled above"),
                     });

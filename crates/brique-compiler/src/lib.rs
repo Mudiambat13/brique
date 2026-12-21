@@ -481,6 +481,120 @@ if answer == 42 {
     }
 
     #[test]
+    fn float_arithmetic_and_printing() {
+        let src = "print(1.5 + 2.25); print(10.0 / 4.0); print(2.0 * 3.0); print(7.5 - 0.5);
+                   print(-2.5); print(7.5 % 2.0); print(-7.5 % 2.0); print(0.1 + 0.2);
+                   print(1.0); print(100000.0); print(1e3); print(2.5e-3);";
+        assert_eq!(
+            run_src(src).unwrap(),
+            "3.75\n2.5\n6.0\n7.0\n-2.5\n1.5\n-1.5\n0.30000000000000004\n1.0\n100000.0\n1000.0\n0.0025\n"
+        );
+    }
+
+    #[test]
+    fn float_precedence_and_variables() {
+        let src = "var x = 1.5; x += 2.0 * 3.0; print(x); x -= 0.5; x *= 2.0; x /= 4.0; print(x);
+                   let r = 2.0; print(3.14159 * r * r);";
+        assert_eq!(run_src(src).unwrap(), "7.5\n3.5\n12.56636\n");
+    }
+
+    #[test]
+    fn float_comparisons() {
+        let src = "print(1.5 < 2.5); print(2.5 <= 2.5); print(3.5 > 4.5); print(4.5 >= 4.5);
+                   print(0.5 == 0.5); print(0.5 != 0.5);";
+        assert_eq!(
+            run_src(src).unwrap(),
+            "true\ntrue\nfalse\ntrue\ntrue\nfalse\n"
+        );
+    }
+
+    #[test]
+    fn float_follows_ieee_754_without_runtime_errors() {
+        // division by zero is infinity / NaN, never an error; overflow is infinity
+        let src = "let zero = 0.0; print(1.0 / zero); print(-1.0 / zero); print(zero / zero);
+                   print(1e308 * 10.0); print(5.0 % zero);";
+        assert_eq!(run_src(src).unwrap(), "inf\n-inf\nNaN\ninf\nNaN\n");
+        // NaN is unequal to everything, itself included, and unordered
+        let src = "let nan = 0.0 / 0.0; print(nan == nan); print(nan != nan);
+                   print(nan < 1.0); print(nan >= 1.0);";
+        assert_eq!(run_src(src).unwrap(), "false\ntrue\nfalse\nfalse\n");
+        // negative zero equals zero but prints with its sign
+        let src = "let nz = -0.0; print(nz); print(nz == 0.0);";
+        assert_eq!(run_src(src).unwrap(), "-0.0\ntrue\n");
+    }
+
+    #[test]
+    fn explicit_conversions() {
+        let src = "print(to_float(3)); print(to_float(-7) / 2.0);
+                   print(to_int(2.9)); print(to_int(-2.9)); print(to_int(0.0 - 0.5));
+                   print(to_float(9223372036854775807));
+                   print(to_int(-9223372036854775808.0));";
+        assert_eq!(
+            run_src(src).unwrap(),
+            "3.0\n-3.5\n2\n-2\n0\n9.223372036854776e18\n-9223372036854775808\n"
+        );
+    }
+
+    #[test]
+    fn invalid_float_to_int_conversions_are_runtime_errors() {
+        for src in [
+            "print(to_int(0.0 / 0.0));",
+            "print(to_int(1.0 / 0.0));",
+            "print(to_int(-1.0 / 0.0));",
+            "print(to_int(9223372036854775808.0));",
+            "print(to_int(1e30));",
+        ] {
+            let e = run_src(src).unwrap_err();
+            assert!(e.contains("cannot convert"), "{src}: {e}");
+        }
+    }
+
+    #[test]
+    fn floats_in_functions_and_loops() {
+        let src = "fn area(r: Float) -> Float { return 3.0 * r * r; }
+                   fn mean(a: Float, b: Float) -> Float { return (a + b) / 2.0; }
+                   var total = 0.0; var i = 1;
+                   while i <= 4 { total += to_float(i) * 0.5; i += 1; }
+                   print(area(2.0)); print(mean(1.0, 4.0)); print(total);";
+        assert_eq!(run_src(src).unwrap(), "12.0\n2.5\n5.0\n");
+    }
+
+    #[test]
+    fn newton_square_root() {
+        let src = "fn sqrt(x: Float) -> Float {
+                       var g = x / 2.0;
+                       var i = 0;
+                       while i < 30 { g = (g + x / g) / 2.0; i += 1; }
+                       return g;
+                   }
+                   print(sqrt(2.0)); print(sqrt(144.0));";
+        assert_eq!(run_src(src).unwrap(), "1.414213562373095\n12.0\n");
+    }
+
+    #[test]
+    fn float_bytecode_round_trips_exactly() {
+        let src = "print(0.1 + 0.2); print(1e308 * 10.0); print(-0.0); print(to_int(7.9));";
+        let file = SourceFile::new("t.bq", src);
+        let module = compile(&file).unwrap();
+        let decoded = Module::decode(&module.encode().unwrap()).unwrap();
+        let v = brique_bytecode::verify(decoded).unwrap();
+        let mut out = Vec::new();
+        run(&v, &mut out, Limits::default()).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "0.30000000000000004\ninf\n-0.0\n7\n"
+        );
+    }
+
+    #[test]
+    fn float_type_errors_are_compile_errors() {
+        let e = run_src("print(1 + 2.5);").unwrap_err();
+        assert!(e.contains("cannot be applied to `Int` and `Float`"), "{e}");
+        let e = run_src("let x: Int = 2.5;").unwrap_err();
+        assert!(e.contains("expected `Int`, found `Float`"), "{e}");
+    }
+
+    #[test]
     fn empty_program_runs() {
         assert_eq!(run_src("").unwrap(), "");
         assert_eq!(run_src("// just a comment\n").unwrap(), "");

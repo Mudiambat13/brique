@@ -1,0 +1,2 @@
+// runtime-error: cannot convert inf to Int
+print(to_int(1.0 / 0.0));

@@ -6,7 +6,23 @@ release may change the language.
 
 ## [Unreleased]
 
+First stage of 0.4.0 "Advanced data types".
+
+### Added
+- `Float` type (alias `Float64`): IEEE 754 binary64, literals such as `1.5`,
+  `1e3`, `2.5e-3`, arithmetic, comparisons, unary minus, compound assignment.
+  Overflow and division by zero follow IEEE 754 (`inf`, `NaN`), not runtime
+  errors.
+- Built-in `to_float(Int)` and `to_int(Float)`; there is no implicit
+  `Int`/`Float` conversion. `to_int` truncates and fails at run time on NaN,
+  infinities and out-of-range values.
+- Bytecode: `PUSH_FLOAT`, `FADD FSUB FMUL FDIV FREM FNEG`, `FLT FLE FGT FGE`,
+  `INT_TO_FLOAT`, `FLOAT_TO_INT`.
+
 ### Changed
+- `.bbc` format version is now 3; older files are rejected.
+- `Float` and `Float64` are no longer reported as "planned" types; `Float32`
+  still is.
 - The project is licensed under the MIT license only (previously declared as
   `MIT OR Apache-2.0`).
 

@@ -45,6 +45,8 @@ pub enum RuntimeErrorKind {
     StepLimitExceeded,
     StringTooLong,
     CallDepthExceeded,
+    /// `to_int` applied to NaN or a value outside the `Int` range.
+    InvalidConversion,
     /// Execution reached code the compiler marked unreachable.
     Trap,
     /// Operand of the wrong type. Unreachable for programs produced by the
@@ -74,10 +76,12 @@ impl fmt::Display for RuntimeError {
 
 impl std::error::Error for RuntimeError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Not `Eq`: `Float` follows IEEE 754 (`NaN != NaN`).
+#[derive(Debug, Clone, PartialEq)]
 enum Value {
     Unit,
     Int(i64),
+    Float(f64),
     Bool(bool),
     Str(Rc<str>),
 }
@@ -291,6 +295,7 @@ impl Frame<'_> {
                     let v = self.pop(at)?;
                     let res = match &v {
                         Value::Int(n) => writeln!(out, "{n}"),
+                        Value::Float(f) => writeln!(out, "{f:?}"),
                         Value::Bool(b) => writeln!(out, "{b}"),
                         Value::Str(s) => writeln!(out, "{s}"),
                         Value::Unit => writeln!(out, "()"),
@@ -304,6 +309,51 @@ impl Frame<'_> {
                     }
                 }
                 Op::PushUnit => self.stack.push(Value::Unit),
+                Op::PushFloat(v) => self.stack.push(Value::Float(v)),
+                Op::FAdd | Op::FSub | Op::FMul | Op::FDiv | Op::FRem => {
+                    let b = self.pop_float(at)?;
+                    let a = self.pop_float(at)?;
+                    let r = match op {
+                        Op::FAdd => a + b,
+                        Op::FSub => a - b,
+                        Op::FMul => a * b,
+                        Op::FDiv => a / b,
+                        _ => a % b,
+                    };
+                    self.stack.push(Value::Float(r));
+                }
+                Op::FNeg => {
+                    let v = self.pop_float(at)?;
+                    self.stack.push(Value::Float(-v));
+                }
+                Op::FLt | Op::FLe | Op::FGt | Op::FGe => {
+                    let b = self.pop_float(at)?;
+                    let a = self.pop_float(at)?;
+                    let r = match op {
+                        Op::FLt => a < b,
+                        Op::FLe => a <= b,
+                        Op::FGt => a > b,
+                        _ => a >= b,
+                    };
+                    self.stack.push(Value::Bool(r));
+                }
+                Op::IntToFloat => {
+                    let n = self.pop_int(at)?;
+                    self.stack.push(Value::Float(n as f64));
+                }
+                Op::FloatToInt => {
+                    let f = self.pop_float(at)?;
+                    // 2^63 is exactly representable; valid results lie in [-2^63, 2^63).
+                    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+                    if f.is_nan() || !(-LIMIT..LIMIT).contains(&f) {
+                        return Err(self.fail(
+                            at,
+                            RuntimeErrorKind::InvalidConversion,
+                            format!("cannot convert {f:?} to Int: not a finite value in range"),
+                        ));
+                    }
+                    self.stack.push(Value::Int(f as i64));
+                }
                 Op::Call(i) => return Ok(Exit::Call(i)),
                 Op::Return => {
                     let v = self.pop(at)?;
@@ -381,6 +431,13 @@ impl Frame<'_> {
         match self.pop(at)? {
             Value::Int(n) => Ok(n),
             _ => Err(self.mismatch(at, "expected an Int operand")),
+        }
+    }
+
+    fn pop_float(&mut self, at: usize) -> Result<f64, RuntimeError> {
+        match self.pop(at)? {
+            Value::Float(f) => Ok(f),
+            _ => Err(self.mismatch(at, "expected a Float operand")),
         }
     }
 
@@ -830,6 +887,50 @@ mod tests {
         };
         let e = run(&m, &mut Vec::new(), tight).unwrap_err();
         assert_eq!(e.kind, RuntimeErrorKind::StepLimitExceeded);
+    }
+
+    fn fbin(a: f64, b: f64, op: Op) -> String {
+        run_ops(&[Op::PushFloat(a), Op::PushFloat(b), op, Op::Print, Op::Halt]).unwrap()
+    }
+
+    #[test]
+    fn float_ops() {
+        assert_eq!(fbin(1.5, 2.0, Op::FAdd), "3.5\n");
+        assert_eq!(fbin(1.5, 2.0, Op::FSub), "-0.5\n");
+        assert_eq!(fbin(1.5, 2.0, Op::FMul), "3.0\n");
+        assert_eq!(fbin(1.0, 4.0, Op::FDiv), "0.25\n");
+        assert_eq!(fbin(-7.5, 2.0, Op::FRem), "-1.5\n");
+        assert_eq!(fbin(1.0, 0.0, Op::FDiv), "inf\n");
+        assert_eq!(fbin(0.0, 0.0, Op::FDiv), "NaN\n");
+        assert_eq!(fbin(1.0, 2.0, Op::FLt), "true\n");
+        assert_eq!(fbin(2.0, 2.0, Op::FLe), "true\n");
+        assert_eq!(fbin(f64::NAN, 2.0, Op::FGe), "false\n");
+        assert_eq!(fbin(f64::NAN, f64::NAN, Op::Eq), "false\n");
+        assert_eq!(fbin(f64::NAN, f64::NAN, Op::Ne), "true\n");
+    }
+
+    #[test]
+    fn float_conversions_and_type_confusion() {
+        let t = |ops: &[Op]| run_ops(ops);
+        assert_eq!(
+            t(&[Op::PushInt(3), Op::IntToFloat, Op::Print, Op::Halt]).unwrap(),
+            "3.0\n"
+        );
+        assert_eq!(
+            t(&[Op::PushFloat(-2.9), Op::FloatToInt, Op::Print, Op::Halt]).unwrap(),
+            "-2\n"
+        );
+        let e = t(&[Op::PushFloat(f64::NAN), Op::FloatToInt, Op::Halt]).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::InvalidConversion);
+        let e = t(&[Op::PushFloat(2f64.powi(63)), Op::FloatToInt, Op::Halt]).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::InvalidConversion);
+        // hand-written bytecode that mixes types fails cleanly
+        let e = t(&[Op::PushInt(1), Op::PushFloat(1.0), Op::FAdd, Op::Halt]).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::TypeMismatch);
+        let e = t(&[Op::PushFloat(1.0), Op::PushFloat(1.0), Op::Add, Op::Halt]).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::TypeMismatch);
+        let e = t(&[Op::PushFloat(1.0), Op::PushInt(1), Op::Eq, Op::Halt]).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::TypeMismatch);
     }
 
     #[test]
