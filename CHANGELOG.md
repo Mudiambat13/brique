@@ -4,6 +4,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow
 [Semantic Versioning](https://semver.org/). While the major version is 0, any
 release may change the language.
 
+## [Unreleased]
+
+### Changed
+- The project is licensed under the MIT license only (previously declared as
+  `MIT OR Apache-2.0`).
+
 ## [0.3.0] - 2026-12-21
 
 ### Added

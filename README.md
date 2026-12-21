@@ -134,5 +134,4 @@ tools · 0.9.0 runtime & stdlib · 1.0.0 stable.
 
 ## License
 
-MIT (see `LICENSE-MIT`). The manifests declare `MIT OR Apache-2.0`; the
-`LICENSE-APACHE` text still has to be added to the repository.
+MIT. See [`LICENSE-MIT`](LICENSE-MIT).
