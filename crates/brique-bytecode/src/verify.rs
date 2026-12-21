@@ -4,6 +4,8 @@
 //! * every instruction decodes and lies fully inside the code;
 //! * constant and local indices are in range, `PUSH_STRING` names a string;
 //! * jump targets are instruction boundaries inside the function;
+//! * `CALL` names an existing function other than the entry function, and
+//!   `RETURN` is reached with exactly one value on the stack;
 //! * the operand stack never underflows or exceeds [`MAX_STACK_DEPTH`] on any
 //!   path, and every join point is reached with one consistent depth;
 //! * execution cannot fall off the end of the code.
@@ -111,6 +113,13 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                 Some(Const::Str(_)) => {}
                 None => return Err((Some(pc), format!("constant index {i} out of range"))),
             },
+            Op::Call(i) => match module.functions.get(i as usize) {
+                None => return Err((Some(pc), format!("function index {i} out of range"))),
+                Some(_) if i == 0 => {
+                    return Err((Some(pc), "the entry function cannot be called".into()));
+                }
+                Some(_) => {}
+            },
             Op::LoadLocal(i) | Op::StoreLocal(i) if i >= f.local_count => {
                 return Err((Some(pc), format!("local index {i} out of range")));
             }
@@ -138,19 +147,29 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
             None => depth_at[idx] = Some(depth),
         }
         let (offset, op) = ops[idx];
-        let (pops, pushes) = op.stack_effect();
+        let (mut pops, pushes) = op.stack_effect();
+        if let Op::Call(i) = op {
+            // index already validated in pass 1
+            pops = module.functions[i as usize].arity;
+        }
         if pops > depth {
             return Err((Some(offset), "operand stack underflow".into()));
         }
         // The peak is reached mid-instruction only for DUP-like ops, where
         // pushes >= pops, so checking the result depth suffices.
+        if op == Op::Return && depth != 1 {
+            return Err((
+                Some(offset),
+                format!("`return` needs exactly one value on the stack, found {depth}"),
+            ));
+        }
         let after = depth - pops + pushes;
         if after > MAX_STACK_DEPTH {
             return Err((Some(offset), "operand stack too deep".into()));
         }
 
         let mut successors: Vec<usize> = Vec::with_capacity(2);
-        let falls_through = !matches!(op, Op::Jump(_) | Op::Halt);
+        let falls_through = !matches!(op, Op::Jump(_) | Op::Halt | Op::Return | Op::Trap);
         if falls_through {
             if idx + 1 >= ops.len() {
                 return Err((
@@ -327,6 +346,113 @@ mod tests {
             crate::LineEntry { offset: 1, line: 2 },
         ];
         assert!(err(m).contains("not sorted"));
+    }
+
+    fn two_functions(main: &[Op], callee: &[Op], arity: u32, locals: u32) -> Module {
+        let enc = |ops: &[Op]| {
+            let mut b = CodeBuilder::new();
+            for op in ops {
+                b.emit(*op);
+            }
+            b.finish()
+        };
+        Module {
+            constants: vec![],
+            functions: vec![
+                Function {
+                    name: "main".into(),
+                    arity: 0,
+                    local_count: 0,
+                    code: enc(main),
+                    lines: vec![],
+                },
+                Function {
+                    name: "f".into(),
+                    arity,
+                    local_count: locals,
+                    code: enc(callee),
+                    lines: vec![],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn accepts_calls_and_returns() {
+        let m = two_functions(
+            &[
+                Op::PushInt(1),
+                Op::PushInt(2),
+                Op::Call(1),
+                Op::Print,
+                Op::Halt,
+            ],
+            &[Op::LoadLocal(0), Op::LoadLocal(1), Op::Add, Op::Return],
+            2,
+            2,
+        );
+        assert!(verify(m).is_ok());
+    }
+
+    #[test]
+    fn rejects_bad_calls() {
+        // out-of-range function index
+        let m = two_functions(
+            &[Op::Call(9), Op::Pop, Op::Halt],
+            &[Op::PushUnit, Op::Return],
+            0,
+            0,
+        );
+        assert!(err(m).contains("function index 9 out of range"));
+        // calling the entry function
+        let m = two_functions(
+            &[Op::Call(0), Op::Pop, Op::Halt],
+            &[Op::PushUnit, Op::Return],
+            0,
+            0,
+        );
+        assert!(err(m).contains("entry function cannot be called"));
+        // too few arguments on the stack for the callee's arity
+        let m = two_functions(
+            &[Op::PushInt(1), Op::Call(1), Op::Pop, Op::Halt],
+            &[Op::LoadLocal(0), Op::Return],
+            2,
+            2,
+        );
+        assert!(err(m).contains("underflow"));
+    }
+
+    #[test]
+    fn return_must_leave_exactly_the_value() {
+        let m = two_functions(
+            &[Op::Call(1), Op::Pop, Op::Halt],
+            &[Op::PushInt(1), Op::PushInt(2), Op::Return],
+            0,
+            0,
+        );
+        assert!(err(m).contains("exactly one value"));
+        let m = two_functions(&[Op::Call(1), Op::Pop, Op::Halt], &[Op::Return], 0, 0);
+        assert!(err(m).contains("underflow"));
+    }
+
+    #[test]
+    fn trap_and_return_end_a_function() {
+        let m = two_functions(&[Op::Call(1), Op::Pop, Op::Halt], &[Op::Trap], 0, 0);
+        assert!(verify(m).is_ok());
+        // falling off the end of a callee is still rejected
+        let m = two_functions(
+            &[Op::Call(1), Op::Pop, Op::Halt],
+            &[Op::PushInt(1), Op::Pop],
+            0,
+            0,
+        );
+        assert!(err(m).contains("past the end"));
+    }
+
+    #[test]
+    fn rejects_arity_larger_than_locals() {
+        let m = two_functions(&[Op::Halt], &[Op::PushUnit, Op::Return], 3, 1);
+        assert!(err(m).contains("arity exceeds local count"));
     }
 
     #[test]

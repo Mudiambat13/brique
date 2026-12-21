@@ -6,8 +6,7 @@ use brique_diagnostics::{Diagnostic, Span};
 /// Words reserved by the language design but not implemented in this version.
 /// Reserving them now keeps programs written today valid tomorrow.
 pub const RESERVED: &[&str] = &[
-    "const", "fn", "struct", "trait", "impl", "enum", "match", "for", "in", "return", "import",
-    "async", "await",
+    "const", "struct", "trait", "impl", "enum", "match", "for", "in", "import", "async", "await",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -15,6 +14,8 @@ pub enum TokenKind {
     // keywords
     Let,
     Var,
+    Fn,
+    Return,
     If,
     Else,
     While,
@@ -37,6 +38,7 @@ pub enum TokenKind {
     Colon,
     Semi,
     Comma,
+    Arrow,
     Assign,
     PlusEq,
     MinusEq,
@@ -66,6 +68,9 @@ impl TokenKind {
         match self {
             TokenKind::Let => "`let`".into(),
             TokenKind::Var => "`var`".into(),
+            TokenKind::Fn => "`fn`".into(),
+            TokenKind::Return => "`return`".into(),
+            TokenKind::Arrow => "`->`".into(),
             TokenKind::While => "`while`".into(),
             TokenKind::Loop => "`loop`".into(),
             TokenKind::Break => "`break`".into(),
@@ -229,6 +234,8 @@ impl Lexer<'_> {
         let kind = match text {
             "let" => TokenKind::Let,
             "var" => TokenKind::Var,
+            "fn" => TokenKind::Fn,
+            "return" => TokenKind::Return,
             "while" => TokenKind::While,
             "loop" => TokenKind::Loop,
             "break" => TokenKind::Break,
@@ -359,6 +366,10 @@ impl Lexer<'_> {
             ';' => Some(TokenKind::Semi),
             ',' => Some(TokenKind::Comma),
             '+' => two(self, '=', TokenKind::PlusEq, Some(TokenKind::Plus)),
+            '-' if self.peek() == Some('>') => {
+                self.bump();
+                Some(TokenKind::Arrow)
+            }
             '-' => two(self, '=', TokenKind::MinusEq, Some(TokenKind::Minus)),
             '*' => two(self, '=', TokenKind::StarEq, Some(TokenKind::Star)),
             '/' => two(self, '=', TokenKind::SlashEq, Some(TokenKind::Slash)),
@@ -464,8 +475,8 @@ mod tests {
 
     #[test]
     fn reserved_words() {
-        let k = kinds("fn for");
-        assert_eq!(k[0], TokenKind::Reserved("fn".into()));
+        let k = kinds("struct for");
+        assert_eq!(k[0], TokenKind::Reserved("struct".into()));
         assert_eq!(k[1], TokenKind::Reserved("for".into()));
     }
 
@@ -495,6 +506,16 @@ mod tests {
                 TokenKind::Eof
             ]
         );
+    }
+
+    #[test]
+    fn function_tokens() {
+        let k = kinds("fn f(a: Int) -> Int { return a - -1 -> }");
+        assert!(k.contains(&TokenKind::Fn));
+        assert!(k.contains(&TokenKind::Return));
+        assert_eq!(k.iter().filter(|t| **t == TokenKind::Arrow).count(), 2);
+        // `a - -1` must stay two minus signs, not an arrow or `-=`
+        assert_eq!(k.iter().filter(|t| **t == TokenKind::Minus).count(), 2);
     }
 
     #[test]

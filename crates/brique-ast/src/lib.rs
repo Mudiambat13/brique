@@ -4,7 +4,26 @@ use brique_diagnostics::Span;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
+    /// Top-level function declarations, in source order.
+    pub funcs: Vec<FnDecl>,
+    /// Top-level statements: the program's entry code (`main`).
     pub stmts: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Param {
+    pub name: Ident,
+    pub ty: TypeRef,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FnDecl {
+    pub name: Ident,
+    pub params: Vec<Param>,
+    /// `None` means the function returns `Unit`.
+    pub ret: Option<TypeRef>,
+    pub body: Block,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +75,8 @@ pub enum StmtKind {
     },
     Break,
     Continue,
+    /// `return;` or `return expr;`
+    Return(Option<Expr>),
     /// A bare `{ ... }` block introducing a lexical scope.
     Block(Block),
     Expr(Expr),

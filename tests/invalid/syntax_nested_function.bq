@@ -1,0 +1,4 @@
+// error: functions can only be declared at the top level
+fn outer() {
+    fn inner() { }
+}

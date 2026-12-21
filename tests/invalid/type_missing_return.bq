@@ -1,0 +1,6 @@
+// error: may finish without returning a value
+fn f(a: Int) -> Int {
+    if a > 0 {
+        return 1;
+    }
+}

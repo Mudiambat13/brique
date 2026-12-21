@@ -9,6 +9,7 @@ pub mod opcode {
     pub const PUSH_INT: u8 = 0x01;
     pub const PUSH_BOOL: u8 = 0x02;
     pub const PUSH_STRING: u8 = 0x03;
+    pub const PUSH_UNIT: u8 = 0x04;
     pub const LOAD_LOCAL: u8 = 0x10;
     pub const STORE_LOCAL: u8 = 0x11;
     pub const DUP: u8 = 0x12;
@@ -31,6 +32,9 @@ pub mod opcode {
     pub const JUMP_IF_FALSE: u8 = 0x41;
     pub const JUMP_IF_TRUE: u8 = 0x42;
     pub const PRINT: u8 = 0x50;
+    pub const TRAP: u8 = 0x52;
+    pub const CALL: u8 = 0x60;
+    pub const RETURN: u8 = 0x61;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -40,6 +44,8 @@ pub enum Op {
     PushBool(bool),
     /// Operand: constant-pool index of a string.
     PushString(u32),
+    /// Pushes the `Unit` value.
+    PushUnit,
     LoadLocal(u32),
     StoreLocal(u32),
     Dup,
@@ -66,6 +72,16 @@ pub enum Op {
     JumpIfTrue(u32),
     /// Pops a value and writes it, followed by a newline, to the output.
     Print,
+    /// Calls function `index`: pops its `arity` arguments (the last argument is
+    /// on top, so argument 0 ends up in local slot 0), runs it in a new frame
+    /// and pushes its return value.
+    Call(u32),
+    /// Pops the return value and returns to the caller (ends the program when
+    /// executed by the entry function).
+    Return,
+    /// Aborts with a runtime error. The compiler emits it after code that must
+    /// never be reached (the end of a non-`Unit` function).
+    Trap,
     Halt,
 }
 
@@ -106,7 +122,8 @@ impl Op {
             | Op::StoreLocal(_)
             | Op::Jump(_)
             | Op::JumpIfFalse(_)
-            | Op::JumpIfTrue(_) => 5,
+            | Op::JumpIfTrue(_)
+            | Op::Call(_) => 5,
             _ => 1,
         }
     }
@@ -137,6 +154,10 @@ impl Op {
             Op::Jump(t) => with_u32(out, JUMP, t),
             Op::JumpIfFalse(t) => with_u32(out, JUMP_IF_FALSE, t),
             Op::JumpIfTrue(t) => with_u32(out, JUMP_IF_TRUE, t),
+            Op::Call(i) => with_u32(out, CALL, i),
+            Op::PushUnit => simple(out, PUSH_UNIT),
+            Op::Return => simple(out, RETURN),
+            Op::Trap => simple(out, TRAP),
             Op::Dup => simple(out, DUP),
             Op::Pop => simple(out, POP),
             Op::Add => simple(out, ADD),
@@ -178,6 +199,10 @@ impl Op {
             JUMP => Op::Jump(u32_at(code, pc + 1)?),
             JUMP_IF_FALSE => Op::JumpIfFalse(u32_at(code, pc + 1)?),
             JUMP_IF_TRUE => Op::JumpIfTrue(u32_at(code, pc + 1)?),
+            CALL => Op::Call(u32_at(code, pc + 1)?),
+            PUSH_UNIT => Op::PushUnit,
+            RETURN => Op::Return,
+            TRAP => Op::Trap,
             DUP => Op::Dup,
             POP => Op::Pop,
             ADD => Op::Add,
@@ -201,10 +226,19 @@ impl Op {
     }
 
     /// `(values popped, values pushed)`.
+    ///
+    /// `Call` depends on the callee's arity, which only the module knows, so
+    /// it reports `(0, 1)` here and the verifier/emitter add the arguments.
+    /// `Return` reports `(1, 0)`.
     pub fn stack_effect(&self) -> (u32, u32) {
         match self {
-            Op::PushInt(_) | Op::PushBool(_) | Op::PushString(_) | Op::LoadLocal(_) => (0, 1),
-            Op::StoreLocal(_) | Op::Pop | Op::Print => (1, 0),
+            Op::PushInt(_)
+            | Op::PushBool(_)
+            | Op::PushString(_)
+            | Op::PushUnit
+            | Op::LoadLocal(_)
+            | Op::Call(_) => (0, 1),
+            Op::StoreLocal(_) | Op::Pop | Op::Print | Op::Return => (1, 0),
             Op::Dup => (1, 2),
             Op::Add
             | Op::Sub
@@ -219,7 +253,7 @@ impl Op {
             | Op::Gt
             | Op::Ge => (2, 1),
             Op::Neg | Op::Not => (1, 1),
-            Op::Jump(_) | Op::Halt => (0, 0),
+            Op::Jump(_) | Op::Halt | Op::Trap => (0, 0),
             Op::JumpIfFalse(_) | Op::JumpIfTrue(_) => (1, 0),
         }
     }
@@ -279,6 +313,10 @@ mod tests {
             Op::PushBool(true),
             Op::PushBool(false),
             Op::PushString(7),
+            Op::PushUnit,
+            Op::Call(2),
+            Op::Return,
+            Op::Trap,
             Op::LoadLocal(3),
             Op::StoreLocal(9),
             Op::Dup,

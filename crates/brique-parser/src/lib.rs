@@ -26,11 +26,16 @@ pub fn parse(source: &str) -> (Program, Vec<Diagnostic>) {
         depth: 0,
     };
     let mut stmts = Vec::new();
+    let mut funcs = Vec::new();
     while !p.at(&TokenKind::Eof) && !p.too_many_errors() {
         let before = p.pos;
-        match p.stmt() {
-            Ok(s) => stmts.push(s),
-            Err(()) => p.recover(before),
+        let res = if p.at(&TokenKind::Fn) {
+            p.fn_decl().map(|f| funcs.push(f))
+        } else {
+            p.stmt().map(|s| stmts.push(s))
+        };
+        if res.is_err() {
+            p.recover(before);
         }
     }
     p.diags.truncate(MAX_ERRORS + 1);
@@ -41,7 +46,7 @@ pub fn parse(source: &str) -> (Program, Vec<Diagnostic>) {
             span,
         ));
     }
-    (Program { stmts }, p.diags)
+    (Program { funcs, stmts }, p.diags)
 }
 
 type PResult<T> = Result<T, ()>;
@@ -140,7 +145,9 @@ impl Parser {
                 | TokenKind::While
                 | TokenKind::Loop
                 | TokenKind::Break
-                | TokenKind::Continue => return,
+                | TokenKind::Continue
+                | TokenKind::Fn
+                | TokenKind::Return => return,
                 _ => {
                     self.advance();
                 }
@@ -173,6 +180,14 @@ impl Parser {
             TokenKind::While => self.while_stmt(),
             TokenKind::Loop => self.loop_stmt(),
             TokenKind::Break | TokenKind::Continue => self.jump_stmt(),
+            TokenKind::Return => self.return_stmt(),
+            TokenKind::Fn => {
+                let span = self.cur().span;
+                self.err(
+                    Diagnostic::error("functions can only be declared at the top level", span)
+                        .with_note("move this `fn` out of the enclosing block"),
+                )
+            }
             TokenKind::LBrace => {
                 let b = self.block()?;
                 Ok(Stmt {
@@ -257,6 +272,61 @@ impl Parser {
         Ok(Stmt {
             span: Span::new(start, self.prev_end()),
             kind: StmtKind::Loop { body },
+        })
+    }
+
+    fn return_stmt(&mut self) -> PResult<Stmt> {
+        let start = self.advance().span.start; // `return`
+        let value = if self.at(&TokenKind::Semi) {
+            None
+        } else {
+            Some(self.expr()?)
+        };
+        self.expect_semi(" after `return`")?;
+        Ok(Stmt {
+            span: Span::new(start, self.prev_end()),
+            kind: StmtKind::Return(value),
+        })
+    }
+
+    fn fn_decl(&mut self) -> PResult<FnDecl> {
+        let start = self.advance().span.start; // `fn`
+        let name = self.ident("as the function name")?;
+        self.expect(TokenKind::LParen, " after the function name")?;
+        let mut params = Vec::new();
+        if !self.at(&TokenKind::RParen) {
+            loop {
+                let pname = self.ident("as a parameter name")?;
+                self.expect(TokenKind::Colon, " (parameters need a type)")?;
+                let ty = self.type_ref()?;
+                params.push(Param { name: pname, ty });
+                if self.at(&TokenKind::Comma) {
+                    self.advance();
+                    if self.at(&TokenKind::RParen) {
+                        break; // trailing comma
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+        self.expect(TokenKind::RParen, " to close the parameter list")?;
+        let ret = if self.at(&TokenKind::Arrow) {
+            self.advance();
+            Some(self.type_ref()?)
+        } else {
+            None
+        };
+        self.enter()?;
+        let body = self.block();
+        self.leave();
+        let body = body?;
+        Ok(FnDecl {
+            name,
+            params,
+            ret,
+            span: Span::new(start, self.prev_end()),
+            body,
         })
     }
 
@@ -670,8 +740,8 @@ mod tests {
     fn reserved_words_get_a_clear_error() {
         let e = errs("for x in y { }");
         assert!(e[0].contains("`for` is reserved"), "{e:?}");
-        let e = errs("let x = fn;");
-        assert!(e[0].contains("`fn` is reserved"), "{e:?}");
+        let e = errs("let x = struct;");
+        assert!(e[0].contains("`struct` is reserved"), "{e:?}");
     }
 
     #[test]
@@ -791,6 +861,58 @@ mod tests {
         assert!(errs("break")[0].contains("expected `;` after `break`"));
         assert!(errs("x = ;")[0].contains("expected expression"));
         assert!(errs("x += 1")[0].contains("expected `;` after assignment"));
+    }
+
+    #[test]
+    fn function_declarations() {
+        let p = ok("fn add(a: Int, b: Int,) -> Int { return a + b; }\nfn hi() { print(\"x\"); }\nprint(add(1, 2));");
+        assert_eq!(p.funcs.len(), 2);
+        assert_eq!(p.stmts.len(), 1);
+        let f = &p.funcs[0];
+        assert_eq!(f.name.name, "add");
+        assert_eq!(f.params.len(), 2);
+        assert_eq!(f.ret.as_ref().unwrap().name, "Int");
+        assert!(p.funcs[1].ret.is_none());
+        assert!(p.funcs[1].params.is_empty());
+    }
+
+    #[test]
+    fn return_statements() {
+        let p = ok("fn f() -> Int { return 1 + 2; } fn g() { return; }");
+        let StmtKind::Return(Some(_)) = &p.funcs[0].body.stmts[0].kind else {
+            panic!()
+        };
+        assert!(matches!(
+            p.funcs[1].body.stmts[0].kind,
+            StmtKind::Return(None)
+        ));
+    }
+
+    #[test]
+    fn function_syntax_errors() {
+        assert!(errs("fn () { }")[0].contains("expected identifier as the function name"));
+        assert!(errs("fn f { }")[0].contains("expected `(`"));
+        assert!(errs("fn f(a) { }")[0].contains("parameters need a type"));
+        assert!(errs("fn f(a: Int { }")[0].contains("expected `)`"));
+        assert!(errs("fn f() -> { }")[0].contains("expected identifier as a type name"));
+        assert!(errs("fn f()")[0].contains("expected `{`"));
+        assert!(errs("return 1")[0].contains("expected `;` after `return`"));
+    }
+
+    #[test]
+    fn nested_functions_are_rejected() {
+        let e = errs("fn f() { fn g() { } }");
+        assert!(e[0].contains("only be declared at the top level"), "{e:?}");
+        let e = errs("if true { fn g() { } }");
+        assert!(e[0].contains("top level"), "{e:?}");
+    }
+
+    #[test]
+    fn recovery_continues_after_a_bad_function() {
+        let (p, d) = parse("fn broken( { }\nfn ok() { }\nlet x = 1;");
+        assert!(!d.is_empty());
+        assert_eq!(p.funcs.len(), 1);
+        assert_eq!(p.stmts.len(), 1);
     }
 
     #[test]

@@ -292,6 +292,195 @@ if answer == 42 {
     }
 
     #[test]
+    fn simple_function_call() {
+        let src = "fn add(a: Int, b: Int) -> Int { return a + b; }
+                   print(add(40, 2));";
+        assert_eq!(run_src(src).unwrap(), "42\n");
+    }
+
+    #[test]
+    fn argument_order_is_preserved() {
+        let src = "fn sub(a: Int, b: Int, c: Int) -> Int { return a - b * c; }
+                   print(sub(100, 7, 3));";
+        assert_eq!(run_src(src).unwrap(), "79\n");
+    }
+
+    #[test]
+    fn recursion_factorial_and_fibonacci() {
+        let src = "fn fact(n: Int) -> Int { if n <= 1 { return 1; } return n * fact(n - 1); }
+                   fn fib(n: Int) -> Int { if n < 2 { return n; } return fib(n - 1) + fib(n - 2); }
+                   print(fact(10)); print(fib(20));";
+        assert_eq!(run_src(src).unwrap(), "3628800\n6765\n");
+    }
+
+    #[test]
+    fn mutual_recursion_and_forward_calls() {
+        let src = "print(is_even(10)); print(is_even(7));
+                   fn is_even(n: Int) -> Bool { if n == 0 { return true; } return is_odd(n - 1); }
+                   fn is_odd(n: Int) -> Bool { if n == 0 { return false; } return is_even(n - 1); }";
+        assert_eq!(run_src(src).unwrap(), "true\nfalse\n");
+    }
+
+    #[test]
+    fn unit_functions_and_bare_return() {
+        let src = "fn greet(name: String) { print(\"Hello, \" + name); }
+                   fn early(n: Int) { if n > 1 { return; } print(\"small\"); }
+                   greet(\"BRIQUE\"); early(5); early(0);";
+        assert_eq!(run_src(src).unwrap(), "Hello, BRIQUE\nsmall\n");
+    }
+
+    #[test]
+    fn functions_have_private_locals_and_loops() {
+        let src = "fn sum_to(n: Int) -> Int {
+                       var total = 0;
+                       var i = 1;
+                       while i <= n { total += i; i += 1; }
+                       return total;
+                   }
+                   var total = 1000;
+                   print(sum_to(100));
+                   print(total);";
+        assert_eq!(run_src(src).unwrap(), "5050\n1000\n");
+    }
+
+    #[test]
+    fn return_from_inside_loops_and_blocks() {
+        let src = "fn find(limit: Int) -> Int {
+                       var i = 0;
+                       loop {
+                           i += 1;
+                           if i * i > limit { return i; }
+                       }
+                   }
+                   fn first_even(n: Int) -> Int {
+                       var i = n;
+                       while i < n + 10 { { if i % 2 == 0 { return i; } } i += 1; }
+                       return -1;
+                   }
+                   print(find(50)); print(first_even(7));";
+        assert_eq!(run_src(src).unwrap(), "8\n8\n");
+    }
+
+    #[test]
+    fn calls_nest_inside_expressions_and_arguments() {
+        let src = "fn sq(x: Int) -> Int { return x * x; }
+                   fn add(a: Int, b: Int) -> Int { return a + b; }
+                   print(add(sq(3), sq(add(1, 1))) * 2);
+                   print(sq(2) == 4 && add(1, 2) == 3);";
+        assert_eq!(run_src(src).unwrap(), "26\ntrue\n");
+    }
+
+    #[test]
+    fn every_value_type_can_be_a_parameter_and_result() {
+        let src =
+            "fn pick(b: Bool, x: String, y: String) -> String { if b { return x; } return y; }
+                   fn not(b: Bool) -> Bool { return !b; }
+                   print(pick(not(false), \"yes\", \"no\")); print(pick(false, \"yes\", \"no\"));";
+        assert_eq!(run_src(src).unwrap(), "yes\nno\n");
+    }
+
+    #[test]
+    fn call_result_can_be_discarded() {
+        let src = "fn noisy() -> Int { print(\"side effect\"); return 1; } noisy();";
+        assert_eq!(run_src(src).unwrap(), "side effect\n");
+    }
+
+    #[test]
+    fn short_circuit_skips_calls() {
+        let src = "fn boom() -> Bool { print(\"called\"); return true; }
+                   print(false && boom()); print(true || boom()); print(true && boom());";
+        assert_eq!(run_src(src).unwrap(), "false\ntrue\ncalled\ntrue\n");
+    }
+
+    #[test]
+    fn runaway_recursion_is_a_runtime_error_not_a_crash() {
+        let file = SourceFile::new(
+            "t.bq",
+            "fn f(n: Int) -> Int { return f(n + 1); }\nprint(f(0));",
+        );
+        let m = compile_verified(&file).unwrap();
+        let e = run(&m, &mut Vec::new(), Limits::default()).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::CallDepthExceeded);
+        assert_eq!(e.function, "f");
+        assert_eq!(e.line, Some(1));
+    }
+
+    #[test]
+    fn deep_legitimate_recursion_succeeds() {
+        let src = "fn count(n: Int) -> Int { if n == 0 { return 0; } return 1 + count(n - 1); }
+                   print(count(9000));";
+        assert_eq!(run_src(src).unwrap(), "9000\n");
+    }
+
+    #[test]
+    fn runtime_errors_inside_functions_name_the_function_and_line() {
+        let src = "fn div(a: Int, b: Int) -> Int {\n    return a / b;\n}\nprint(div(1, 0));\n";
+        let file = SourceFile::new("t.bq", src);
+        let m = compile_verified(&file).unwrap();
+        let e = run(&m, &mut Vec::new(), Limits::default()).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::DivisionByZero);
+        assert_eq!(e.function, "div");
+        assert_eq!(e.line, Some(2));
+    }
+
+    #[test]
+    fn function_bytecode_round_trips_through_bbc() {
+        let src = "fn fact(n: Int) -> Int { if n <= 1 { return 1; } return n * fact(n - 1); }
+                   print(fact(5));";
+        let file = SourceFile::new("t.bq", src);
+        let module = compile(&file).unwrap();
+        assert_eq!(module.functions.len(), 2);
+        assert_eq!(module.functions[1].name, "fact");
+        assert_eq!(module.functions[1].arity, 1);
+        let decoded = Module::decode(&module.encode().unwrap()).unwrap();
+        assert_eq!(decoded, module);
+        let v = brique_bytecode::verify(decoded).unwrap();
+        let mut out = Vec::new();
+        run(&v, &mut out, Limits::default()).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "120\n");
+    }
+
+    #[test]
+    fn hostile_call_depth_in_expressions_is_a_compile_error_not_an_ice() {
+        // 255 arguments per call, nested: each level holds up to 255 values on
+        // the operand stack, which must exceed the verifier's limit.
+        let args = vec!["1"; 254].join(", ");
+        let mut e = String::from("1");
+        for _ in 0..8 {
+            e = format!("f({args}, {e})");
+        }
+        let params: Vec<String> = (0..255).map(|i| format!("p{i}: Int")).collect();
+        let src = format!(
+            "fn f({}) -> Int {{ return 0; }}\nprint({e});",
+            params.join(", ")
+        );
+        let err = run_src(&src).unwrap_err();
+        assert!(
+            err.contains("too complex"),
+            "{}",
+            &err[..err.len().min(200)]
+        );
+        assert!(!err.contains("internal compiler error"));
+    }
+
+    #[test]
+    fn too_many_locals_is_a_compile_error_not_an_ice() {
+        let mut src = String::new();
+        for i in 0..70_000 {
+            src.push_str(&format!("let v{i} = 0;\n"));
+        }
+        let err = run_src(&src).unwrap_err();
+        assert!(err.contains("too many local variables"), "{err}");
+    }
+
+    #[test]
+    fn too_many_parameters_is_rejected() {
+        let params: Vec<String> = (0..256).map(|i| format!("p{i}: Int")).collect();
+        let src = format!("fn f({}) {{ }}", params.join(", "));
+        assert!(run_src(&src).unwrap_err().contains("too many parameters"));
+    }
+
+    #[test]
     fn empty_program_runs() {
         assert_eq!(run_src("").unwrap(), "");
         assert_eq!(run_src("// just a comment\n").unwrap(), "");

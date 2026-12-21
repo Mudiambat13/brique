@@ -1,6 +1,6 @@
-# BRIQUE 0.2.0 language reference
+# BRIQUE 0.3.0 language reference
 
-This document specifies exactly what version 0.2.0 accepts. Anything from the
+This document specifies exactly what version 0.3.0 accepts. Anything from the
 design that is absent here is not implemented.
 
 ## Source text
@@ -51,6 +51,41 @@ for a `String` variable). Assigning to a `let` binding or an undeclared name is 
 compile error. Assignment is a statement, not an expression, so `a = b = 1` is
 not valid.
 
+## Functions
+
+```bq
+fn add(a: Int, b: Int) -> Int {
+    return a + b;
+}
+
+fn greet(name: String) {      // no `->`: returns Unit
+    print("Hello, " + name);
+}
+```
+
+* Functions are declared at the **top level** only (no nesting, no closures)
+  and can be called before their declaration, so mutual recursion works.
+* Parameters need a type, are immutable, and live in the same scope as the
+  function body's top-level names. At most 255 parameters. A parameter cannot
+  have type `Unit`.
+* `-> Type` gives the return type; without it the function returns `Unit`.
+  `return expr;` must have exactly that type. `return;` is allowed only in
+  `Unit` functions, where reaching the closing `}` also returns.
+* A function with a non-`Unit` result must `return` on **every path**; otherwise
+  it is a compile error ("may finish without returning a value"). The analysis
+  is conservative: `if`/`else` where both branches return and an endless `loop`
+  (one with no `break`) count; a `while` loop never does, even `while true`.
+* Function bodies cannot see top-level variables of the program, only their
+  parameters, their own locals and other functions. Pass values as arguments.
+* Arguments are evaluated left to right and passed by value. A call has the
+  function's result type; calls returning `Unit` can only be used as
+  statements. A non-`Unit` result may be discarded: `f(1);`.
+* A function cannot be named `print`, and two functions cannot share a name.
+  There is no overloading.
+* Recursion is allowed. Nesting deeper than 10,000 active calls is a runtime
+  error ("call stack too deep"), configurable with `brique run --max-depth N`.
+* `return` at the top level is a compile error.
+
 ## Expressions
 
 Operators and typing:
@@ -79,21 +114,23 @@ when the left decides the result. Precedence is in `grammar.ebnf`.
   enclosing loop. Using either outside a loop is a compile error. There are no
   labels yet.
 * `{ ... }` — a bare block; it only introduces a scope.
+* `return;` / `return expr;` — see Functions.
 * `print(expr);` — writes the value and a newline. Takes exactly one argument
   of type `Int`, `Bool` or `String`. `print` is a statement, not a value.
 * An expression followed by `;` is allowed; its value is discarded.
 
 ## Strings
 
-Escapes: `\n \t \r \0 \\ \"`. A string literal cannot span lines. In 0.2.0 `{`
+Escapes: `\n \t \r \0 \\ \"`. A string literal cannot span lines. In 0.3.0 `{`
 and `}` are ordinary characters (no interpolation).
 
 ## Limits
 
-Nesting of blocks, loops, parentheses and operator chains is limited to 256
-levels (a diagnostic is reported beyond that). At run time: 1,000,000,000
-instructions (changeable with `brique run --max-steps N`) and 16 MiB per
-string. A non-terminating loop therefore ends with a runtime error rather than
+Nesting of blocks, loops, functions, parentheses and operator chains is limited
+to 256 levels (a diagnostic is reported beyond that). At run time: 1,000,000,000
+instructions (`--max-steps N`), 10,000 nested calls (`--max-depth N`) and 16 MiB per
+string. Expressions that would need more than 1024 operand-stack slots and
+functions with more than 65,536 locals are rejected at compile time. A non-terminating loop therefore ends with a runtime error rather than
 hanging forever.
 
 ## Diagnostics and exit codes
