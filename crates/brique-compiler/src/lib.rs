@@ -202,6 +202,96 @@ if answer == 42 {
     }
 
     #[test]
+    fn while_loop_counts() {
+        assert_eq!(
+            run_src("var i = 0; while i < 3 { print(i); i += 1; } print(\"done\");").unwrap(),
+            "0\n1\n2\ndone\n"
+        );
+        // condition false on entry: body never runs
+        assert_eq!(
+            run_src("while false { print(1); } print(2);").unwrap(),
+            "2\n"
+        );
+    }
+
+    #[test]
+    fn break_and_continue_target_the_innermost_loop() {
+        let src = "var i = 0; var out = 0;
+            while i < 3 {
+                var j = 0;
+                while true {
+                    j += 1;
+                    if j == 2 { continue; }
+                    if j > 3 { break; }
+                    out += 1;
+                }
+                i += 1;
+            }
+            print(out); print(i);";
+        // per outer iteration: j=1 counts, j=2 skipped, j=3 counts, j=4 breaks => 2
+        assert_eq!(run_src(src).unwrap(), "6\n3\n");
+    }
+
+    #[test]
+    fn break_in_nested_if_inside_loop() {
+        let src = "var n = 0; loop { n += 1; if n > 2 { if n == 4 { break; } } } print(n);";
+        assert_eq!(run_src(src).unwrap(), "4\n");
+    }
+
+    #[test]
+    fn compound_assignment_operators() {
+        let src = "var x = 10; x += 5; print(x); x -= 3; print(x); x *= 2; print(x);
+                   x /= 5; print(x); x %= 3; print(x);";
+        assert_eq!(run_src(src).unwrap(), "15\n12\n24\n4\n1\n");
+    }
+
+    #[test]
+    fn compound_assignment_evaluates_the_rhs_once_and_keeps_overflow_checks() {
+        let e = run_src("var x = 9223372036854775807; x += 1;").unwrap_err();
+        assert!(e.contains("integer overflow in addition"), "{e}");
+        let e = run_src("var x = 1; x /= 0;").unwrap_err();
+        assert!(e.contains("division by zero"), "{e}");
+    }
+
+    #[test]
+    fn mutation_is_visible_across_scopes_but_shadows_do_not_leak() {
+        let src = "var a = 1; { a = 2; var a = 50; a += 1; print(a); } print(a);";
+        assert_eq!(run_src(src).unwrap(), "51\n2\n");
+    }
+
+    #[test]
+    fn infinite_loops_stop_at_the_step_limit() {
+        let file = SourceFile::new("t.bq", "loop { }");
+        let m = compile_verified(&file).unwrap();
+        let limits = Limits {
+            max_steps: 10_000,
+            ..Limits::default()
+        };
+        let e = run(&m, &mut Vec::new(), limits).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::StepLimitExceeded);
+
+        let file = SourceFile::new("t.bq", "var i = 0; while true { i += 1; }");
+        let m = compile_verified(&file).unwrap();
+        let e = run(&m, &mut Vec::new(), limits).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::StepLimitExceeded);
+    }
+
+    #[test]
+    fn code_after_a_never_ending_loop_still_verifies() {
+        // The statements after `loop {}` are unreachable; the verifier must
+        // accept them rather than reject the program.
+        let file = SourceFile::new("t.bq", "loop { } print(1);");
+        compile_verified(&file).expect("unreachable code is allowed");
+    }
+
+    #[test]
+    fn many_loop_iterations_use_constant_stack() {
+        let out = run_src("var i = 0; var s = 0; while i < 100000 { s += i; i += 1; } print(s);")
+            .unwrap();
+        assert_eq!(out, "4999950000\n");
+    }
+
+    #[test]
     fn empty_program_runs() {
         assert_eq!(run_src("").unwrap(), "");
         assert_eq!(run_src("// just a comment\n").unwrap(), "");

@@ -4,16 +4,18 @@ BRIQUE is a statically typed programming language implemented in Rust. This
 repository is a Cargo monorepo containing the compiler, bytecode format,
 verifier and virtual machine.
 
-**Status: version 0.1.0 — "Foundation".** Only what is listed below exists. The
+**Status: version 0.2.0 — "Control flow".** Only what is listed below exists. The
 rest of the [roadmap](#roadmap) (native backend, package manager, standard
 library, LSP, …) is planned, not implemented.
 
 ## What works in 0.1.0
 
 * Types: `Int` (64-bit, checked arithmetic), `Bool`, `String`, `Unit`
-* `let` bindings with optional type annotation and local type inference
+* `let` (immutable) and `var` (mutable) bindings with optional type annotation
+  and local type inference; assignment and `+= -= *= /= %=`
 * Arithmetic, comparison and logical operators (`&&`/`||` short-circuit)
-* `if` / `else if` / `else`, lexical scopes and shadowing
+* `if` / `else if` / `else`, `while`, `loop`, `break`, `continue`, bare blocks,
+  lexical scopes and shadowing
 * `print(...)`
 * Pipeline: lexer → Pratt parser → AST → type checker → typed HIR → bytecode →
   verifier → VM
@@ -24,7 +26,7 @@ library, LSP, …) is planned, not implemented.
 * VM resource limits (instruction count, string size)
 
 Not yet implemented (reserved words are rejected with a clear message):
-mutable variables, loops, functions, collections, structs, traits, pattern
+functions, `for`, collections, structs, traits, pattern
 matching, modules, async, floats and the other numeric types, string
 interpolation.
 
@@ -49,11 +51,24 @@ if answer == 42 {
 }
 ```
 
+A 0.2.0 program (`tests/programs/loops.bq` has more):
+
+```bq
+var i = 0;
+var sum = 0;
+while i < 10 {
+    i += 1;
+    if i % 2 == 0 { continue; }
+    sum += i;
+}
+print(sum); // 25
+```
+
 ## CLI
 
 | Command | Purpose |
 |---|---|
-| `brique run <file.bq \| file.bbc>` | compile if needed, verify, run |
+| `brique run [--max-steps N] <file.bq \| file.bbc>` | compile if needed, verify, run |
 | `brique check <file.bq>` | parse and type-check only |
 | `brique compile <file.bq> [-o out.bbc]` | write verified bytecode |
 | `brique version` / `brique help` | |
@@ -100,13 +115,13 @@ added in the milestone that needs it.
 
 ## Roadmap
 
-0.1.0 Foundation ✅ · 0.2.0 control flow · 0.3.0 functions · 0.4.0 data types ·
+0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions · 0.4.0 data types ·
 0.5.0 modules · 0.6.0 typed IR · 0.7.0 native (Cranelift) · 0.8.0 developer
 tools · 0.9.0 runtime & stdlib · 1.0.0 stable.
 
 ## Documentation
 
-* [Language reference (0.1.0)](docs/specification/language-0.1.md)
+* [Language reference (0.2.0)](docs/specification/language.md)
 * [Grammar (EBNF)](docs/specification/grammar.ebnf)
 * [Architecture](docs/architecture/overview.md)
 * [Bytecode and VM](docs/runtime/bytecode.md)

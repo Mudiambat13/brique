@@ -1,0 +1,3 @@
+// error: operator `-=` cannot be applied
+var s = "a";
+s -= "b";

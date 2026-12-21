@@ -1,6 +1,6 @@
-# BRIQUE 0.1.0 language reference
+# BRIQUE 0.2.0 language reference
 
-This document specifies exactly what version 0.1.0 accepts. Anything from the
+This document specifies exactly what version 0.2.0 accepts. Anything from the
 design that is absent here is not implemented.
 
 ## Source text
@@ -31,14 +31,25 @@ smallest `Int` has no literal (`9223372036854775808` is too large); write
 
 ## Declarations and scope
 
-`let name [: Type] = expr;` creates an immutable binding. An initializer is
+`let name [: Type] = expr;` creates an immutable binding; `var name [: Type] = expr;`
+creates a mutable one. An initializer is
 mandatory. Without an annotation the type is inferred from the initializer; with
 one, the initializer must have exactly that type.
 
 A binding is visible from the end of its declaration to the end of the
-enclosing block. Redeclaring a name in the *same* block is an error; an inner
+enclosing block (loop bodies are blocks; each iteration gets fresh bindings for
+names declared inside the body). Redeclaring a name in the *same* block is an error; an inner
 block may shadow an outer name. The initializer cannot refer to the name being
 declared.
+
+## Assignment
+
+`x = expr;` stores a new value in a `var`. The value must have exactly the
+variable's type. `x += e`, `-=`, `*=`, `/=` and `%=` mean `x = x op e` (and
+follow the operator's typing and checked-arithmetic rules, so `s += "b"` works
+for a `String` variable). Assigning to a `let` binding or an undeclared name is a
+compile error. Assignment is a statement, not an expression, so `a = b = 1` is
+not valid.
 
 ## Expressions
 
@@ -61,20 +72,29 @@ when the left decides the result. Precedence is in `grammar.ebnf`.
 ## Statements
 
 * `if cond { ... } [else if cond { ... }]* [else { ... }]` — `cond` must be `Bool`.
+* `while cond { ... }` — repeats while `cond` (a `Bool`) is true; `cond` is
+  re-evaluated before every iteration.
+* `loop { ... }` — repeats until a `break`.
+* `break;` leaves and `continue;` skips to the next iteration of the innermost
+  enclosing loop. Using either outside a loop is a compile error. There are no
+  labels yet.
+* `{ ... }` — a bare block; it only introduces a scope.
 * `print(expr);` — writes the value and a newline. Takes exactly one argument
   of type `Int`, `Bool` or `String`. `print` is a statement, not a value.
 * An expression followed by `;` is allowed; its value is discarded.
 
 ## Strings
 
-Escapes: `\n \t \r \0 \\ \"`. A string literal cannot span lines. In 0.1.0 `{`
+Escapes: `\n \t \r \0 \\ \"`. A string literal cannot span lines. In 0.2.0 `{`
 and `}` are ordinary characters (no interpolation).
 
 ## Limits
 
-Nesting of blocks, parentheses and operator chains is limited to 256 levels
-(a diagnostic is reported beyond that). At run time: 1,000,000,000 instructions
-and 16 MiB per string.
+Nesting of blocks, loops, parentheses and operator chains is limited to 256
+levels (a diagnostic is reported beyond that). At run time: 1,000,000,000
+instructions (changeable with `brique run --max-steps N`) and 16 MiB per
+string. A non-terminating loop therefore ends with a runtime error rather than
+hanging forever.
 
 ## Diagnostics and exit codes
 

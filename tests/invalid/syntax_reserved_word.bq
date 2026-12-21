@@ -1,2 +1,2 @@
-// error: `while` is reserved
-while true { }
+// error: `for` is reserved
+for x in y { }

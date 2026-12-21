@@ -6,16 +6,21 @@ use brique_diagnostics::{Diagnostic, Span};
 /// Words reserved by the language design but not implemented in this version.
 /// Reserving them now keeps programs written today valid tomorrow.
 pub const RESERVED: &[&str] = &[
-    "var", "const", "fn", "struct", "trait", "impl", "enum", "match", "while", "for", "in", "loop",
-    "break", "continue", "return", "import", "async", "await",
+    "const", "fn", "struct", "trait", "impl", "enum", "match", "for", "in", "return", "import",
+    "async", "await",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // keywords
     Let,
+    Var,
     If,
     Else,
+    While,
+    Loop,
+    Break,
+    Continue,
     True,
     False,
     /// A reserved word that is not implemented yet.
@@ -33,6 +38,11 @@ pub enum TokenKind {
     Semi,
     Comma,
     Assign,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    PercentEq,
     EqEq,
     BangEq,
     Bang,
@@ -55,6 +65,16 @@ impl TokenKind {
     pub fn describe(&self) -> String {
         match self {
             TokenKind::Let => "`let`".into(),
+            TokenKind::Var => "`var`".into(),
+            TokenKind::While => "`while`".into(),
+            TokenKind::Loop => "`loop`".into(),
+            TokenKind::Break => "`break`".into(),
+            TokenKind::Continue => "`continue`".into(),
+            TokenKind::PlusEq => "`+=`".into(),
+            TokenKind::MinusEq => "`-=`".into(),
+            TokenKind::StarEq => "`*=`".into(),
+            TokenKind::SlashEq => "`/=`".into(),
+            TokenKind::PercentEq => "`%=`".into(),
             TokenKind::If => "`if`".into(),
             TokenKind::Else => "`else`".into(),
             TokenKind::True => "`true`".into(),
@@ -208,6 +228,11 @@ impl Lexer<'_> {
         let text = &self.src[start..self.pos];
         let kind = match text {
             "let" => TokenKind::Let,
+            "var" => TokenKind::Var,
+            "while" => TokenKind::While,
+            "loop" => TokenKind::Loop,
+            "break" => TokenKind::Break,
+            "continue" => TokenKind::Continue,
             "if" => TokenKind::If,
             "else" => TokenKind::Else,
             "true" => TokenKind::True,
@@ -333,11 +358,11 @@ impl Lexer<'_> {
             ':' => Some(TokenKind::Colon),
             ';' => Some(TokenKind::Semi),
             ',' => Some(TokenKind::Comma),
-            '+' => Some(TokenKind::Plus),
-            '-' => Some(TokenKind::Minus),
-            '*' => Some(TokenKind::Star),
-            '/' => Some(TokenKind::Slash),
-            '%' => Some(TokenKind::Percent),
+            '+' => two(self, '=', TokenKind::PlusEq, Some(TokenKind::Plus)),
+            '-' => two(self, '=', TokenKind::MinusEq, Some(TokenKind::Minus)),
+            '*' => two(self, '=', TokenKind::StarEq, Some(TokenKind::Star)),
+            '/' => two(self, '=', TokenKind::SlashEq, Some(TokenKind::Slash)),
+            '%' => two(self, '=', TokenKind::PercentEq, Some(TokenKind::Percent)),
             '=' => two(self, '=', TokenKind::EqEq, Some(TokenKind::Assign)),
             '!' => two(self, '=', TokenKind::BangEq, Some(TokenKind::Bang)),
             '<' => two(self, '=', TokenKind::Le, Some(TokenKind::Lt)),
@@ -439,9 +464,47 @@ mod tests {
 
     #[test]
     fn reserved_words() {
-        let k = kinds("while loop");
-        assert_eq!(k[0], TokenKind::Reserved("while".into()));
-        assert_eq!(k[1], TokenKind::Reserved("loop".into()));
+        let k = kinds("fn for");
+        assert_eq!(k[0], TokenKind::Reserved("fn".into()));
+        assert_eq!(k[1], TokenKind::Reserved("for".into()));
+    }
+
+    #[test]
+    fn loop_keywords_and_compound_assignment_tokens() {
+        let k = kinds("var while loop break continue += -= *= /= %= = == + - * / %");
+        assert_eq!(
+            k,
+            vec![
+                TokenKind::Var,
+                TokenKind::While,
+                TokenKind::Loop,
+                TokenKind::Break,
+                TokenKind::Continue,
+                TokenKind::PlusEq,
+                TokenKind::MinusEq,
+                TokenKind::StarEq,
+                TokenKind::SlashEq,
+                TokenKind::PercentEq,
+                TokenKind::Assign,
+                TokenKind::EqEq,
+                TokenKind::Plus,
+                TokenKind::Minus,
+                TokenKind::Star,
+                TokenKind::Slash,
+                TokenKind::Percent,
+                TokenKind::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn comments_are_not_confused_with_slash_eq() {
+        let k = kinds("a /= 2; // c\nb /* x */ /= 3");
+        assert_eq!(
+            k.iter().filter(|t| **t == TokenKind::SlashEq).count(),
+            2,
+            "{k:?}"
+        );
     }
 
     #[test]
