@@ -1,9 +1,13 @@
-(* BRIQUE 0.1.0 grammar. Notation: ISO-style EBNF; {x} zero or more, [x] optional. *)
+(* BRIQUE 0.2.0 grammar. Notation: ISO-style EBNF; {x} zero or more, [x] optional. *)
 
 program        = { statement } ;
 
-statement      = let_stmt | if_stmt | expr_stmt ;
-let_stmt       = "let" , identifier , [ ":" , type ] , "=" , expression , ";" ;
+statement      = let_stmt | assign_stmt | if_stmt | while_stmt | loop_stmt
+               | "break" , ";" | "continue" , ";" | block | expr_stmt ;
+let_stmt       = ( "let" | "var" ) , identifier , [ ":" , type ] , "=" , expression , ";" ;
+assign_stmt    = identifier , ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) , expression , ";" ;
+while_stmt     = "while" , expression , block ;
+loop_stmt      = "loop" , block ;
 expr_stmt      = expression , ";" ;
 if_stmt        = "if" , expression , block ,
                  [ "else" , ( if_stmt | block ) ] ;
@@ -35,5 +39,4 @@ escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
 comment        = "//" , { any - newline } | "/*" , { any } , "*/" ;
 
 (* Reserved, not yet usable:
-   var const fn struct trait impl enum match while for in loop break
-   continue return import async await                                   *)
+   const fn struct trait impl enum match for in return import async await *)

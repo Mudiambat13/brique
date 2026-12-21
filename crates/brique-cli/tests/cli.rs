@@ -253,6 +253,71 @@ fn version_and_help() {
 }
 
 #[test]
+fn max_steps_stops_infinite_loops_with_exit_3() {
+    let dir = tempdir("steps");
+    let f = dir.join("spin.bq");
+    fs::write(&f, "print(\"start\");\nloop { }\n").unwrap();
+    let out = brique()
+        .args(["run", "--max-steps", "5000"])
+        .arg(&f)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "start\n");
+    assert!(
+        stderr(&out).contains("instruction limit of 5000"),
+        "{}",
+        stderr(&out)
+    );
+
+    // option may also follow the file
+    let out = brique()
+        .arg("run")
+        .arg(&f)
+        .args(["--max-steps", "100"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+}
+
+#[test]
+fn bad_max_steps_values_are_usage_errors() {
+    for bad in [
+        vec!["--max-steps"],
+        vec!["--max-steps", "0"],
+        vec!["--max-steps", "abc"],
+        vec!["--max-steps", "-5"],
+    ] {
+        let out = brique().arg("run").args(&bad).arg("x.bq").output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{bad:?}");
+    }
+    let out = brique().args(["run", "--bogus", "x.bq"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn loops_compile_to_bytecode_that_runs_identically() {
+    let dir = tempdir("loopbbc");
+    let src = root().join("tests/programs/loops.bq");
+    let bbc = dir.join("loops.bbc");
+    let c = brique()
+        .arg("compile")
+        .arg(&src)
+        .arg("-o")
+        .arg(&bbc)
+        .output()
+        .unwrap();
+    assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+    let direct = brique().arg("run").arg(&src).output().unwrap();
+    let via = brique().arg("run").arg(&bbc).output().unwrap();
+    assert_eq!(stdout(&direct), stdout(&via));
+    assert_eq!(
+        stdout(&via),
+        fs::read_to_string(root().join("tests/programs/loops.expected")).unwrap()
+    );
+}
+
+#[test]
 fn usage_errors_exit_2() {
     for args in [
         vec![],

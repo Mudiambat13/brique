@@ -36,9 +36,28 @@ pub struct Stmt {
 pub enum StmtKind {
     Let {
         name: Ident,
+        /// `true` for `var`, `false` for `let`.
+        mutable: bool,
         ty: Option<TypeRef>,
         init: Expr,
     },
+    /// `x = e;` (`op: None`) or `x += e;` (`op: Some(Add)`), etc.
+    Assign {
+        target: Ident,
+        op: Option<BinaryOp>,
+        value: Expr,
+    },
+    While {
+        cond: Expr,
+        body: Block,
+    },
+    Loop {
+        body: Block,
+    },
+    Break,
+    Continue,
+    /// A bare `{ ... }` block introducing a lexical scope.
+    Block(Block),
     Expr(Expr),
     If {
         cond: Expr,

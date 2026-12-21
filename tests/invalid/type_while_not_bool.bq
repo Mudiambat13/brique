@@ -1,0 +1,2 @@
+// error: `while` condition must be `Bool`
+while 1 { }

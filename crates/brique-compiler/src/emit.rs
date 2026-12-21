@@ -16,6 +16,7 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
         constants: Vec::new(),
         const_index: HashMap::new(),
         lines: Vec::new(),
+        loops: Vec::new(),
     };
     e.stmts(&program.body);
     e.code.emit(Op::Halt);
@@ -44,6 +45,16 @@ struct Emitter<'a> {
     constants: Vec<Const>,
     const_index: HashMap<String, u32>,
     lines: Vec<LineEntry>,
+    /// Innermost-last stack of enclosing loops.
+    loops: Vec<LoopCtx>,
+}
+
+/// Jump bookkeeping for one loop being emitted.
+struct LoopCtx {
+    /// Offset of the loop head; `continue` jumps back here.
+    top: usize,
+    /// Offsets of `JUMP`s emitted for `break`, patched to the loop end.
+    breaks: Vec<usize>,
 }
 
 impl Emitter<'_> {
@@ -81,6 +92,43 @@ impl Emitter<'_> {
                 self.expr(init);
                 self.code.emit(Op::StoreLocal(*slot));
             }
+            StmtKind::Assign { slot, value } => {
+                self.expr(value);
+                self.code.emit(Op::StoreLocal(*slot));
+            }
+            StmtKind::Block(body) => self.stmts(body),
+            StmtKind::While { cond, body } => {
+                let top = self.code.here();
+                self.expr(cond);
+                let exit = self.code.emit(Op::JumpIfFalse(0));
+                self.loop_body(top, body);
+                let end = self.code.here();
+                self.code.patch_jump(exit, end);
+                self.finish_loop(end);
+            }
+            StmtKind::Loop { body } => {
+                let top = self.code.here();
+                self.loop_body(top, body);
+                let end = self.code.here();
+                self.finish_loop(end);
+            }
+            StmtKind::Break => {
+                let at = self.code.emit(Op::Jump(0));
+                self.loops
+                    .last_mut()
+                    .expect("checker guarantees `break` is inside a loop")
+                    .breaks
+                    .push(at);
+            }
+            StmtKind::Continue => {
+                let top = self
+                    .loops
+                    .last()
+                    .expect("checker guarantees `continue` is inside a loop")
+                    .top;
+                self.code
+                    .emit(Op::Jump(u32::try_from(top).unwrap_or(u32::MAX)));
+            }
             StmtKind::Print(e) => {
                 self.expr(e);
                 self.code.emit(Op::Print);
@@ -109,6 +157,25 @@ impl Emitter<'_> {
                     self.code.patch_jump(to_end, end);
                 }
             }
+        }
+    }
+
+    /// Emit a loop body followed by the back-edge to `top`.
+    fn loop_body(&mut self, top: usize, body: &[Stmt]) {
+        self.loops.push(LoopCtx {
+            top,
+            breaks: Vec::new(),
+        });
+        self.stmts(body);
+        self.code
+            .emit(Op::Jump(u32::try_from(top).unwrap_or(u32::MAX)));
+    }
+
+    /// Pop the loop context and point every `break` at `end`.
+    fn finish_loop(&mut self, end: usize) {
+        let ctx = self.loops.pop().expect("loop context was pushed");
+        for at in ctx.breaks {
+            self.code.patch_jump(at, end);
         }
     }
 

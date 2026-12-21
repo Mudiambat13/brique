@@ -134,7 +134,13 @@ impl Parser {
                     self.advance();
                     return;
                 }
-                TokenKind::Let | TokenKind::If => return,
+                TokenKind::Let
+                | TokenKind::Var
+                | TokenKind::If
+                | TokenKind::While
+                | TokenKind::Loop
+                | TokenKind::Break
+                | TokenKind::Continue => return,
                 _ => {
                     self.advance();
                 }
@@ -162,8 +168,19 @@ impl Parser {
 
     fn stmt(&mut self) -> PResult<Stmt> {
         match &self.cur().kind {
-            TokenKind::Let => self.let_stmt(),
+            TokenKind::Let | TokenKind::Var => self.let_stmt(),
             TokenKind::If => self.if_stmt(),
+            TokenKind::While => self.while_stmt(),
+            TokenKind::Loop => self.loop_stmt(),
+            TokenKind::Break | TokenKind::Continue => self.jump_stmt(),
+            TokenKind::LBrace => {
+                let b = self.block()?;
+                Ok(Stmt {
+                    span: b.span,
+                    kind: StmtKind::Block(b),
+                })
+            }
+            TokenKind::Ident(_) if self.assign_op_ahead() => self.assign_stmt(),
             TokenKind::Reserved(w) => {
                 let (w, span) = (w.clone(), self.cur().span);
                 self.err(
@@ -187,9 +204,85 @@ impl Parser {
         }
     }
 
+    /// Is the token after the current one `=` or a compound assignment?
+    fn assign_op_ahead(&self) -> bool {
+        let next = (self.pos + 1).min(self.tokens.len() - 1);
+        matches!(
+            self.tokens[next].kind,
+            TokenKind::Assign
+                | TokenKind::PlusEq
+                | TokenKind::MinusEq
+                | TokenKind::StarEq
+                | TokenKind::SlashEq
+                | TokenKind::PercentEq
+        )
+    }
+
+    fn assign_stmt(&mut self) -> PResult<Stmt> {
+        let target = self.ident("as assignment target")?;
+        let op_tok = self.advance();
+        let op = match op_tok.kind {
+            TokenKind::PlusEq => Some(BinaryOp::Add),
+            TokenKind::MinusEq => Some(BinaryOp::Sub),
+            TokenKind::StarEq => Some(BinaryOp::Mul),
+            TokenKind::SlashEq => Some(BinaryOp::Div),
+            TokenKind::PercentEq => Some(BinaryOp::Rem),
+            _ => None,
+        };
+        let value = self.expr()?;
+        self.expect_semi(" after assignment")?;
+        Ok(Stmt {
+            span: Span::new(target.span.start, self.prev_end()),
+            kind: StmtKind::Assign { target, op, value },
+        })
+    }
+
+    fn while_stmt(&mut self) -> PResult<Stmt> {
+        let start = self.advance().span.start; // `while`
+        self.enter()?;
+        let cond = self.expr()?;
+        let body = self.block()?;
+        self.leave();
+        Ok(Stmt {
+            span: Span::new(start, self.prev_end()),
+            kind: StmtKind::While { cond, body },
+        })
+    }
+
+    fn loop_stmt(&mut self) -> PResult<Stmt> {
+        let start = self.advance().span.start; // `loop`
+        self.enter()?;
+        let body = self.block()?;
+        self.leave();
+        Ok(Stmt {
+            span: Span::new(start, self.prev_end()),
+            kind: StmtKind::Loop { body },
+        })
+    }
+
+    fn jump_stmt(&mut self) -> PResult<Stmt> {
+        let tok = self.advance();
+        let (kind, what) = if tok.kind == TokenKind::Break {
+            (StmtKind::Break, "`break`")
+        } else {
+            (StmtKind::Continue, "`continue`")
+        };
+        self.expect_semi(&format!(" after {what}"))?;
+        Ok(Stmt {
+            span: Span::new(tok.span.start, self.prev_end()),
+            kind,
+        })
+    }
+
     fn let_stmt(&mut self) -> PResult<Stmt> {
-        let start = self.advance().span.start; // `let`
-        let name = self.ident("after `let`")?;
+        let kw = self.advance(); // `let` or `var`
+        let start = kw.span.start;
+        let mutable = kw.kind == TokenKind::Var;
+        let name = self.ident(if mutable {
+            "after `var`"
+        } else {
+            "after `let`"
+        })?;
         let ty = if self.at(&TokenKind::Colon) {
             self.advance();
             Some(self.type_ref()?)
@@ -201,7 +294,12 @@ impl Parser {
         self.expect_semi(" after variable declaration")?;
         Ok(Stmt {
             span: Span::new(start, self.prev_end()),
-            kind: StmtKind::Let { name, ty, init },
+            kind: StmtKind::Let {
+                name,
+                mutable,
+                ty,
+                init,
+            },
         })
     }
 
@@ -570,8 +668,8 @@ mod tests {
 
     #[test]
     fn reserved_words_get_a_clear_error() {
-        let e = errs("while true { }");
-        assert!(e[0].contains("`while` is reserved"), "{e:?}");
+        let e = errs("for x in y { }");
+        assert!(e[0].contains("`for` is reserved"), "{e:?}");
         let e = errs("let x = fn;");
         assert!(e[0].contains("`fn` is reserved"), "{e:?}");
     }
@@ -635,6 +733,64 @@ mod tests {
 
         let src = format!("{}{}", "if true {".repeat(5_000), "}".repeat(5_000));
         assert!(errs(&src)[0].contains("nested too deeply"));
+    }
+
+    #[test]
+    fn var_assignment_and_compound_assignment() {
+        let p = ok("var x = 1; x = 2; x += 3; x -= 1; x *= 2; x /= 2; x %= 5;");
+        assert!(matches!(
+            &p.stmts[0].kind,
+            StmtKind::Let { mutable: true, .. }
+        ));
+        let ops: Vec<_> = p.stmts[1..]
+            .iter()
+            .map(|s| match &s.kind {
+                StmtKind::Assign { op, .. } => *op,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            ops,
+            [
+                None,
+                Some(BinaryOp::Add),
+                Some(BinaryOp::Sub),
+                Some(BinaryOp::Mul),
+                Some(BinaryOp::Div),
+                Some(BinaryOp::Rem)
+            ]
+        );
+        assert!(matches!(
+            ok("let x = 1;").stmts[0].kind,
+            StmtKind::Let { mutable: false, .. }
+        ));
+    }
+
+    #[test]
+    fn equality_statement_is_not_an_assignment() {
+        let p = ok("x == 1;");
+        assert!(matches!(p.stmts[0].kind, StmtKind::Expr(_)));
+    }
+
+    #[test]
+    fn loops_and_jumps() {
+        let p = ok("while a < 3 { a += 1; continue; } loop { break; } { let x = 1; }");
+        assert!(matches!(p.stmts[0].kind, StmtKind::While { .. }));
+        assert!(matches!(p.stmts[1].kind, StmtKind::Loop { .. }));
+        assert!(matches!(p.stmts[2].kind, StmtKind::Block(_)));
+        let StmtKind::While { body, .. } = &p.stmts[0].kind else {
+            panic!()
+        };
+        assert!(matches!(body.stmts[1].kind, StmtKind::Continue));
+    }
+
+    #[test]
+    fn loop_syntax_errors() {
+        assert!(errs("while { }")[0].contains("expected expression"));
+        assert!(errs("loop")[0].contains("expected `{`"));
+        assert!(errs("break")[0].contains("expected `;` after `break`"));
+        assert!(errs("x = ;")[0].contains("expected expression"));
+        assert!(errs("x += 1")[0].contains("expected `;` after assignment"));
     }
 
     #[test]

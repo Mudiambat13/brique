@@ -25,6 +25,25 @@ pub enum StmtKind {
         slot: u32,
         init: Expr,
     },
+    /// Assignment to a mutable local. Compound forms (`x += e`) are already
+    /// lowered to `x = x + e` by the checker.
+    Assign {
+        slot: u32,
+        value: Expr,
+    },
+    While {
+        cond: Expr,
+        body: Vec<Stmt>,
+    },
+    Loop {
+        body: Vec<Stmt>,
+    },
+    /// Leaves the innermost enclosing loop (checker guarantees one exists).
+    Break,
+    /// Jumps to the next iteration of the innermost enclosing loop.
+    Continue,
+    /// A nested scope; names are already resolved so it only groups statements.
+    Block(Vec<Stmt>),
     Print(Expr),
     /// An expression evaluated for its effects; its value is discarded.
     Expr(Expr),

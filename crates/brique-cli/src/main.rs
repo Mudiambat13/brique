@@ -31,7 +31,7 @@ USAGE:
     brique <COMMAND> [ARGS]
 
 COMMANDS:
-    run <file.bq | file.bbc>       Compile (if needed), verify and run a program
+    run [--max-steps N] <file>     Compile (if needed), verify and run a .bq or .bbc program
     check <file.bq>                Parse and type-check without running
     compile <file.bq> [-o <out>]   Write verified bytecode to a .bbc file
     version                        Print the version
@@ -59,10 +59,7 @@ fn dispatch(args: &[String]) -> u8 {
     };
     let rest = &args[1..];
     match cmd.as_str() {
-        "run" => match rest {
-            [file] => cmd_run(Path::new(file)),
-            _ => usage_error("`brique run` takes exactly one file"),
-        },
+        "run" => parse_run_args(rest),
         "check" => match rest {
             [file] => cmd_check(Path::new(file)),
             _ => usage_error("`brique check` takes exactly one file"),
@@ -138,7 +135,31 @@ fn cmd_check(path: &Path) -> u8 {
     }
 }
 
-fn cmd_run(path: &Path) -> u8 {
+fn parse_run_args(args: &[String]) -> u8 {
+    let mut limits = Limits::default();
+    let mut file: Option<&str> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--max-steps" => match it.next().map(|v| v.parse::<u64>()) {
+                Some(Ok(n)) if n > 0 => limits.max_steps = n,
+                _ => return usage_error("`--max-steps` needs a positive integer"),
+            },
+            s if s.starts_with('-') => return usage_error(&format!("unknown option `{s}`")),
+            s => {
+                if file.replace(s).is_some() {
+                    return usage_error("`brique run` takes exactly one file");
+                }
+            }
+        }
+    }
+    match file {
+        Some(f) => cmd_run(Path::new(f), limits),
+        None => usage_error("`brique run` takes exactly one file"),
+    }
+}
+
+fn cmd_run(path: &Path, limits: Limits) -> u8 {
     let module = if is_bytecode(path) {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
@@ -180,7 +201,7 @@ fn cmd_run(path: &Path) -> u8 {
 
     let stdout = std::io::stdout();
     let mut out = BufWriter::new(stdout.lock());
-    let result = run(&module, &mut out, Limits::default());
+    let result = run(&module, &mut out, limits);
     // Flush program output before any error text so the order is sensible.
     let flushed = out.flush();
     match result {

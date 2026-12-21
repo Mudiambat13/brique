@@ -2,7 +2,7 @@
 //!
 //! Rules (version 0.1.0):
 //! * No implicit conversions: operand and initializer types must match exactly.
-//! * `let` bindings are immutable and lexically scoped; a name may be shadowed
+//! * `let` bindings are immutable, `var` bindings are mutable; both are lexically scoped; a name may be shadowed
 //!   in an inner scope but not redeclared in the same scope.
 //! * A variable is in scope only *after* its initializer.
 //! * Errors are collected; an expression that failed to type-check is
@@ -21,6 +21,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
     let mut c = Checker {
         scopes: vec![HashMap::new()],
         next_slot: 0,
+        loop_depth: 0,
         diags: Vec::new(),
     };
     let body = c.stmts(&program.stmts);
@@ -39,11 +40,14 @@ struct Var {
     slot: u32,
     /// `None`: the declaration had an error; uses are accepted silently.
     ty: Option<Type>,
+    mutable: bool,
 }
 
 struct Checker {
     scopes: Vec<HashMap<String, Var>>,
     next_slot: u32,
+    /// How many loops enclose the statement being checked.
+    loop_depth: u32,
     diags: Vec<Diagnostic>,
 }
 
@@ -86,7 +90,12 @@ impl Checker {
 
     fn stmt(&mut self, s: &ast::Stmt) -> Option<hir::Stmt> {
         match &s.kind {
-            AS::Let { name, ty, init } => {
+            AS::Let {
+                name,
+                mutable,
+                ty,
+                init,
+            } => {
                 let declared = ty.as_ref().map(|t| self.resolve_type(t));
                 // The initializer is checked *before* the name enters scope.
                 let init = self.expr(init);
@@ -137,10 +146,71 @@ impl Checker {
                 }
                 let slot = self.next_slot;
                 self.next_slot += 1;
-                scope.insert(name.name.clone(), Var { slot, ty: var_ty });
+                scope.insert(
+                    name.name.clone(),
+                    Var {
+                        slot,
+                        ty: var_ty,
+                        mutable: *mutable,
+                    },
+                );
                 let init = init?;
                 Some(hir::Stmt {
                     kind: hir::StmtKind::Let { slot, init },
+                    span: s.span,
+                })
+            }
+            AS::Assign { target, op, value } => self.assign_stmt(target, *op, value, s.span),
+            AS::While { cond, body } => {
+                let cond = self.expr(cond);
+                if let Some(c) = &cond {
+                    if c.ty != Type::Bool {
+                        self.error(Diagnostic::error(
+                            format!(
+                                "mismatched types: `while` condition must be `Bool`, found `{}`",
+                                c.ty
+                            ),
+                            c.span,
+                        ));
+                    }
+                }
+                self.loop_depth += 1;
+                let body = self.scoped(&body.stmts);
+                self.loop_depth -= 1;
+                let cond = cond?;
+                Some(hir::Stmt {
+                    kind: hir::StmtKind::While { cond, body },
+                    span: s.span,
+                })
+            }
+            AS::Loop { body } => {
+                self.loop_depth += 1;
+                let body = self.scoped(&body.stmts);
+                self.loop_depth -= 1;
+                Some(hir::Stmt {
+                    kind: hir::StmtKind::Loop { body },
+                    span: s.span,
+                })
+            }
+            AS::Break | AS::Continue => {
+                let (word, kind) = if matches!(s.kind, AS::Break) {
+                    ("break", hir::StmtKind::Break)
+                } else {
+                    ("continue", hir::StmtKind::Continue)
+                };
+                if self.loop_depth == 0 {
+                    self.error(Diagnostic::error(
+                        format!("`{word}` outside of a loop"),
+                        s.span,
+                    ));
+                    return None;
+                }
+                Some(hir::Stmt { kind, span: s.span })
+            }
+            AS::Block(b) => {
+                let body = self.scoped(&b.stmts);
+                Some(hir::Stmt {
+                    kind: hir::StmtKind::Block(body),
                     span: s.span,
                 })
             }
@@ -190,6 +260,91 @@ impl Checker {
                 })
             }
         }
+    }
+
+    fn assign_stmt(
+        &mut self,
+        target: &ast::Ident,
+        op: Option<BinaryOp>,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        // Check the right-hand side first so its own errors are always reported.
+        let value = self.expr(value);
+        let Some(var) = self.lookup(&target.name) else {
+            self.error(
+                Diagnostic::error(format!("unknown variable `{}`", target.name), target.span)
+                    .with_note("variables must be declared with `let` or `var` before use"),
+            );
+            return None;
+        };
+        if !var.mutable {
+            self.error(
+                Diagnostic::error(
+                    format!("cannot assign to immutable variable `{}`", target.name),
+                    target.span,
+                )
+                .with_note("declare it with `var` instead of `let` to allow reassignment"),
+            );
+            return None;
+        }
+        let (var_ty, value) = (var.ty?, value?);
+        let value = match op {
+            None => {
+                if value.ty != var_ty {
+                    self.error(Diagnostic::error(
+                        format!(
+                            "mismatched types: `{}` has type `{var_ty}`, found `{}`",
+                            target.name, value.ty
+                        ),
+                        value.span,
+                    ));
+                    return None;
+                }
+                value
+            }
+            Some(op) => {
+                let result = binary_type(op, var_ty, value.ty);
+                if result != Some(var_ty) {
+                    let msg = match result {
+                        None => format!(
+                            "operator `{}=` cannot be applied to `{var_ty}` and `{}`",
+                            op.symbol(),
+                            value.ty
+                        ),
+                        Some(t) => format!(
+                            "mismatched types: `{}` has type `{var_ty}`, but `{}=` produces `{t}`",
+                            target.name,
+                            op.symbol()
+                        ),
+                    };
+                    self.error(Diagnostic::error(msg, span).with_note(binary_hint(op)));
+                    return None;
+                }
+                let lhs = hir::Expr {
+                    kind: hir::ExprKind::Local(var.slot),
+                    ty: var_ty,
+                    span: target.span,
+                };
+                let vspan = value.span;
+                hir::Expr {
+                    kind: hir::ExprKind::Binary {
+                        op,
+                        lhs: Box::new(lhs),
+                        rhs: Box::new(value),
+                    },
+                    ty: var_ty,
+                    span: target.span.merge(vspan),
+                }
+            }
+        };
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Assign {
+                slot: var.slot,
+                value,
+            },
+            span,
+        })
     }
 
     fn print_stmt(
@@ -480,6 +635,66 @@ mod tests {
     fn expression_statements_are_allowed() {
         let h = ok("1 + 2;");
         assert!(matches!(h.body[0].kind, hir::StmtKind::Expr(_)));
+    }
+
+    #[test]
+    fn var_assignment_checks() {
+        let h = ok("var x = 1; x = 2; x += 3; x *= x; { x -= 1; }");
+        assert_eq!(h.local_count, 1);
+        ok("var s = \"a\"; s += \"b\"; s = s + \"c\";");
+    }
+
+    #[test]
+    fn cannot_assign_to_let() {
+        let e = errors("let x = 1; x = 2;");
+        assert_eq!(e, ["cannot assign to immutable variable `x`"]);
+        assert!(errors("let x = 1; x += 2;")[0].contains("immutable"));
+    }
+
+    #[test]
+    fn assignment_type_errors() {
+        assert!(errors("var x = 1; x = \"a\";")[0].contains("`x` has type `Int`, found `String`"));
+        assert!(errors("var x = 1; x += \"a\";")[0].contains("operator `+=`"));
+        assert!(errors("var s = \"a\"; s -= \"b\";")[0].contains("operator `-=`"));
+        assert!(errors("var b = true; b += true;")[0].contains("operator `+=`"));
+        assert!(errors("nope = 1;")[0].contains("unknown variable `nope`"));
+    }
+
+    #[test]
+    fn failed_declaration_does_not_cascade_into_assignment() {
+        let e = errors("var x: Banana = 1; x = 2; x += 1;");
+        assert_eq!(e.len(), 1, "{e:?}");
+    }
+
+    #[test]
+    fn rhs_errors_are_reported_even_when_target_is_bad() {
+        let e = errors("let x = 1; x = missing;");
+        assert_eq!(e.len(), 2, "{e:?}");
+    }
+
+    #[test]
+    fn loops_check() {
+        ok("var i = 0; while i < 3 { i += 1; if i == 2 { continue; } } loop { break; }");
+        assert!(errors("while 1 { }")[0].contains("`while` condition must be `Bool`"));
+        assert!(errors("var i = 0; while i { }")[0].contains("`while` condition"));
+    }
+
+    #[test]
+    fn break_and_continue_need_a_loop() {
+        assert_eq!(errors("break;"), ["`break` outside of a loop"]);
+        assert_eq!(errors("continue;"), ["`continue` outside of a loop"]);
+        assert!(errors("if true { break; }")[0].contains("outside of a loop"));
+        // a loop that has ended no longer counts
+        assert_eq!(errors("loop { break; } break;").len(), 1);
+        // a bare block inside a loop is still inside the loop
+        ok("loop { { break; } }");
+    }
+
+    #[test]
+    fn loop_variables_are_scoped_to_the_body() {
+        let e = errors("var i = 0; while i < 1 { let inner = 1; i += 1; } print(inner);");
+        assert!(e[0].contains("unknown variable `inner`"));
+        ok("var i = 0; while i < 2 { let t = i; i += 1; print(t); }");
     }
 
     #[test]

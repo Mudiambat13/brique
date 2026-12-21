@@ -49,6 +49,19 @@ never exceeds 1024, and is identical on every path into a join point; control
 cannot run past the end of the code. Value *types* are not verified; the VM
 checks them dynamically and returns a runtime error.
 
+## Loop code shape
+
+```
+while:   top: <cond>  JUMP_IF_FALSE end  <body>  JUMP top  end:
+loop:    top: <body>  JUMP top  end:
+break    JUMP end        continue    JUMP top
+```
+
+Statements always start and end with an empty operand stack, so jumps from
+`break`/`continue` and the back-edge arrive at consistent depth 0; the verifier's
+join-point check would reject any compiler bug that broke this. Code after a
+loop that can never exit is unreachable and is accepted.
+
 ## VM limits
 
 Default: 1,000,000,000 instructions per run; 16 MiB per string value.
