@@ -31,7 +31,9 @@ USAGE:
     brique <COMMAND> [ARGS]
 
 COMMANDS:
-    run [--max-steps N] <file>     Compile (if needed), verify and run a .bq or .bbc program
+    run [OPTIONS] <file>           Compile (if needed), verify and run a .bq or .bbc program
+                                   --max-steps N   instruction limit (default 1000000000)
+                                   --max-depth N   nested call limit (default 10000)
     check <file.bq>                Parse and type-check without running
     compile <file.bq> [-o <out>]   Write verified bytecode to a .bbc file
     version                        Print the version
@@ -144,6 +146,10 @@ fn parse_run_args(args: &[String]) -> u8 {
             "--max-steps" => match it.next().map(|v| v.parse::<u64>()) {
                 Some(Ok(n)) if n > 0 => limits.max_steps = n,
                 _ => return usage_error("`--max-steps` needs a positive integer"),
+            },
+            "--max-depth" => match it.next().map(|v| v.parse::<usize>()) {
+                Some(Ok(n)) if n > 0 => limits.max_call_depth = n,
+                _ => return usage_error("`--max-depth` needs a positive integer"),
             },
             s if s.starts_with('-') => return usage_error(&format!("unknown option `{s}`")),
             s => {

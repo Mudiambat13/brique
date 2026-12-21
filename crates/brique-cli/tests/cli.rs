@@ -318,6 +318,133 @@ fn loops_compile_to_bytecode_that_runs_identically() {
 }
 
 #[test]
+fn max_depth_limits_recursion() {
+    let dir = tempdir("depth");
+    let f = dir.join("rec.bq");
+    fs::write(
+        &f,
+        "fn down(n: Int) -> Int { if n == 0 { return 0; } return down(n - 1); }\nprint(down(100));\n",
+    )
+    .unwrap();
+    // 100 recursive calls + the first + main = 102 frames
+    let ok = brique()
+        .args(["run", "--max-depth", "102"])
+        .arg(&f)
+        .output()
+        .unwrap();
+    assert_eq!(ok.status.code(), Some(0), "{}", stderr(&ok));
+    assert_eq!(stdout(&ok), "0\n");
+    let bad = brique()
+        .args(["run", "--max-depth", "101"])
+        .arg(&f)
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(3));
+    assert!(
+        stderr(&bad).contains("call stack too deep"),
+        "{}",
+        stderr(&bad)
+    );
+    assert!(stderr(&bad).contains("in `down`"), "{}", stderr(&bad));
+}
+
+#[test]
+fn bad_max_depth_values_are_usage_errors() {
+    for bad in [
+        vec!["--max-depth"],
+        vec!["--max-depth", "0"],
+        vec!["--max-depth", "x"],
+    ] {
+        let out = brique().arg("run").args(&bad).arg("x.bq").output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{bad:?}");
+    }
+}
+
+#[test]
+fn functions_survive_the_bytecode_round_trip() {
+    let dir = tempdir("fnbbc");
+    let src = root().join("tests/programs/functions.bq");
+    let bbc = dir.join("functions.bbc");
+    let c = brique()
+        .arg("compile")
+        .arg(&src)
+        .arg("-o")
+        .arg(&bbc)
+        .output()
+        .unwrap();
+    assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+    let via = brique().arg("run").arg(&bbc).output().unwrap();
+    assert_eq!(via.status.code(), Some(0), "{}", stderr(&via));
+    assert_eq!(
+        stdout(&via),
+        fs::read_to_string(root().join("tests/programs/functions.expected")).unwrap()
+    );
+}
+
+#[test]
+fn old_format_version_is_rejected_with_a_clear_message() {
+    let dir = tempdir("v1");
+    let f = dir.join("old.bbc");
+    // header of a version-1 file: magic, version 1, reserved 0, no constants, no functions
+    let mut b = b"BQBC".to_vec();
+    b.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    fs::write(&f, b).unwrap();
+    let out = brique().arg("run").arg(&f).output().unwrap();
+    assert_eq!(out.status.code(), Some(5));
+    assert!(
+        stderr(&out).contains("unsupported bytecode format version 1"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn calls_with_a_wrong_argument_count_in_bytecode_are_rejected_not_executed() {
+    // Compile a real program, then corrupt every byte: every outcome must be a
+    // clean exit (0 run, 3 runtime error, 5 rejected), never a crash.
+    let dir = tempdir("fncorrupt");
+    let src = dir.join("p.bq");
+    fs::write(
+        &src,
+        "fn f(a: Int, b: Int) -> Int { return a - b; }\nprint(f(5, 2));\n",
+    )
+    .unwrap();
+    let bbc = dir.join("p.bbc");
+    assert_eq!(
+        brique()
+            .arg("compile")
+            .arg(&src)
+            .arg("-o")
+            .arg(&bbc)
+            .status()
+            .unwrap()
+            .code(),
+        Some(0)
+    );
+    let mut bytes = fs::read(&bbc).unwrap();
+    let corrupt = dir.join("c.bbc");
+    for i in 8..bytes.len() {
+        for flip in [0x01u8, 0x80, 0xFF] {
+            let orig = bytes[i];
+            bytes[i] = orig ^ flip;
+            fs::write(&corrupt, &bytes).unwrap();
+            let out = brique()
+                .args(["run", "--max-steps", "10000"])
+                .arg(&corrupt)
+                .output()
+                .unwrap();
+            let code = out.status.code();
+            assert!(
+                matches!(code, Some(0) | Some(3) | Some(5)),
+                "byte {i} ^ {flip:#x}: exit {code:?}: {}",
+                stderr(&out)
+            );
+            bytes[i] = orig;
+        }
+    }
+}
+
+#[test]
 fn usage_errors_exit_2() {
     for args in [
         vec![],

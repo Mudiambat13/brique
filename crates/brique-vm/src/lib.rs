@@ -5,6 +5,9 @@
 //! * `Int` is a 64-bit signed integer. `+ - * / % neg` are **checked**:
 //!   overflow is a runtime error, never wrap-around.
 //! * Division or remainder by zero is a runtime error.
+//! * Calls run in their own frame; nesting deeper than
+//!   [`Limits::max_call_depth`] is a runtime error, never a host stack overflow
+//!   (the VM keeps its frames on the heap and never recurses).
 //! * `String` is immutable UTF-8; `+` concatenates, bounded by
 //!   [`Limits::max_string_len`].
 
@@ -21,6 +24,8 @@ pub struct Limits {
     pub max_steps: u64,
     /// Maximum byte length of any string value.
     pub max_string_len: usize,
+    /// Maximum number of active call frames, including the entry function.
+    pub max_call_depth: usize,
 }
 
 impl Default for Limits {
@@ -28,6 +33,7 @@ impl Default for Limits {
         Limits {
             max_steps: 1_000_000_000,
             max_string_len: 16 * 1024 * 1024,
+            max_call_depth: 10_000,
         }
     }
 }
@@ -38,6 +44,9 @@ pub enum RuntimeErrorKind {
     DivisionByZero,
     StepLimitExceeded,
     StringTooLong,
+    CallDepthExceeded,
+    /// Execution reached code the compiler marked unreachable.
+    Trap,
     /// Operand of the wrong type. Unreachable for programs produced by the
     /// compiler; possible for hand-crafted bytecode.
     TypeMismatch,
@@ -80,14 +89,70 @@ pub fn run<W: Write>(
     limits: Limits,
 ) -> Result<(), RuntimeError> {
     let m = module.module();
-    let func = &m.functions[0]; // verified: exists
-    let mut frame = Frame {
-        func,
+    let entry = &m.functions[0]; // verified: exists
+    let mut frames = vec![Frame {
+        func: entry,
         stack: Vec::new(),
-        locals: vec![Value::Unit; func.local_count as usize],
+        locals: vec![Value::Unit; entry.local_count as usize],
         pc: 0,
-    };
-    frame.exec(&m.constants, out, limits)
+    }];
+    let mut steps: u64 = 0;
+    // Vectors from finished frames, reused so calls do not hit the allocator.
+    let mut spare: Vec<Vec<Value>> = Vec::new();
+    loop {
+        let depth = frames.len();
+        let top = frames.last_mut().expect("frames is never empty here");
+        match top.exec(&m.constants, out, limits, &mut steps)? {
+            Exit::Halt => return Ok(()),
+            Exit::Call(index) => {
+                let at = top.pc - Op::Call(0).len();
+                if depth >= limits.max_call_depth {
+                    return Err(top.fail(
+                        at,
+                        RuntimeErrorKind::CallDepthExceeded,
+                        format!(
+                            "call stack too deep (limit is {} nested calls)",
+                            limits.max_call_depth
+                        ),
+                    ));
+                }
+                let callee = &m.functions[index as usize]; // verified in range
+                let arity = callee.arity as usize;
+                let Some(split) = top.stack.len().checked_sub(arity) else {
+                    return Err(top.fail(at, RuntimeErrorKind::TypeMismatch, "missing arguments"));
+                };
+                let mut locals = spare.pop().unwrap_or_default();
+                locals.extend(top.stack.drain(split..));
+                locals.resize(callee.local_count as usize, Value::Unit);
+                let stack = spare.pop().unwrap_or_default();
+                frames.push(Frame {
+                    func: callee,
+                    stack,
+                    locals,
+                    pc: 0,
+                });
+            }
+            Exit::Return(value) => {
+                if let Some(mut done) = frames.pop() {
+                    done.stack.clear();
+                    done.locals.clear();
+                    spare.push(done.stack);
+                    spare.push(done.locals);
+                }
+                match frames.last_mut() {
+                    Some(caller) => caller.stack.push(value),
+                    None => return Ok(()), // the entry function returned
+                }
+            }
+        }
+    }
+}
+
+/// Why a frame stopped executing.
+enum Exit {
+    Halt,
+    Call(u32),
+    Return(Value),
 }
 
 struct Frame<'a> {
@@ -112,12 +177,12 @@ impl Frame<'_> {
         constants: &[Const],
         out: &mut W,
         limits: Limits,
-    ) -> Result<(), RuntimeError> {
-        let mut steps: u64 = 0;
+        steps: &mut u64,
+    ) -> Result<Exit, RuntimeError> {
         loop {
             let at = self.pc;
-            steps += 1;
-            if steps > limits.max_steps {
+            *steps += 1;
+            if *steps > limits.max_steps {
                 return Err(self.fail(
                     at,
                     RuntimeErrorKind::StepLimitExceeded,
@@ -238,7 +303,20 @@ impl Frame<'_> {
                         ));
                     }
                 }
-                Op::Halt => return Ok(()),
+                Op::PushUnit => self.stack.push(Value::Unit),
+                Op::Call(i) => return Ok(Exit::Call(i)),
+                Op::Return => {
+                    let v = self.pop(at)?;
+                    return Ok(Exit::Return(v));
+                }
+                Op::Trap => {
+                    return Err(self.fail(
+                        at,
+                        RuntimeErrorKind::Trap,
+                        "reached the end of a function without returning a value",
+                    ));
+                }
+                Op::Halt => return Ok(Exit::Halt),
             }
         }
     }
@@ -575,6 +653,183 @@ mod tests {
         assert_eq!(e.kind, RuntimeErrorKind::TypeMismatch);
         let e = run_ops(&[Op::PushInt(1), Op::Not, Op::Halt]).unwrap_err();
         assert_eq!(e.kind, RuntimeErrorKind::TypeMismatch);
+    }
+
+    fn two_fn(main: &[Op], callee: &[Op], arity: u32, locals: u32) -> VerifiedModule {
+        let enc = |ops: &[Op]| {
+            let mut b = CodeBuilder::new();
+            for op in ops {
+                b.emit(*op);
+            }
+            b.finish()
+        };
+        let mk = |name: &str, arity, local_count, code| Function {
+            name: name.into(),
+            arity,
+            local_count,
+            code,
+            lines: vec![LineEntry { offset: 0, line: 3 }],
+        };
+        verify(Module {
+            constants: vec![],
+            functions: vec![
+                mk("main", 0, 0, enc(main)),
+                mk("f", arity, locals, enc(callee)),
+            ],
+        })
+        .expect("test module must verify")
+    }
+
+    #[test]
+    fn call_passes_arguments_in_order_and_returns_a_value() {
+        // f(a, b) = a - b ; main prints f(10, 3)
+        let m = two_fn(
+            &[
+                Op::PushInt(10),
+                Op::PushInt(3),
+                Op::Call(1),
+                Op::Print,
+                Op::Halt,
+            ],
+            &[Op::LoadLocal(0), Op::LoadLocal(1), Op::Sub, Op::Return],
+            2,
+            2,
+        );
+        let mut out = Vec::new();
+        run(&m, &mut out, Limits::default()).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "7\n");
+    }
+
+    #[test]
+    fn callee_locals_beyond_parameters_start_as_unit_and_are_private() {
+        // f(a): let t = a + 1; return t   (2 locals); main's own stack is untouched
+        let m = two_fn(
+            &[
+                Op::PushInt(99),
+                Op::PushInt(1),
+                Op::Call(1),
+                Op::Print,
+                Op::Print,
+                Op::Halt,
+            ],
+            &[
+                Op::LoadLocal(0),
+                Op::PushInt(1),
+                Op::Add,
+                Op::StoreLocal(1),
+                Op::LoadLocal(1),
+                Op::Return,
+            ],
+            1,
+            2,
+        );
+        let mut out = Vec::new();
+        run(&m, &mut out, Limits::default()).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "2\n99\n");
+    }
+
+    #[test]
+    fn unbounded_recursion_hits_the_depth_limit() {
+        // f() calls itself forever
+        let m = two_fn(
+            &[Op::Call(1), Op::Pop, Op::Halt],
+            &[Op::Call(1), Op::Return],
+            0,
+            0,
+        );
+        let limits = Limits {
+            max_call_depth: 50,
+            ..Limits::default()
+        };
+        let e = run(&m, &mut Vec::new(), limits).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::CallDepthExceeded);
+        assert_eq!(e.function, "f");
+        assert_eq!(e.line, Some(3));
+        assert!(e.message.contains("limit is 50"));
+    }
+
+    #[test]
+    fn deep_but_bounded_recursion_works_and_depth_is_exact() {
+        // g(n) = n == 0 ? 0 : g(n - 1)
+        let mut b = CodeBuilder::new();
+        b.emit(Op::LoadLocal(0));
+        b.emit(Op::PushInt(0));
+        b.emit(Op::Eq);
+        let jf = b.emit(Op::JumpIfFalse(0));
+        b.emit(Op::PushInt(0));
+        b.emit(Op::Return);
+        let rec = b.here();
+        b.patch_jump(jf, rec);
+        b.emit(Op::LoadLocal(0));
+        b.emit(Op::PushInt(1));
+        b.emit(Op::Sub);
+        b.emit(Op::Call(1));
+        b.emit(Op::Return);
+        let callee = b.finish();
+        let main = {
+            let mut b = CodeBuilder::new();
+            b.emit(Op::PushInt(998));
+            b.emit(Op::Call(1));
+            b.emit(Op::Print);
+            b.emit(Op::Halt);
+            b.finish()
+        };
+        let mk = |name: &str, arity, local_count, code| Function {
+            name: name.into(),
+            arity,
+            local_count,
+            code,
+            lines: vec![],
+        };
+        let m = verify(Module {
+            constants: vec![],
+            functions: vec![mk("main", 0, 0, main), mk("g", 1, 1, callee)],
+        })
+        .unwrap();
+        // 998 recursive calls + the first call + main = 1000 frames
+        let at_limit = Limits {
+            max_call_depth: 1000,
+            ..Limits::default()
+        };
+        let mut out = Vec::new();
+        run(&m, &mut out, at_limit).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "0\n");
+        let below = Limits {
+            max_call_depth: 999,
+            ..Limits::default()
+        };
+        let e = run(&m, &mut Vec::new(), below).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::CallDepthExceeded);
+    }
+
+    #[test]
+    fn trap_is_a_runtime_error() {
+        let m = two_fn(&[Op::Call(1), Op::Pop, Op::Halt], &[Op::Trap], 0, 0);
+        let e = run(&m, &mut Vec::new(), Limits::default()).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::Trap);
+        assert_eq!(e.function, "f");
+    }
+
+    #[test]
+    fn step_limit_counts_instructions_across_frames() {
+        let m = two_fn(
+            &[Op::Call(1), Op::Pop, Op::Halt],
+            &[Op::PushUnit, Op::Return],
+            0,
+            0,
+        );
+        // main: CALL(1) .. f: PUSH_UNIT, RETURN (3) .. main: POP, HALT => 5 steps
+        let ok = Limits {
+            max_steps: 5,
+            ..Limits::default()
+        };
+        assert!(run(&m, &mut Vec::new(), ok).is_ok());
+        let tight = Limits {
+            max_steps: 4,
+            ..Limits::default()
+        };
+        let e = run(&m, &mut Vec::new(), tight).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::StepLimitExceeded);
     }
 
     #[test]

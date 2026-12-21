@@ -4,12 +4,19 @@
 use std::collections::HashMap;
 
 use brique_ast::{BinaryOp, UnaryOp};
-use brique_bytecode::{CodeBuilder, Const, Function, LineEntry, Module, Op};
+use brique_bytecode::{
+    CodeBuilder, Const, Function, LineEntry, Module, Op, MAX_LOCALS, MAX_STACK_DEPTH,
+};
 use brique_diagnostics::{Diagnostic, SourceFile, Span};
 use brique_semantics::hir::{Expr, ExprKind, Program, Stmt, StmtKind};
 use brique_types::Type;
 
 pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> {
+    // Arity of every function by bytecode index (0 = main), so call sites can
+    // track the operand-stack depth.
+    let mut arities = vec![0];
+    arities.extend(program.functions.iter().map(|f| f.arity));
+
     let mut e = Emitter {
         file,
         code: CodeBuilder::new(),
@@ -17,11 +24,25 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
         const_index: HashMap::new(),
         lines: Vec::new(),
         loops: Vec::new(),
+        arities,
+        depth: 0,
+        last_span: Span::default(),
+        error: None,
     };
-    e.stmts(&program.body);
-    e.code.emit(Op::Halt);
 
-    if e.constants.len() > u32::MAX as usize || e.code.here() > u32::MAX as usize {
+    let mut functions = Vec::with_capacity(program.functions.len() + 1);
+    functions.push(e.function("main", 0, program.local_count, None, &program.body));
+    for f in &program.functions {
+        functions.push(e.function(&f.name, f.arity, f.local_count, Some(f.ret), &f.body));
+    }
+
+    if let Some(d) = e.error {
+        return Err(d);
+    }
+    if e.constants.len() > u32::MAX as usize
+        || functions.len() > u32::MAX as usize
+        || functions.iter().any(|f| f.code.len() > u32::MAX as usize)
+    {
         return Err(Diagnostic::error(
             "program is too large to compile",
             Span::default(),
@@ -29,13 +50,7 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
     }
     Ok(Module {
         constants: e.constants,
-        functions: vec![Function {
-            name: "main".into(),
-            arity: 0,
-            local_count: program.local_count,
-            code: e.code.finish(),
-            lines: e.lines,
-        }],
+        functions,
     })
 }
 
@@ -47,6 +62,15 @@ struct Emitter<'a> {
     lines: Vec<LineEntry>,
     /// Innermost-last stack of enclosing loops.
     loops: Vec<LoopCtx>,
+    /// Arity per bytecode function index.
+    arities: Vec<u32>,
+    /// Operand-stack depth at the current emission point (statically known,
+    /// because every statement starts and ends with an empty stack).
+    depth: u32,
+    /// Span most recently passed to `mark`, used to locate emitter errors.
+    last_span: Span,
+    /// First error found while emitting; reported instead of a module.
+    error: Option<Diagnostic>,
 }
 
 /// Jump bookkeeping for one loop being emitted.
@@ -58,8 +82,80 @@ struct LoopCtx {
 }
 
 impl Emitter<'_> {
+    fn fail(&mut self, message: impl Into<String>, span: Span) {
+        if self.error.is_none() {
+            self.error = Some(Diagnostic::error(message, span));
+        }
+    }
+
+    /// Emit one instruction, tracking operand-stack depth so that code which
+    /// the verifier would reject is reported as an ordinary compile error.
+    fn op(&mut self, op: Op) -> usize {
+        let (mut pops, pushes) = op.stack_effect();
+        if let Op::Call(i) = op {
+            pops = self.arities.get(i as usize).copied().unwrap_or(0);
+        }
+        self.depth = self.depth.saturating_sub(pops) + pushes;
+        if self.depth > MAX_STACK_DEPTH {
+            let span = self.last_span;
+            self.fail(
+                format!(
+                    "expression is too complex: it needs more than {MAX_STACK_DEPTH} operand stack slots"
+                ),
+                span,
+            );
+            self.depth = 0; // report once, keep going
+        }
+        self.code.emit(op)
+    }
+
+    /// Emit one whole function and return it.
+    fn function(
+        &mut self,
+        name: &str,
+        arity: u32,
+        local_count: u32,
+        ret: Option<Type>,
+        body: &[Stmt],
+    ) -> Function {
+        self.code = CodeBuilder::new();
+        self.lines = Vec::new();
+        self.loops.clear();
+        self.depth = 0;
+        if local_count > MAX_LOCALS {
+            let span = body.first().map_or(Span::default(), |s| s.span);
+            self.fail(
+                format!("function `{name}` has too many local variables (limit is {MAX_LOCALS})"),
+                span,
+            );
+        }
+        self.stmts(body);
+        match ret {
+            None => {
+                self.op(Op::Halt);
+            }
+            Some(Type::Unit) => {
+                self.op(Op::PushUnit);
+                self.op(Op::Return);
+            }
+            // The checker proved every path returns; the trap makes the end of
+            // the code well-formed and fails loudly if that were ever wrong.
+            Some(_) => {
+                self.op(Op::Trap);
+            }
+        }
+        Function {
+            name: name.to_string(),
+            arity,
+            local_count,
+            code: std::mem::take(&mut self.code).finish(),
+            lines: std::mem::take(&mut self.lines),
+        }
+    }
+
     /// Record that code emitted from here on belongs to `span`'s line.
     fn mark(&mut self, span: Span) {
+        self.last_span = span;
         let line = u32::try_from(self.file.line_col(span.start).0).unwrap_or(u32::MAX);
         if self.lines.last().is_none_or(|l| l.line != line) {
             self.lines.push(LineEntry {
@@ -90,17 +186,26 @@ impl Emitter<'_> {
         match &s.kind {
             StmtKind::Let { slot, init } => {
                 self.expr(init);
-                self.code.emit(Op::StoreLocal(*slot));
+                self.op(Op::StoreLocal(*slot));
             }
             StmtKind::Assign { slot, value } => {
                 self.expr(value);
-                self.code.emit(Op::StoreLocal(*slot));
+                self.op(Op::StoreLocal(*slot));
             }
             StmtKind::Block(body) => self.stmts(body),
+            StmtKind::Return(value) => {
+                match value {
+                    Some(e) => self.expr(e),
+                    None => {
+                        self.op(Op::PushUnit);
+                    }
+                }
+                self.op(Op::Return);
+            }
             StmtKind::While { cond, body } => {
                 let top = self.code.here();
                 self.expr(cond);
-                let exit = self.code.emit(Op::JumpIfFalse(0));
+                let exit = self.op(Op::JumpIfFalse(0));
                 self.loop_body(top, body);
                 let end = self.code.here();
                 self.code.patch_jump(exit, end);
@@ -113,7 +218,7 @@ impl Emitter<'_> {
                 self.finish_loop(end);
             }
             StmtKind::Break => {
-                let at = self.code.emit(Op::Jump(0));
+                let at = self.op(Op::Jump(0));
                 self.loops
                     .last_mut()
                     .expect("checker guarantees `break` is inside a loop")
@@ -131,11 +236,11 @@ impl Emitter<'_> {
             }
             StmtKind::Print(e) => {
                 self.expr(e);
-                self.code.emit(Op::Print);
+                self.op(Op::Print);
             }
             StmtKind::Expr(e) => {
                 self.expr(e);
-                self.code.emit(Op::Pop);
+                self.op(Op::Pop);
             }
             StmtKind::If {
                 cond,
@@ -143,13 +248,13 @@ impl Emitter<'_> {
                 else_body,
             } => {
                 self.expr(cond);
-                let to_else = self.code.emit(Op::JumpIfFalse(0));
+                let to_else = self.op(Op::JumpIfFalse(0));
                 self.stmts(then_body);
                 if else_body.is_empty() {
                     let end = self.code.here();
                     self.code.patch_jump(to_else, end);
                 } else {
-                    let to_end = self.code.emit(Op::Jump(0));
+                    let to_end = self.op(Op::Jump(0));
                     let else_at = self.code.here();
                     self.code.patch_jump(to_else, else_at);
                     self.stmts(else_body);
@@ -183,21 +288,28 @@ impl Emitter<'_> {
         self.mark(e.span);
         match &e.kind {
             ExprKind::Int(n) => {
-                self.code.emit(Op::PushInt(*n));
+                self.op(Op::PushInt(*n));
             }
             ExprKind::Bool(b) => {
-                self.code.emit(Op::PushBool(*b));
+                self.op(Op::PushBool(*b));
             }
             ExprKind::Str(s) => {
                 let i = self.string_const(s);
-                self.code.emit(Op::PushString(i));
+                self.op(Op::PushString(i));
             }
             ExprKind::Local(slot) => {
-                self.code.emit(Op::LoadLocal(*slot));
+                self.op(Op::LoadLocal(*slot));
+            }
+            ExprKind::Call { func, args } => {
+                for a in args {
+                    self.expr(a);
+                }
+                self.mark(e.span); // attribute the call itself to its own line
+                self.op(Op::Call(*func));
             }
             ExprKind::Unary { op, operand } => {
                 self.expr(operand);
-                self.code.emit(match op {
+                self.op(match op {
                     UnaryOp::Neg => Op::Neg,
                     UnaryOp::Not => Op::Not,
                 });
@@ -209,7 +321,7 @@ impl Emitter<'_> {
                     self.expr(lhs);
                     self.expr(rhs);
                     self.mark(e.span); // attribute the operation itself to its own line
-                    self.code.emit(match op {
+                    self.op(match op {
                         BinaryOp::Add if lhs.ty == Type::String => Op::Concat,
                         BinaryOp::Add => Op::Add,
                         BinaryOp::Sub => Op::Sub,
@@ -233,9 +345,9 @@ impl Emitter<'_> {
     /// `lhs; DUP; J<cond> end; POP; rhs; end:` leaves exactly one Bool.
     fn short_circuit(&mut self, lhs: &Expr, rhs: &Expr, jump: Op) {
         self.expr(lhs);
-        self.code.emit(Op::Dup);
-        let j = self.code.emit(jump);
-        self.code.emit(Op::Pop);
+        self.op(Op::Dup);
+        let j = self.op(jump);
+        self.op(Op::Pop);
         self.expr(rhs);
         let end = self.code.here();
         self.code.patch_jump(j, end);

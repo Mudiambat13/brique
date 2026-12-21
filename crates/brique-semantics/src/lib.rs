@@ -1,16 +1,20 @@
 //! Name resolution and static type checking.
 //!
-//! Rules (version 0.1.0):
+//! Rules (version 0.3.0):
 //! * No implicit conversions: operand and initializer types must match exactly.
 //! * `let` bindings are immutable, `var` bindings are mutable; both are lexically scoped; a name may be shadowed
 //!   in an inner scope but not redeclared in the same scope.
 //! * A variable is in scope only *after* its initializer.
+//! * Functions are declared at the top level and may be called before their
+//!   declaration (signatures are collected first). A function body sees only its
+//!   parameters, its own locals and other functions, never top-level variables.
+//! * A function with a non-`Unit` return type must `return` on every path.
 //! * Errors are collected; an expression that failed to type-check is
 //!   "poisoned" and silently propagates so one mistake yields one diagnostic.
 
 pub mod hir;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use brique_ast::{self as ast, BinaryOp, ExprKind as AE, StmtKind as AS, UnaryOp};
 use brique_diagnostics::{Diagnostic, Span};
@@ -18,21 +22,59 @@ use brique_types::Type;
 
 /// Check a parsed program. Returns the typed HIR or every diagnostic found.
 pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
+    /// Most parameters a function may declare; call arguments live on the VM
+    /// operand stack, which is bounded.
+    const MAX_PARAMS: usize = 255;
+
     let mut c = Checker {
         scopes: vec![HashMap::new()],
         next_slot: 0,
         loop_depth: 0,
+        ret: None,
+        fn_name: String::new(),
+        fns: HashMap::new(),
+        decl_sigs: Vec::new(),
+        main_names: HashSet::new(),
         diags: Vec::new(),
     };
+    c.collect_signatures(&program.funcs, MAX_PARAMS);
+
+    // Entry code first, so its top-level names are known when a function body
+    // refers to one by mistake.
     let body = c.stmts(&program.stmts);
+    let local_count = c.next_slot;
+    c.main_names = c.scopes[0].keys().cloned().collect();
+
+    let mut functions = Vec::new();
+    for (i, f) in program.funcs.iter().enumerate() {
+        if let Some(func) = c.function(f, i) {
+            functions.push(func);
+        }
+    }
+
     if c.diags.is_empty() {
         Ok(hir::Program {
             body,
-            local_count: c.next_slot,
+            local_count,
+            functions,
         })
     } else {
+        // Functions are checked after `main`; report in source order.
+        c.diags.sort_by_key(|d| d.span.start);
         Err(c.diags)
     }
+}
+
+/// A function's resolved signature.
+#[derive(Clone)]
+struct Sig {
+    /// Index in the bytecode function table (`main` is 0).
+    index: u32,
+    params: Vec<Type>,
+    ret: Type,
+    /// `false` when a written type was invalid; calls are then accepted
+    /// silently because the error was already reported.
+    ok: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -48,10 +90,153 @@ struct Checker {
     next_slot: u32,
     /// How many loops enclose the statement being checked.
     loop_depth: u32,
+    /// `None` while checking `main`; `Some(None)` inside a function whose
+    /// return type was invalid; `Some(Some(t))` normally.
+    ret: Option<Option<Type>>,
+    fn_name: String,
+    fns: HashMap<String, Sig>,
+    /// One entry per declaration; `None` if the declaration was rejected.
+    decl_sigs: Vec<Option<Sig>>,
+    /// Names declared at the top level of `main`.
+    main_names: HashSet<String>,
     diags: Vec<Diagnostic>,
 }
 
 impl Checker {
+    fn collect_signatures(&mut self, funcs: &[ast::FnDecl], max_params: usize) {
+        for (i, f) in funcs.iter().enumerate() {
+            let name = &f.name.name;
+            if name == "print" {
+                self.error(
+                    Diagnostic::error("`print` is built in and cannot be redefined", f.name.span)
+                        .with_note("choose another name for this function"),
+                );
+                self.decl_sigs.push(None);
+                continue;
+            }
+            if self.fns.contains_key(name) {
+                self.error(Diagnostic::error(
+                    format!("function `{name}` is already defined"),
+                    f.name.span,
+                ));
+                self.decl_sigs.push(None);
+                continue;
+            }
+            let mut ok = true;
+            if f.params.len() > max_params {
+                self.error(Diagnostic::error(
+                    format!("too many parameters (limit is {max_params})"),
+                    f.name.span,
+                ));
+                ok = false;
+            }
+            let mut params = Vec::new();
+            for p in &f.params {
+                match self.resolve_type(&p.ty) {
+                    Some(Type::Unit) => {
+                        self.error(Diagnostic::error(
+                            "a parameter cannot have type `Unit`",
+                            p.ty.span,
+                        ));
+                        ok = false;
+                        params.push(Type::Unit);
+                    }
+                    Some(t) => params.push(t),
+                    None => {
+                        ok = false;
+                        params.push(Type::Unit);
+                    }
+                }
+            }
+            let ret = match &f.ret {
+                None => Type::Unit,
+                Some(t) => self.resolve_type(t).unwrap_or_else(|| {
+                    ok = false;
+                    Type::Unit
+                }),
+            };
+            let sig = Sig {
+                index: i as u32 + 1,
+                params,
+                ret,
+                ok,
+            };
+            self.fns.insert(name.clone(), sig.clone());
+            self.decl_sigs.push(Some(sig));
+        }
+    }
+
+    /// Check one function body. Returns `None` if the declaration was rejected
+    /// or its body has errors.
+    fn function(&mut self, f: &ast::FnDecl, decl_index: usize) -> Option<hir::Function> {
+        let sig = self.decl_sigs[decl_index].clone()?;
+        let errors_before = self.diags.len();
+        self.scopes = vec![HashMap::new()];
+        self.next_slot = 0;
+        self.loop_depth = 0;
+        self.fn_name = f.name.name.clone();
+        self.ret = Some(sig.ok.then_some(sig.ret));
+
+        for (p, ty) in f.params.iter().zip(sig.params.iter()) {
+            let slot = self.next_slot;
+            self.next_slot += 1;
+            let scope = self.scopes.last_mut().expect("scope stack is never empty");
+            if scope.contains_key(&p.name.name) {
+                self.diags.push(Diagnostic::error(
+                    format!("parameter `{}` is declared more than once", p.name.name),
+                    p.name.span,
+                ));
+                continue;
+            }
+            scope.insert(
+                p.name.name.clone(),
+                Var {
+                    slot,
+                    ty: sig.ok.then_some(*ty),
+                    mutable: false,
+                },
+            );
+        }
+
+        let body = self.stmts(&f.body.stmts);
+        let clean = self.diags.len() == errors_before;
+        if clean && sig.ok && sig.ret != Type::Unit && !diverges(&body) {
+            self.error(
+                Diagnostic::error(
+                    format!(
+                        "function `{}` may finish without returning a value",
+                        f.name.name
+                    ),
+                    f.name.span,
+                )
+                .with_note(format!(
+                    "every path must end in `return` of type `{}`; a `while` loop is assumed to be able to end, use `loop` for an endless one",
+                    sig.ret
+                )),
+            );
+            return None;
+        }
+        if !clean {
+            return None;
+        }
+        Some(hir::Function {
+            name: f.name.name.clone(),
+            arity: f.params.len() as u32,
+            local_count: self.next_slot,
+            ret: sig.ret,
+            body,
+        })
+    }
+
+    fn unknown_variable(&mut self, name: &str, span: Span) {
+        let note = if self.ret.is_some() && self.main_names.contains(name) {
+            "functions cannot read top-level variables; pass the value as a parameter"
+        } else {
+            "variables must be declared with `let` or `var` before use"
+        };
+        self.error(Diagnostic::error(format!("unknown variable `{name}`"), span).with_note(note));
+    }
+
     fn error(&mut self, d: Diagnostic) {
         self.diags.push(d);
     }
@@ -207,6 +392,50 @@ impl Checker {
                 }
                 Some(hir::Stmt { kind, span: s.span })
             }
+            AS::Return(value) => {
+                // Check the value first so its own errors are always reported.
+                let value = value.as_ref().map(|e| self.expr(e));
+                let ret = match self.ret {
+                    None => {
+                        self.error(
+                            Diagnostic::error("`return` outside of a function", s.span)
+                                .with_note("top-level code cannot return"),
+                        );
+                        return None;
+                    }
+                    Some(None) => return None, // bad signature, already reported
+                    Some(Some(t)) => t,
+                };
+                let value = match (value, ret) {
+                    (None, Type::Unit) => None,
+                    (None, t) => {
+                        self.error(Diagnostic::error(
+                            format!("`return` needs a value of type `{t}`"),
+                            s.span,
+                        ));
+                        return None;
+                    }
+                    (Some(None), _) => return None,
+                    (Some(Some(e)), t) => {
+                        if e.ty != t {
+                            let fname = self.fn_name.clone();
+                            self.error(
+                                Diagnostic::error(
+                                    format!("mismatched types: expected `{t}`, found `{}`", e.ty),
+                                    e.span,
+                                )
+                                .with_note(format!("`{fname}` returns `{t}`")),
+                            );
+                            return None;
+                        }
+                        Some(e)
+                    }
+                };
+                Some(hir::Stmt {
+                    kind: hir::StmtKind::Return(value),
+                    span: s.span,
+                })
+            }
             AS::Block(b) => {
                 let body = self.scoped(&b.stmts);
                 Some(hir::Stmt {
@@ -272,10 +501,7 @@ impl Checker {
         // Check the right-hand side first so its own errors are always reported.
         let value = self.expr(value);
         let Some(var) = self.lookup(&target.name) else {
-            self.error(
-                Diagnostic::error(format!("unknown variable `{}`", target.name), target.span)
-                    .with_note("variables must be declared with `let` or `var` before use"),
-            );
+            self.unknown_variable(&target.name, target.span);
             return None;
         };
         if !var.mutable {
@@ -390,10 +616,7 @@ impl Checker {
             AE::Ident(name) => match self.lookup(name) {
                 Some(v) => (hir::ExprKind::Local(v.slot), v.ty?),
                 None => {
-                    self.error(
-                        Diagnostic::error(format!("unknown variable `{name}`"), span)
-                            .with_note("variables must be declared with `let` before use"),
-                    );
+                    self.unknown_variable(name, span);
                     return None;
                 }
             },
@@ -448,8 +671,10 @@ impl Checker {
                 )
             }
             AE::Call { callee, args } => {
+                // Check every argument so errors inside them are reported.
+                let mut checked = Vec::with_capacity(args.len());
                 for a in args {
-                    self.expr(a);
+                    checked.push(self.expr(a));
                 }
                 if callee.name == "print" {
                     self.error(
@@ -459,17 +684,108 @@ impl Checker {
                         )
                         .with_note("use `print(...)` as a statement on its own line"),
                     );
-                } else {
+                    return None;
+                }
+                let Some(sig) = self.fns.get(&callee.name).cloned() else {
                     self.error(Diagnostic::error(
                         format!("unknown function `{}`", callee.name),
                         callee.span,
                     ));
+                    return None;
+                };
+                if !sig.ok {
+                    return None; // the signature's own error was reported
                 }
-                return None;
+                if checked.len() != sig.params.len() {
+                    let plural = if sig.params.len() == 1 { "" } else { "s" };
+                    self.error(Diagnostic::error(
+                        format!(
+                            "function `{}` takes {} argument{plural}, but {} {} supplied",
+                            callee.name,
+                            sig.params.len(),
+                            checked.len(),
+                            if checked.len() == 1 { "was" } else { "were" }
+                        ),
+                        span,
+                    ));
+                    return None;
+                }
+                let mut good = true;
+                let mut hir_args = Vec::with_capacity(checked.len());
+                for (i, (arg, want)) in checked.into_iter().zip(sig.params.iter()).enumerate() {
+                    match arg {
+                        Some(a) if a.ty == *want => hir_args.push(a),
+                        Some(a) => {
+                            good = false;
+                            self.error(
+                                Diagnostic::error(
+                                    format!(
+                                        "mismatched types: expected `{want}`, found `{}`",
+                                        a.ty
+                                    ),
+                                    a.span,
+                                )
+                                .with_note(format!(
+                                    "in argument {} of the call to `{}`",
+                                    i + 1,
+                                    callee.name
+                                )),
+                            );
+                        }
+                        None => good = false,
+                    }
+                }
+                if !good {
+                    return None;
+                }
+                (
+                    hir::ExprKind::Call {
+                        func: sig.index,
+                        args: hir_args,
+                    },
+                    sig.ret,
+                )
             }
         };
         Some(hir::Expr { kind, ty, span })
     }
+}
+
+/// Does every path through `stmts` end in `return` (or loop forever)?
+fn diverges(stmts: &[hir::Stmt]) -> bool {
+    stmts.iter().any(stmt_diverges)
+}
+
+fn stmt_diverges(s: &hir::Stmt) -> bool {
+    use hir::StmtKind as K;
+    match &s.kind {
+        K::Return(_) => true,
+        K::Block(b) => diverges(b),
+        K::If {
+            then_body,
+            else_body,
+            ..
+        } => !else_body.is_empty() && diverges(then_body) && diverges(else_body),
+        // An endless `loop` never falls through; one that can `break` does.
+        K::Loop { body } => !has_break(body),
+        _ => false,
+    }
+}
+
+/// Is there a `break` that targets the loop whose body is `stmts`?
+/// (Nested loops own their own `break`s.)
+fn has_break(stmts: &[hir::Stmt]) -> bool {
+    use hir::StmtKind as K;
+    stmts.iter().any(|s| match &s.kind {
+        K::Break => true,
+        K::Block(b) => has_break(b),
+        K::If {
+            then_body,
+            else_body,
+            ..
+        } => has_break(then_body) || has_break(else_body),
+        _ => false,
+    })
 }
 
 fn binary_type(op: BinaryOp, l: Type, r: Type) -> Option<Type> {
@@ -695,6 +1011,171 @@ mod tests {
         let e = errors("var i = 0; while i < 1 { let inner = 1; i += 1; } print(inner);");
         assert!(e[0].contains("unknown variable `inner`"));
         ok("var i = 0; while i < 2 { let t = i; i += 1; print(t); }");
+    }
+
+    #[test]
+    fn functions_check_and_get_indices() {
+        let h = ok("fn add(a: Int, b: Int) -> Int { return a + b; }
+                    fn hi() { print(\"x\"); }
+                    print(add(1, 2)); hi();");
+        assert_eq!(h.functions.len(), 2);
+        assert_eq!(h.functions[0].name, "add");
+        assert_eq!(h.functions[0].arity, 2);
+        assert_eq!(h.functions[0].ret, Type::Int);
+        assert_eq!(h.functions[1].ret, Type::Unit);
+        let hir::StmtKind::Print(e) = &h.body[0].kind else {
+            panic!()
+        };
+        assert!(matches!(e.kind, hir::ExprKind::Call { func: 1, .. }));
+    }
+
+    #[test]
+    fn calls_may_precede_declarations_and_recurse_mutually() {
+        ok("print(even(10));
+            fn even(n: Int) -> Bool { if n == 0 { return true; } return odd(n - 1); }
+            fn odd(n: Int) -> Bool { if n == 0 { return false; } return even(n - 1); }");
+    }
+
+    #[test]
+    fn call_argument_errors() {
+        assert!(
+            errors("fn f(a: Int) { } f();")[0].contains("takes 1 argument, but 0 were supplied")
+        );
+        assert!(errors("fn f() { } f(1);")[0].contains("takes 0 arguments, but 1 was supplied"));
+        let d = check_src("fn f(a: Int) { } f(\"s\");").unwrap_err();
+        assert!(d[0].message.contains("expected `Int`, found `String`"));
+        assert!(d[0].notes[0].contains("argument 1"));
+        assert!(errors("f(1);")[0].contains("unknown function `f`"));
+    }
+
+    #[test]
+    fn errors_inside_arguments_are_still_reported() {
+        let e = errors("fn f(a: Int) { } f(missing); f(1, nope);");
+        assert!(
+            e.iter().any(|m| m.contains("unknown variable `missing`")),
+            "{e:?}"
+        );
+        assert!(
+            e.iter().any(|m| m.contains("unknown variable `nope`")),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn unit_results_cannot_be_used_as_values() {
+        assert!(errors("fn f() { } let x = f();")[0].contains("`Unit`"));
+        assert!(errors("fn f() { } print(f());")[0].contains("`Unit`"));
+        ok("fn f() { } f();");
+        ok("fn f() -> Int { return 1; } f();"); // discarding a value is fine
+    }
+
+    #[test]
+    fn return_type_checks() {
+        assert!(
+            errors("fn f() -> Int { return \"s\"; }")[0].contains("expected `Int`, found `String`")
+        );
+        assert!(errors("fn f() -> Int { return; }")[0].contains("needs a value of type `Int`"));
+        assert!(errors("fn f() { return 1; }")[0].contains("expected `Unit`, found `Int`"));
+        ok("fn f() { return; } fn g() { return f(); }");
+    }
+
+    #[test]
+    fn return_outside_function() {
+        assert_eq!(errors("return 1;"), ["`return` outside of a function"]);
+        assert!(errors("if true { return; }")[0].contains("outside of a function"));
+    }
+
+    #[test]
+    fn missing_return_is_detected() {
+        let e = errors("fn f(a: Int) -> Int { if a > 0 { return 1; } }");
+        assert!(
+            e[0].contains("may finish without returning a value"),
+            "{e:?}"
+        );
+        assert!(errors("fn f() -> Int { }")[0].contains("may finish"));
+        assert!(errors("fn f() -> Int { while true { return 1; } }")[0].contains("may finish"));
+        assert!(errors("fn f() -> Int { loop { break; } }")[0].contains("may finish"));
+        assert!(
+            errors("fn f(a: Int) -> Int { if a > 0 { return 1; } else { } }")[0]
+                .contains("may finish")
+        );
+    }
+
+    #[test]
+    fn all_paths_returning_is_accepted() {
+        ok("fn f(a: Int) -> Int { if a > 0 { return 1; } else { return 2; } }");
+        ok("fn f(a: Int) -> Int { if a > 0 { return 1; } else if a < 0 { return 2; } else { return 3; } }");
+        ok("fn f() -> Int { loop { return 1; } }");
+        ok("fn f() -> Int { loop { } }");
+        ok("fn f() -> Int { { return 1; } }");
+        ok("fn f(a: Int) -> Int { if a > 0 { print(1); } return 0; }");
+        // a break in an inner loop does not make the outer `loop` finite
+        ok("fn f() -> Int { loop { while true { break; } } }");
+    }
+
+    #[test]
+    fn missing_return_does_not_cascade_from_other_errors() {
+        let e = errors("fn f() -> Int { return missing; }");
+        assert_eq!(e.len(), 1, "{e:?}");
+    }
+
+    #[test]
+    fn duplicate_and_reserved_function_names() {
+        assert!(errors("fn f() { } fn f() { }")[0].contains("function `f` is already defined"));
+        assert!(errors("fn print() { }")[0].contains("`print` is built in"));
+    }
+
+    #[test]
+    fn parameter_rules() {
+        assert!(errors("fn f(a: Int, a: Int) { }")[0]
+            .contains("parameter `a` is declared more than once"));
+        assert!(errors("fn f(a: Banana) { }")[0].contains("unknown type `Banana`"));
+        assert!(errors("fn f(a: Unit) { }")[0].contains("cannot have type `Unit`"));
+        assert!(errors("fn f() -> Banana { }")[0].contains("unknown type `Banana`"));
+        // parameters are immutable
+        assert!(errors("fn f(a: Int) { a = 2; }")[0].contains("immutable variable `a`"));
+        // and share the body's top-level scope
+        assert!(errors("fn f(a: Int) { let a = 1; }")[0].contains("already declared"));
+    }
+
+    #[test]
+    fn bad_signature_does_not_cascade_into_calls_or_body() {
+        let e = errors("fn f(a: Banana) -> Int { return a; } print(f(1));");
+        assert_eq!(e.len(), 1, "{e:?}");
+        let e = errors("fn f() -> Banana { return 1; } let x = f();");
+        assert_eq!(e.len(), 1, "{e:?}");
+    }
+
+    #[test]
+    fn functions_cannot_see_top_level_variables() {
+        let d = check_src("let g = 1; fn f() -> Int { return g; }").unwrap_err();
+        assert!(d[0].message.contains("unknown variable `g`"));
+        assert!(d[0].notes[0].contains("pass the value as a parameter"));
+        let d = check_src("var g = 1; fn f() { g = 2; }").unwrap_err();
+        assert!(d[0].notes[0].contains("parameter"));
+    }
+
+    #[test]
+    fn locals_are_numbered_per_function() {
+        let h = ok("let a = 1; fn f(x: Int, y: Int) -> Int { let z = x + y; return z; }");
+        assert_eq!(h.local_count, 1);
+        assert_eq!(h.functions[0].arity, 2);
+        assert_eq!(h.functions[0].local_count, 3);
+    }
+
+    #[test]
+    fn break_cannot_cross_a_function_boundary() {
+        assert!(errors("loop { } fn f() { break; }")[0].contains("`break` outside of a loop"));
+    }
+
+    #[test]
+    fn diagnostics_come_out_in_source_order() {
+        let d = check_src("fn f() { nope1; }\nprint(nope2);\nfn g() { nope3; }").unwrap_err();
+        let starts: Vec<_> = d.iter().map(|d| d.span.start).collect();
+        let mut sorted = starts.clone();
+        sorted.sort();
+        assert_eq!(starts, sorted);
+        assert_eq!(d.len(), 3);
     }
 
     #[test]

@@ -4,6 +4,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow
 [Semantic Versioning](https://semver.org/). While the major version is 0, any
 release may change the language.
 
+## [0.3.0] - 2026-12-21
+
+### Added
+- Functions: `fn name(p: T, ...) -> R { ... }`, `return`, calls (also before
+  the declaration), recursion and mutual recursion, `Unit` functions.
+- Checks: argument count and types, return types, missing `return` on some
+  path, duplicate functions/parameters, `return` outside a function; function
+  bodies cannot read top-level variables.
+- Bytecode: `CALL`, `RETURN`, `PUSH_UNIT`, `TRAP`; per-function call frames in
+  the VM with a configurable depth limit (`brique run --max-depth N`, default
+  10,000). Runtime errors name the function and line.
+- Verifier: call targets and arities, `RETURN` stack discipline.
+- Compile-time limits that used to surface as internal errors: more than 1024
+  operand-stack slots in one expression, more than 65,536 locals, more than 255
+  parameters.
+
+### Changed
+- `.bbc` format version is now 2; version 1 files are rejected.
+- `fn` and `return` are keywords instead of reserved words.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

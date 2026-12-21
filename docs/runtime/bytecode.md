@@ -1,11 +1,11 @@
-# Bytecode and VM (format version 1)
+# Bytecode and VM (format version 2)
 
 ## `.bbc` container
 
 All integers little-endian.
 
 ```
-"BQBC"  u16 version(=1)  u16 reserved(=0)
+"BQBC"  u16 version(=2)  u16 reserved(=0)
 u32 const_count   { u8 tag(=1 string)  u32 len  utf8 bytes }*
 u32 func_count    { u32 name_len name · u32 arity · u32 local_count
                     u32 code_len code · u32 line_count { u32 offset · u32 line }* }*
@@ -24,6 +24,7 @@ remaining input are rejected.
 | PUSH_INT | 01 | i64 | → v |
 | PUSH_BOOL | 02 | u8 (0/1) | → v |
 | PUSH_STRING | 03 | u32 const index | → v |
+| PUSH_UNIT | 04 | | → unit |
 | LOAD_LOCAL / STORE_LOCAL | 10 / 11 | u32 slot | → v / v → |
 | DUP / POP | 12 / 13 | | v → v v / v → |
 | ADD SUB MUL DIV REM | 20–24 | | a b → r (checked) |
@@ -34,18 +35,41 @@ remaining input are rejected.
 | JUMP | 40 | u32 target | |
 | JUMP_IF_FALSE / JUMP_IF_TRUE | 41 / 42 | u32 target | b → |
 | PRINT | 50 | | v → (writes line) |
+| TRAP | 52 | | aborts: unreachable code was reached |
+| CALL | 60 | u32 function index | a₀ … aₙ₋₁ → result |
+| RETURN | 61 | | result → (back to caller) |
 | HALT | FF | | |
+
+## Calls
+
+`CALL f` pops `arity(f)` arguments, pushes a new frame whose locals `0..arity`
+are those arguments (argument 0 in slot 0; the remaining locals start as unit)
+and continues at the callee's first instruction. `RETURN` pops the result,
+discards the frame and pushes the result onto the caller's operand stack. Each
+frame has its own operand stack, so a callee cannot disturb its caller.
+
+Function 0 is the entry function: it ends with `HALT` and can never be a call
+target. Every other function ends with `RETURN` (functions returning `Unit`
+emit `PUSH_UNIT; RETURN`) or, when the type checker has proven all paths
+return, with `TRAP` as a loud, verifiable terminator.
+
+The VM keeps its frames on the heap and never recurses, so deep recursion
+cannot overflow the host stack; it stops at `max_call_depth` instead.
+
+Version history: format 1 (0.1 and 0.2) had no calls; version 2 adds `CALL`,
+`RETURN`, `PUSH_UNIT` and `TRAP`. Version 1 files are rejected.
 
 Deviation from the master spec's initial list: `AND`/`OR` are compiled to
 `DUP` + conditional jump so that `&&`/`||` short-circuit, and `CONCAT`/`NEG`
-were added. `CALL`, `RETURN`, `ALLOC`, `LOAD_FIELD`, `STORE_FIELD` and
-`PUSH_FLOAT` arrive with functions (0.3.0), structs and floats (0.4.0).
+were added. `ALLOC`, `LOAD_FIELD`, `STORE_FIELD` and `PUSH_FLOAT` arrive with structs and
+floats (0.4.0).
 
 ## Verification
 
 Before execution: all instructions decode; constant and local indices are in
-range; jump targets are instruction boundaries; stack depth never underflows,
-never exceeds 1024, and is identical on every path into a join point; control
+range; jump targets are instruction boundaries; `CALL` targets an existing function
+other than 0; `RETURN` is reached with exactly one value on the stack; stack
+depth (a call pops its arguments) never underflows, never exceeds 1024, and is identical on every path into a join point; control
 cannot run past the end of the code. Value *types* are not verified; the VM
 checks them dynamically and returns a runtime error.
 
@@ -64,4 +88,5 @@ loop that can never exit is unreachable and is accepted.
 
 ## VM limits
 
-Default: 1,000,000,000 instructions per run; 16 MiB per string value.
+Default: 1,000,000,000 instructions per run (shared across all frames); 10,000
+nested calls; 16 MiB per string value.

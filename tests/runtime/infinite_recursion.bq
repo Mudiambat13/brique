@@ -1,0 +1,5 @@
+// runtime-error: call stack too deep
+fn f(n: Int) -> Int {
+    return f(n + 1);
+}
+print(f(0));

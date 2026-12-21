@@ -8,9 +8,24 @@ use brique_types::Type;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
+    /// Statements of the entry function (`main`, bytecode function 0).
     pub body: Vec<Stmt>,
     /// Number of local slots the entry function needs.
     pub local_count: u32,
+    /// User functions in declaration order. `Call { func }` indexes the
+    /// bytecode function table, where `main` is 0, so function `i` of this
+    /// vector has index `i + 1`.
+    pub functions: Vec<Function>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Function {
+    pub name: String,
+    /// Parameters occupy local slots `0..arity`.
+    pub arity: u32,
+    pub local_count: u32,
+    pub ret: Type,
+    pub body: Vec<Stmt>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +55,8 @@ pub enum StmtKind {
     },
     /// Leaves the innermost enclosing loop (checker guarantees one exists).
     Break,
+    /// Returns from the enclosing function. `None` only in `Unit` functions.
+    Return(Option<Expr>),
     /// Jumps to the next iteration of the innermost enclosing loop.
     Continue,
     /// A nested scope; names are already resolved so it only groups statements.
@@ -67,6 +84,11 @@ pub enum ExprKind {
     Bool(bool),
     Str(String),
     Local(u32),
+    Call {
+        /// Index in the module's function table.
+        func: u32,
+        args: Vec<Expr>,
+    },
     Unary {
         op: UnaryOp,
         operand: Box<Expr>,
