@@ -46,6 +46,18 @@ pub enum StmtKind {
         slot: u32,
         value: Expr,
     },
+    /// `push(xs, v)`: appends to the list held in a mutable local.
+    Push {
+        slot: u32,
+        value: Expr,
+    },
+    /// `xs[i] = v`: replaces one element of the list held in a mutable local
+    /// (the index is evaluated before the value; out of range is a run-time error).
+    SetIndex {
+        slot: u32,
+        index: Expr,
+        value: Expr,
+    },
     While {
         cond: Expr,
         body: Vec<Stmt>,
@@ -85,6 +97,22 @@ pub enum ExprKind {
     Bool(bool),
     Str(String),
     Local(u32),
+    /// `[a, b]`; the expression's type is `List<T>`.
+    List(Vec<Expr>),
+    /// `(a, b)`; two to 255 members.
+    Tuple(Vec<Expr>),
+    /// `base[index]` on a list; bounds-checked at run time.
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+    },
+    /// `base.N` on a tuple; `field` is statically in range.
+    TupleField {
+        base: Box<Expr>,
+        field: u32,
+    },
+    /// Built-in `len(List<T>)`.
+    Len(Box<Expr>),
     Call {
         /// Index in the module's function table.
         func: u32,

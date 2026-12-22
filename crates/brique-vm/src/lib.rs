@@ -26,6 +26,8 @@ pub struct Limits {
     pub max_string_len: usize,
     /// Maximum number of active call frames, including the entry function.
     pub max_call_depth: usize,
+    /// Maximum number of elements in any one list.
+    pub max_collection_len: usize,
 }
 
 impl Default for Limits {
@@ -34,6 +36,7 @@ impl Default for Limits {
             max_steps: 1_000_000_000,
             max_string_len: 16 * 1024 * 1024,
             max_call_depth: 10_000,
+            max_collection_len: 10_000_000,
         }
     }
 }
@@ -45,6 +48,10 @@ pub enum RuntimeErrorKind {
     StepLimitExceeded,
     StringTooLong,
     CallDepthExceeded,
+    /// A list index outside `0..len`.
+    IndexOutOfBounds,
+    /// A list grew past [`Limits::max_collection_len`].
+    CollectionTooLarge,
     /// `to_int` applied to NaN or a value outside the `Int` range.
     InvalidConversion,
     /// Execution reached code the compiler marked unreachable.
@@ -84,6 +91,44 @@ enum Value {
     Float(f64),
     Bool(bool),
     Str(Rc<str>),
+    /// Lists have value semantics: the `Rc` is shared until a write, which
+    /// copies first (`Rc::make_mut`).
+    List(Rc<Vec<Value>>),
+    Tuple(Rc<[Value]>),
+}
+
+/// Write `v` the way `print` shows it. Top-level strings are raw; strings
+/// inside lists and tuples are quoted. Recursion depth is bounded by the
+/// static nesting depth of the value's type.
+fn write_value<W: Write>(out: &mut W, v: &Value, nested: bool) -> std::io::Result<()> {
+    match v {
+        Value::Int(n) => write!(out, "{n}"),
+        Value::Float(f) => write!(out, "{f:?}"),
+        Value::Bool(b) => write!(out, "{b}"),
+        Value::Str(s) if nested => write!(out, "{:?}", &**s),
+        Value::Str(s) => write!(out, "{s}"),
+        Value::Unit => write!(out, "()"),
+        Value::List(items) => {
+            out.write_all(b"[")?;
+            for (i, x) in items.iter().enumerate() {
+                if i > 0 {
+                    out.write_all(b", ")?;
+                }
+                write_value(out, x, true)?;
+            }
+            out.write_all(b"]")
+        }
+        Value::Tuple(items) => {
+            out.write_all(b"(")?;
+            for (i, x) in items.iter().enumerate() {
+                if i > 0 {
+                    out.write_all(b", ")?;
+                }
+                write_value(out, x, true)?;
+            }
+            out.write_all(b")")
+        }
+    }
 }
 
 /// Run the entry function of `module`, writing program output to `out`.
@@ -293,13 +338,7 @@ impl Frame<'_> {
                 }
                 Op::Print => {
                     let v = self.pop(at)?;
-                    let res = match &v {
-                        Value::Int(n) => writeln!(out, "{n}"),
-                        Value::Float(f) => writeln!(out, "{f:?}"),
-                        Value::Bool(b) => writeln!(out, "{b}"),
-                        Value::Str(s) => writeln!(out, "{s}"),
-                        Value::Unit => writeln!(out, "()"),
-                    };
+                    let res = write_value(out, &v, false).and_then(|()| out.write_all(b"\n"));
                     if let Err(e) = res {
                         return Err(self.fail(
                             at,
@@ -366,6 +405,68 @@ impl Frame<'_> {
                         "reached the end of a function without returning a value",
                     ));
                 }
+                Op::NewList => self.stack.push(Value::List(Rc::new(Vec::new()))),
+                Op::ListAppend => {
+                    let v = self.pop(at)?;
+                    let Some(Value::List(list)) = self.stack.last_mut() else {
+                        return Err(self.mismatch(at, "expected a List operand"));
+                    };
+                    if list.len() >= limits.max_collection_len {
+                        return Err(self.too_large(at, limits));
+                    }
+                    Rc::make_mut(list).push(v);
+                }
+                Op::MakeTuple(n) => {
+                    let n = n as usize;
+                    let Some(split) = self.stack.len().checked_sub(n) else {
+                        return Err(self.mismatch(at, "operand stack underflow"));
+                    };
+                    let members: Rc<[Value]> = self.stack.drain(split..).collect();
+                    self.stack.push(Value::Tuple(members));
+                }
+                Op::ListGet => {
+                    let i = self.pop_int(at)?;
+                    let list = self.pop_list(at)?;
+                    let Some(v) = usize::try_from(i).ok().and_then(|i| list.get(i)) else {
+                        return Err(self.out_of_bounds(at, i, list.len()));
+                    };
+                    self.stack.push(v.clone());
+                }
+                Op::TupleGet(k) => {
+                    let Value::Tuple(t) = self.pop(at)? else {
+                        return Err(self.mismatch(at, "expected a Tuple operand"));
+                    };
+                    let Some(v) = t.get(k as usize) else {
+                        return Err(self.mismatch(at, "tuple field out of range"));
+                    };
+                    self.stack.push(v.clone());
+                }
+                Op::ListLen => {
+                    let list = self.pop_list(at)?;
+                    self.stack.push(Value::Int(list.len() as i64));
+                }
+                Op::ListPush(slot) => {
+                    let v = self.pop(at)?;
+                    let Value::List(list) = &mut self.locals[slot as usize] else {
+                        return Err(self.mismatch(at, "expected a List local"));
+                    };
+                    if list.len() >= limits.max_collection_len {
+                        return Err(self.too_large(at, limits));
+                    }
+                    Rc::make_mut(list).push(v);
+                }
+                Op::ListSet(slot) => {
+                    let v = self.pop(at)?;
+                    let i = self.pop_int(at)?;
+                    let Value::List(list) = &mut self.locals[slot as usize] else {
+                        return Err(self.mismatch(at, "expected a List local"));
+                    };
+                    let len = list.len();
+                    let Some(i) = usize::try_from(i).ok().filter(|&i| i < len) else {
+                        return Err(self.out_of_bounds(at, i, len));
+                    };
+                    Rc::make_mut(list)[i] = v;
+                }
                 Op::Halt => return Ok(Exit::Halt),
             }
         }
@@ -414,6 +515,32 @@ impl Frame<'_> {
             RuntimeErrorKind::IntegerOverflow,
             format!("integer overflow in {what}"),
         )
+    }
+
+    fn too_large(&self, at: usize, limits: Limits) -> RuntimeError {
+        self.fail(
+            at,
+            RuntimeErrorKind::CollectionTooLarge,
+            format!(
+                "list exceeds the limit of {} elements",
+                limits.max_collection_len
+            ),
+        )
+    }
+
+    fn out_of_bounds(&self, at: usize, index: i64, len: usize) -> RuntimeError {
+        self.fail(
+            at,
+            RuntimeErrorKind::IndexOutOfBounds,
+            format!("index {index} is out of range for a list of length {len}"),
+        )
+    }
+
+    fn pop_list(&mut self, at: usize) -> Result<Rc<Vec<Value>>, RuntimeError> {
+        match self.pop(at)? {
+            Value::List(l) => Ok(l),
+            _ => Err(self.mismatch(at, "expected a List operand")),
+        }
     }
 
     fn mismatch(&self, at: usize, msg: &str) -> RuntimeError {
@@ -947,5 +1074,144 @@ mod tests {
         let m = module(&[Op::PushInt(1), Op::Print, Op::Halt], 0, vec![]);
         let e = run(&m, &mut Broken, Limits::default()).unwrap_err();
         assert_eq!(e.kind, RuntimeErrorKind::Io);
+    }
+
+    #[test]
+    fn lists_tuples_and_printing() {
+        let consts = vec![Const::Str("a\"b".into())];
+        let out = run_with(
+            &[
+                Op::NewList,
+                Op::PushInt(1),
+                Op::ListAppend,
+                Op::PushInt(2),
+                Op::ListAppend,
+                Op::Print,
+                Op::PushInt(7),
+                Op::PushString(0),
+                Op::MakeTuple(2),
+                Op::Print,
+                Op::NewList,
+                Op::PushString(0),
+                Op::ListAppend,
+                Op::Print,
+                Op::NewList,
+                Op::Print,
+                Op::PushString(0),
+                Op::Print,
+                Op::PushFloat(1.0),
+                Op::PushBool(true),
+                Op::MakeTuple(2),
+                Op::TupleGet(0),
+                Op::Print,
+                Op::Halt,
+            ],
+            0,
+            consts,
+            Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "[1, 2]\n(7, \"a\\\"b\")\n[\"a\\\"b\"]\n[]\na\"b\n1.0\n"
+        );
+    }
+
+    #[test]
+    fn list_value_semantics_and_in_place_updates() {
+        // var a = [1]; let b = a; push(a, 2); a[0] = 9; print a; print b
+        let out = run_with(
+            &[
+                Op::NewList,
+                Op::PushInt(1),
+                Op::ListAppend,
+                Op::StoreLocal(0),
+                Op::LoadLocal(0),
+                Op::StoreLocal(1),
+                Op::PushInt(2),
+                Op::ListPush(0),
+                Op::PushInt(0),
+                Op::PushInt(9),
+                Op::ListSet(0),
+                Op::LoadLocal(0),
+                Op::Print,
+                Op::LoadLocal(1),
+                Op::Print,
+                Op::LoadLocal(0),
+                Op::ListLen,
+                Op::Print,
+                Op::LoadLocal(0),
+                Op::LoadLocal(1),
+                Op::Eq,
+                Op::Print,
+                Op::LoadLocal(1),
+                Op::LoadLocal(1),
+                Op::Eq,
+                Op::Print,
+                Op::Halt,
+            ],
+            2,
+            vec![],
+            Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(out, "[9, 2]\n[1]\n2\nfalse\ntrue\n");
+    }
+
+    #[test]
+    fn index_errors_and_collection_limit() {
+        for idx in [3, -1, i64::MIN] {
+            let e = run_ops(&[
+                Op::NewList,
+                Op::PushInt(1),
+                Op::ListAppend,
+                Op::PushInt(idx),
+                Op::ListGet,
+                Op::Halt,
+            ])
+            .unwrap_err();
+            assert_eq!(e.kind, RuntimeErrorKind::IndexOutOfBounds);
+            assert!(e.message.contains("length 1"));
+        }
+        let e = run_with(
+            &[
+                Op::NewList,
+                Op::StoreLocal(0),
+                Op::PushInt(0),
+                Op::PushInt(1),
+                Op::ListSet(0),
+                Op::Halt,
+            ],
+            1,
+            vec![],
+            Limits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::IndexOutOfBounds);
+        // push in a loop until the limit
+        let mut b = CodeBuilder::new();
+        b.emit(Op::NewList);
+        b.emit(Op::StoreLocal(0));
+        let top = b.here();
+        b.emit(Op::PushInt(1));
+        b.emit(Op::ListPush(0));
+        b.emit(Op::Jump(top as u32));
+        let m = Module {
+            constants: vec![],
+            functions: vec![Function {
+                name: "main".into(),
+                arity: 0,
+                local_count: 1,
+                code: b.finish(),
+                lines: vec![],
+            }],
+        };
+        let m = verify(m).unwrap();
+        let limits = Limits {
+            max_collection_len: 100,
+            ..Limits::default()
+        };
+        let e = run(&m, &mut Vec::new(), limits).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::CollectionTooLarge);
     }
 }

@@ -1,0 +1,2 @@
+// error: a list cannot hold values of type `Unit`
+let xs: List<Unit> = [];

@@ -5,7 +5,7 @@ repository is a Cargo monorepo containing the compiler, bytecode format,
 verifier and virtual machine.
 
 **Status: 0.4.0 in development** (0.3.0 "Functions" is the last release;
-0.4.0 "Advanced data types" is being delivered in stages: `Float` is done, the
+0.4.0 "Advanced data types" is being delivered in stages: `Float`, `List<T>` and tuples are done, the
 other types are not). Only what is listed below exists. The
 rest of the [roadmap](#roadmap) (native backend, package manager, standard
 library, LSP, …) is planned, not implemented.
@@ -13,7 +13,8 @@ library, LSP, …) is planned, not implemented.
 ## What works in 0.1.0
 
 * Types: `Int` (64-bit, checked arithmetic), `Float` (IEEE 754, explicit
-  `to_float`/`to_int` conversions), `Bool`, `String`, `Unit`
+  `to_float`/`to_int` conversions), `Bool`, `String`, `Unit`, `List<T>` (value
+  semantics, `len`, `push`, indexing) and tuples `(A, B)` with `.0` fields
 * `let` (immutable) and `var` (mutable) bindings with optional type annotation
   and local type inference; assignment and `+= -= *= /= %=`
 * Arithmetic, comparison and logical operators (`&&`/`||` short-circuit)
@@ -123,7 +124,7 @@ added in the milestone that needs it.
 
 ## Roadmap
 
-0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types (in progress: `Float` ✅) ·
+0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types (in progress: `Float` ✅ lists/tuples ✅) ·
 0.5.0 modules · 0.6.0 typed IR · 0.7.0 native (Cranelift) · 0.8.0 developer
 tools · 0.9.0 runtime & stdlib · 1.0.0 stable.
 

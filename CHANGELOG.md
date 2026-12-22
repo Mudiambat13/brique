@@ -6,7 +6,7 @@ release may change the language.
 
 ## [Unreleased]
 
-First stage of 0.4.0 "Advanced data types".
+First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples).
 
 ### Added
 - `Float` type (alias `Float64`): IEEE 754 binary64, literals such as `1.5`,
@@ -19,8 +19,17 @@ First stage of 0.4.0 "Advanced data types".
 - Bytecode: `PUSH_FLOAT`, `FADD FSUB FMUL FDIV FREM FNEG`, `FLT FLE FGT FGE`,
   `INT_TO_FLOAT`, `FLOAT_TO_INT`.
 
+- `List<T>`: literals `[a, b]`, indexing `xs[i]` (bounds-checked), `len(xs)`,
+  `push(xs, v)`, `xs[i] = v`, structural `==`/`!=`, value semantics via
+  copy-on-write, `[]` typed from context, 10,000,000-element runtime limit.
+- Tuples `(a, b, ...)` of 2–255 members, type syntax `(A, B)`, field access `t.0`.
+- Type annotations accept `List<T>` and tuple types; `print` shows collections.
+- Bytecode: `NEW_LIST LIST_APPEND MAKE_TUPLE LIST_GET TUPLE_GET LIST_LEN
+  LIST_PUSH LIST_SET`; new runtime errors `IndexOutOfBounds` and
+  `CollectionTooLarge`.
+
 ### Changed
-- `.bbc` format version is now 3; older files are rejected.
+- `.bbc` format version is now 4; older files are rejected.
 - `Float` and `Float64` are no longer reported as "planned" types; `Float32`
   still is.
 - The project is licensed under the MIT license only (previously declared as

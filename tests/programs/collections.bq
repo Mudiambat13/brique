@@ -1,0 +1,77 @@
+// Lists (value semantics) and tuples.
+fn sum(xs: List<Int>) -> Int {
+    var total = 0;
+    var i = 0;
+    while i < len(xs) {
+        total += xs[i];
+        i += 1;
+    }
+    return total;
+}
+
+fn squares(n: Int) -> List<Int> {
+    var out: List<Int> = [];
+    var i = 1;
+    while i <= n {
+        push(out, i * i);
+        i += 1;
+    }
+    return out;
+}
+
+fn min_max(xs: List<Int>) -> (Int, Int) {
+    var lo = xs[0];
+    var hi = xs[0];
+    var i = 1;
+    while i < len(xs) {
+        if xs[i] < lo { lo = xs[i]; }
+        if xs[i] > hi { hi = xs[i]; }
+        i += 1;
+    }
+    return (lo, hi);
+}
+
+let nums = [3, 1, 4, 1, 5, 9, 2, 6];
+print(nums);
+print(len(nums));
+print(sum(nums));
+print(squares(5));
+
+let mm = min_max(nums);
+print(mm);
+print(mm.0);
+print(mm.1);
+
+// value semantics: copies do not alias
+var a = [1, 2, 3];
+let b = a;
+push(a, 4);
+a[0] = 100;
+print(a);
+print(b);
+
+// nesting, tuples in lists, strings quoted inside collections
+let pairs = [(1, "one"), (2, "two")];
+print(pairs);
+print(pairs[1].1);
+let grid = [[1, 2], [3, 4]];
+print(grid[1][0]);
+var rows: List<List<Int>> = [];
+push(rows, []);
+push(rows, [7]);
+print(rows);
+let empty: List<String> = [];
+print(empty);
+print(len(empty));
+
+// structural equality
+print([1, 2] == [1, 2]);
+print([1, 2] != [1, 3]);
+print((1, "a") == (1, "a"));
+print([(1, 2.5)] == [(1, 2.5)]);
+let words = ["x", "y\"z"];
+print(words);
+print(words[1]);
+let mixed = (1, 2.0, true, "s", [1]);
+print(mixed);
+print(mixed.4[0]);

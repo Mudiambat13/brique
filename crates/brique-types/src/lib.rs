@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
     /// 64-bit signed integer with checked arithmetic.
     Int,
@@ -14,6 +14,10 @@ pub enum Type {
     String,
     /// The type of statements that produce no value.
     Unit,
+    /// `List<T>`: a growable sequence of `T`.
+    List(Box<Type>),
+    /// `(T1, T2, ...)`: a fixed-size group of two or more values.
+    Tuple(Vec<Type>),
 }
 
 impl Type {
@@ -46,10 +50,8 @@ impl Type {
                 | "Float32"
                 | "Char"
                 | "Byte"
-                | "List"
                 | "Map"
                 | "Set"
-                | "Tuple"
                 | "Array"
                 | "Option"
                 | "Result"
@@ -57,15 +59,34 @@ impl Type {
     }
 }
 
+impl Type {
+    /// Can a value of this type be stored in a variable, list or tuple?
+    /// (`Unit` is the absence of a value.)
+    pub fn is_value(&self) -> bool {
+        *self != Type::Unit
+    }
+}
+
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Type::Int => "Int",
-            Type::Float => "Float",
-            Type::Bool => "Bool",
-            Type::String => "String",
-            Type::Unit => "Unit",
-        })
+        match self {
+            Type::Int => f.write_str("Int"),
+            Type::Float => f.write_str("Float"),
+            Type::Bool => f.write_str("Bool"),
+            Type::String => f.write_str("String"),
+            Type::Unit => f.write_str("Unit"),
+            Type::List(t) => write!(f, "List<{t}>"),
+            Type::Tuple(ts) => {
+                f.write_str("(")?;
+                for (i, t) in ts.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{t}")?;
+                }
+                f.write_str(")")
+            }
+        }
     }
 }
 
@@ -78,6 +99,25 @@ mod tests {
         for t in [Type::Int, Type::Float, Type::Bool, Type::String, Type::Unit] {
             assert_eq!(Type::from_name(&t.to_string()), Some(t));
         }
+    }
+
+    #[test]
+    fn composite_types_display_and_compare() {
+        let l = Type::List(Box::new(Type::List(Box::new(Type::Int))));
+        assert_eq!(l.to_string(), "List<List<Int>>");
+        let t = Type::Tuple(vec![
+            Type::Int,
+            Type::String,
+            Type::List(Box::new(Type::Float)),
+        ]);
+        assert_eq!(t.to_string(), "(Int, String, List<Float>)");
+        assert_ne!(
+            Type::List(Box::new(Type::Int)),
+            Type::List(Box::new(Type::Float))
+        );
+        assert_eq!(t.clone(), t);
+        assert!(t.is_value());
+        assert!(!Type::Unit.is_value());
     }
 
     #[test]

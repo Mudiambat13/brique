@@ -120,8 +120,16 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                 }
                 Some(_) => {}
             },
-            Op::LoadLocal(i) | Op::StoreLocal(i) if i >= f.local_count => {
+            Op::LoadLocal(i) | Op::StoreLocal(i) | Op::ListPush(i) | Op::ListSet(i)
+                if i >= f.local_count =>
+            {
                 return Err((Some(pc), format!("local index {i} out of range")));
+            }
+            Op::MakeTuple(n) if n < 2 => {
+                return Err((
+                    Some(pc),
+                    format!("a tuple needs at least 2 members, not {n}"),
+                ));
             }
             _ => {}
         }
@@ -275,6 +283,43 @@ mod tests {
         assert!(err(module_with(code, 0, vec![])).contains("local index"));
         let code = build(&[Op::PushInt(1), Op::StoreLocal(5), Op::Halt]);
         assert!(err(module_with(code, 2, vec![])).contains("local index"));
+    }
+
+    #[test]
+    fn accepts_list_and_tuple_code_and_checks_operands() {
+        let ok = build(&[
+            Op::NewList,
+            Op::PushInt(1),
+            Op::ListAppend,
+            Op::StoreLocal(0),
+            Op::LoadLocal(0),
+            Op::PushInt(0),
+            Op::ListGet,
+            Op::PushInt(2),
+            Op::MakeTuple(2),
+            Op::TupleGet(1),
+            Op::Pop,
+            Op::PushInt(9),
+            Op::ListPush(0),
+            Op::PushInt(0),
+            Op::PushInt(5),
+            Op::ListSet(0),
+            Op::LoadLocal(0),
+            Op::ListLen,
+            Op::Pop,
+            Op::Halt,
+        ]);
+        assert!(verify(module_with(ok, 1, vec![])).is_ok());
+        let code = build(&[Op::PushInt(1), Op::ListPush(3), Op::Halt]);
+        assert!(err(module_with(code, 1, vec![])).contains("local index 3 out of range"));
+        let code = build(&[Op::PushInt(0), Op::PushInt(1), Op::ListSet(1), Op::Halt]);
+        assert!(err(module_with(code, 1, vec![])).contains("local index 1 out of range"));
+        let code = build(&[Op::PushInt(1), Op::MakeTuple(1), Op::Halt]);
+        assert!(err(module_with(code, 0, vec![])).contains("at least 2 members"));
+        let code = build(&[Op::PushInt(1), Op::MakeTuple(2), Op::Halt]);
+        assert!(err(module_with(code, 0, vec![])).contains("underflow"));
+        let code = build(&[Op::ListLen, Op::Halt]);
+        assert!(err(module_with(code, 0, vec![])).contains("underflow"));
     }
 
     #[test]

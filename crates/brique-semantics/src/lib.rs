@@ -21,7 +21,10 @@ use brique_diagnostics::{Diagnostic, Span};
 use brique_types::Type;
 
 /// Names the language defines itself; user functions cannot reuse them.
-const BUILTINS: &[&str] = &["print", "to_float", "to_int"];
+const BUILTINS: &[&str] = &["print", "to_float", "to_int", "len", "push"];
+
+/// Most members a tuple may have; tuple members live on the VM operand stack.
+const MAX_TUPLE: usize = 255;
 
 /// Check a parsed program. Returns the typed HIR or every diagnostic found.
 pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
@@ -80,7 +83,7 @@ struct Sig {
     ok: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Var {
     slot: u32,
     /// `None`: the declaration had an error; uses are accepted silently.
@@ -181,7 +184,7 @@ impl Checker {
         self.next_slot = 0;
         self.loop_depth = 0;
         self.fn_name = f.name.name.clone();
-        self.ret = Some(sig.ok.then_some(sig.ret));
+        self.ret = Some(sig.ok.then(|| sig.ret.clone()));
 
         for (p, ty) in f.params.iter().zip(sig.params.iter()) {
             let slot = self.next_slot;
@@ -198,7 +201,7 @@ impl Checker {
                 p.name.name.clone(),
                 Var {
                     slot,
-                    ty: sig.ok.then_some(*ty),
+                    ty: sig.ok.then(|| ty.clone()),
                     mutable: false,
                 },
             );
@@ -248,7 +251,7 @@ impl Checker {
     }
 
     fn lookup(&self, name: &str) -> Option<Var> {
-        self.scopes.iter().rev().find_map(|s| s.get(name).copied())
+        self.scopes.iter().rev().find_map(|s| s.get(name).cloned())
     }
 
     fn stmts(&mut self, stmts: &[ast::Stmt]) -> Vec<hir::Stmt> {
@@ -263,7 +266,66 @@ impl Checker {
     }
 
     fn resolve_type(&mut self, t: &ast::TypeRef) -> Option<Type> {
+        if t.is_tuple {
+            let mut members = Vec::new();
+            let mut ok = true;
+            for a in &t.args {
+                match self.resolve_type(a) {
+                    Some(m) if m.is_value() => members.push(m),
+                    Some(_) => {
+                        self.error(Diagnostic::error(
+                            "a tuple member cannot have type `Unit`",
+                            a.span,
+                        ));
+                        ok = false;
+                    }
+                    None => ok = false,
+                }
+            }
+            if !ok {
+                return None;
+            }
+            if members.len() < 2 || members.len() > MAX_TUPLE {
+                self.error(Diagnostic::error(
+                    format!("a tuple type needs between 2 and {MAX_TUPLE} members"),
+                    t.span,
+                ));
+                return None;
+            }
+            return Some(Type::Tuple(members));
+        }
+        if t.name == "List" {
+            if t.args.len() != 1 {
+                self.error(
+                    Diagnostic::error(
+                        format!(
+                            "`List` takes exactly 1 type argument, but {} were supplied",
+                            t.args.len()
+                        ),
+                        t.span,
+                    )
+                    .with_note("write it as `List<Int>`, `List<String>`, ..."),
+                );
+                return None;
+            }
+            let inner = self.resolve_type(&t.args[0])?;
+            if !inner.is_value() {
+                self.error(Diagnostic::error(
+                    "a list cannot hold values of type `Unit`",
+                    t.args[0].span,
+                ));
+                return None;
+            }
+            return Some(Type::List(Box::new(inner)));
+        }
         if let Some(ty) = Type::from_name(&t.name) {
+            if !t.args.is_empty() {
+                self.error(Diagnostic::error(
+                    format!("type `{}` takes no type arguments", t.name),
+                    t.span,
+                ));
+                return None;
+            }
             return Some(ty);
         }
         let mut d = Diagnostic::error(format!("unknown type `{}`", t.name), t.span);
@@ -273,7 +335,7 @@ impl Checker {
                 t.name
             ));
         } else {
-            d = d.with_note("available types: Int, Bool, String, Unit");
+            d = d.with_note("available types: Int, Float, Bool, String, Unit, List<T>, (T1, T2)");
         }
         self.error(d);
         None
@@ -289,7 +351,8 @@ impl Checker {
             } => {
                 let declared = ty.as_ref().map(|t| self.resolve_type(t));
                 // The initializer is checked *before* the name enters scope.
-                let init = self.expr(init);
+                let expected = declared.as_ref().and_then(|d| d.as_ref());
+                let init = self.expr_with(init, expected);
                 let var_ty = match (&declared, &init) {
                     (Some(Some(d)), Some(e)) => {
                         if e.ty != *d {
@@ -304,9 +367,9 @@ impl Checker {
                                 )),
                             );
                         }
-                        Some(*d)
+                        Some(d.clone())
                     }
-                    (Some(Some(d)), None) => Some(*d),
+                    (Some(Some(d)), None) => Some(d.clone()),
                     (Some(None), _) => None, // bad annotation: already reported
                     (None, Some(e)) => {
                         if e.ty == Type::Unit {
@@ -316,7 +379,7 @@ impl Checker {
                             ));
                             None
                         } else {
-                            Some(e.ty)
+                            Some(e.ty.clone())
                         }
                     }
                     (None, None) => None,
@@ -351,7 +414,12 @@ impl Checker {
                     span: s.span,
                 })
             }
-            AS::Assign { target, op, value } => self.assign_stmt(target, *op, value, s.span),
+            AS::Assign {
+                target,
+                index,
+                op,
+                value,
+            } => self.assign_stmt(target, index.as_ref(), *op, value, s.span),
             AS::While { cond, body } => {
                 let cond = self.expr(cond);
                 if let Some(c) = &cond {
@@ -400,8 +468,9 @@ impl Checker {
             }
             AS::Return(value) => {
                 // Check the value first so its own errors are always reported.
-                let value = value.as_ref().map(|e| self.expr(e));
-                let ret = match self.ret {
+                let expected = self.ret.clone().flatten();
+                let value = value.as_ref().map(|e| self.expr_with(e, expected.as_ref()));
+                let ret = match &self.ret {
                     None => {
                         self.error(
                             Diagnostic::error("`return` outside of a function", s.span)
@@ -410,7 +479,7 @@ impl Checker {
                         return None;
                     }
                     Some(None) => return None, // bad signature, already reported
-                    Some(Some(t)) => t,
+                    Some(Some(t)) => t.clone(),
                 };
                 let value = match (value, ret) {
                     (None, Type::Unit) => None,
@@ -451,8 +520,10 @@ impl Checker {
             }
             AS::Expr(e) => {
                 if let AE::Call { callee, args } = &e.kind {
-                    if callee.name == "print" {
-                        return self.print_stmt(args, e.span, s.span);
+                    match callee.name.as_str() {
+                        "print" => return self.print_stmt(args, e.span, s.span),
+                        "push" => return self.push_stmt(args, e.span, s.span),
+                        _ => {}
                     }
                 }
                 let e = self.expr(e)?;
@@ -500,12 +571,17 @@ impl Checker {
     fn assign_stmt(
         &mut self,
         target: &ast::Ident,
+        index: Option<&ast::Expr>,
         op: Option<BinaryOp>,
         value: &ast::Expr,
         span: Span,
     ) -> Option<hir::Stmt> {
+        if let Some(index) = index {
+            return self.assign_index_stmt(target, index, op, value, span);
+        }
         // Check the right-hand side first so its own errors are always reported.
-        let value = self.expr(value);
+        let expected = self.lookup(&target.name).and_then(|v| v.ty);
+        let value = self.expr_with(value, expected.as_ref());
         let Some(var) = self.lookup(&target.name) else {
             self.unknown_variable(&target.name, target.span);
             return None;
@@ -520,7 +596,7 @@ impl Checker {
             );
             return None;
         }
-        let (var_ty, value) = (var.ty?, value?);
+        let (var_ty, value) = (var.ty.clone()?, value?);
         let value = match op {
             None => {
                 if value.ty != var_ty {
@@ -536,8 +612,8 @@ impl Checker {
                 value
             }
             Some(op) => {
-                let result = binary_type(op, var_ty, value.ty);
-                if result != Some(var_ty) {
+                let result = binary_type(op, &var_ty, &value.ty);
+                if result.as_ref() != Some(&var_ty) {
                     let msg = match result {
                         None => format!(
                             "operator `{}=` cannot be applied to `{var_ty}` and `{}`",
@@ -555,7 +631,7 @@ impl Checker {
                 }
                 let lhs = hir::Expr {
                     kind: hir::ExprKind::Local(var.slot),
-                    ty: var_ty,
+                    ty: var_ty.clone(),
                     span: target.span,
                 };
                 let vspan = value.span;
@@ -576,6 +652,185 @@ impl Checker {
                 value,
             },
             span,
+        })
+    }
+
+    /// `xs[i] = v;`
+    fn assign_index_stmt(
+        &mut self,
+        target: &ast::Ident,
+        index: &ast::Expr,
+        op: Option<BinaryOp>,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let elem_expected = match self.lookup(&target.name).and_then(|v| v.ty) {
+            Some(Type::List(t)) => Some(*t),
+            _ => None,
+        };
+        let index = self.expr(index);
+        let value = self.expr_with(value, elem_expected.as_ref());
+        if op.is_some() {
+            self.error(
+                Diagnostic::error(
+                    "compound assignment to a list element is not supported",
+                    span,
+                )
+                .with_note(format!(
+                    "write `{0}[i] = {0}[i] + value` explicitly",
+                    target.name
+                )),
+            );
+            return None;
+        }
+        let Some(var) = self.lookup(&target.name) else {
+            self.unknown_variable(&target.name, target.span);
+            return None;
+        };
+        if !var.mutable {
+            self.error(
+                Diagnostic::error(
+                    format!(
+                        "cannot assign to an element of immutable variable `{}`",
+                        target.name
+                    ),
+                    target.span,
+                )
+                .with_note("declare it with `var` instead of `let` to allow changes"),
+            );
+            return None;
+        }
+        let var_ty = var.ty.clone()?;
+        let Type::List(elem) = &var_ty else {
+            self.error(
+                Diagnostic::error(
+                    format!(
+                        "cannot index into `{}`: it has type `{var_ty}`, not a list",
+                        target.name
+                    ),
+                    target.span,
+                )
+                .with_note("only lists support `xs[i] = value`"),
+            );
+            return None;
+        };
+        let (index, value) = (index?, value?);
+        let mut good = true;
+        if index.ty != Type::Int {
+            good = false;
+            self.error(Diagnostic::error(
+                format!(
+                    "mismatched types: a list index must be `Int`, found `{}`",
+                    index.ty
+                ),
+                index.span,
+            ));
+        }
+        if value.ty != **elem {
+            good = false;
+            self.error(
+                Diagnostic::error(
+                    format!(
+                        "mismatched types: `{}` holds `{elem}` elements, found `{}`",
+                        target.name, value.ty
+                    ),
+                    value.span,
+                )
+                .with_note("all elements of a list have the same type"),
+            );
+        }
+        if !good {
+            return None;
+        }
+        Some(hir::Stmt {
+            kind: hir::StmtKind::SetIndex {
+                slot: var.slot,
+                index,
+                value,
+            },
+            span,
+        })
+    }
+
+    /// `push(xs, v);`
+    fn push_stmt(
+        &mut self,
+        args: &[ast::Expr],
+        call_span: Span,
+        stmt_span: Span,
+    ) -> Option<hir::Stmt> {
+        if args.len() != 2 {
+            self.error(Diagnostic::error(
+                format!(
+                    "`push` takes exactly 2 arguments, but {} were supplied",
+                    args.len()
+                ),
+                call_span,
+            ));
+            for a in args {
+                self.expr(a);
+            }
+            return None;
+        }
+        let AE::Ident(name) = &args[0].kind else {
+            self.error(
+                Diagnostic::error(
+                    "the first argument of `push` must be the name of a list variable",
+                    args[0].span,
+                )
+                .with_note("`push` changes a `var` list in place: `push(xs, value)`"),
+            );
+            self.expr(&args[1]);
+            return None;
+        };
+        let Some(var) = self.lookup(name) else {
+            self.unknown_variable(name, args[0].span);
+            self.expr(&args[1]);
+            return None;
+        };
+        let elem = match &var.ty {
+            Some(Type::List(t)) => Some((**t).clone()),
+            Some(other) => {
+                self.error(Diagnostic::error(
+                    format!("`push` needs a list, but `{name}` has type `{other}`"),
+                    args[0].span,
+                ));
+                self.expr(&args[1]);
+                return None;
+            }
+            None => None, // poisoned declaration, already reported
+        };
+        let value = self.expr_with(&args[1], elem.as_ref());
+        if !var.mutable {
+            self.error(
+                Diagnostic::error(
+                    format!("cannot push to immutable variable `{name}`"),
+                    args[0].span,
+                )
+                .with_note("declare it with `var` instead of `let` to allow changes"),
+            );
+            return None;
+        }
+        let (elem, value) = (elem?, value?);
+        if value.ty != elem {
+            self.error(
+                Diagnostic::error(
+                    format!(
+                        "mismatched types: `{name}` holds `{elem}` elements, found `{}`",
+                        value.ty
+                    ),
+                    value.span,
+                )
+                .with_note("all elements of a list have the same type"),
+            );
+            return None;
+        }
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Push {
+                slot: var.slot,
+                value,
+            },
+            span: stmt_span,
         })
     }
 
@@ -614,6 +869,12 @@ impl Checker {
     }
 
     fn expr(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
+        self.expr_with(e, None)
+    }
+
+    /// Check an expression. `expected` is the type the context wants, if it
+    /// knows; only literals that cannot infer their own type (`[]`) use it.
+    fn expr_with(&mut self, e: &ast::Expr, expected: Option<&Type>) -> Option<hir::Expr> {
         let span = e.span;
         let (kind, ty) = match &e.kind {
             AE::Int(n) => (hir::ExprKind::Int(*n), Type::Int),
@@ -627,9 +888,163 @@ impl Checker {
                     return None;
                 }
             },
+            AE::List(items) => {
+                let want = match expected {
+                    Some(Type::List(t)) => Some(&**t),
+                    _ => None,
+                };
+                let mut elems = Vec::with_capacity(items.len());
+                let mut elem_ty: Option<Type> = want.cloned();
+                let mut good = true;
+                for item in items {
+                    let Some(x) = self.expr_with(item, elem_ty.as_ref()) else {
+                        good = false;
+                        continue;
+                    };
+                    if !x.ty.is_value() {
+                        self.error(Diagnostic::error(
+                            "a list cannot hold values of type `Unit`",
+                            x.span,
+                        ));
+                        good = false;
+                        continue;
+                    }
+                    match &elem_ty {
+                        None => elem_ty = Some(x.ty.clone()),
+                        Some(t) if *t != x.ty => {
+                            self.error(
+                                Diagnostic::error(
+                                    format!("mismatched types: expected `{t}`, found `{}`", x.ty),
+                                    x.span,
+                                )
+                                .with_note("all elements of a list must have the same type"),
+                            );
+                            good = false;
+                            continue;
+                        }
+                        Some(_) => {}
+                    }
+                    elems.push(x);
+                }
+                if !good {
+                    return None;
+                }
+                let Some(elem_ty) = elem_ty else {
+                    self.error(
+                        Diagnostic::error("cannot infer the element type of an empty list", span)
+                            .with_note("add a type annotation, e.g. `let xs: List<Int> = [];`"),
+                    );
+                    return None;
+                };
+                (hir::ExprKind::List(elems), Type::List(Box::new(elem_ty)))
+            }
+            AE::Tuple(items) => {
+                if items.len() > MAX_TUPLE {
+                    self.error(Diagnostic::error(
+                        format!("a tuple can have at most {MAX_TUPLE} members"),
+                        span,
+                    ));
+                    return None;
+                }
+                let wanted: Option<&Vec<Type>> = match expected {
+                    Some(Type::Tuple(ts)) if ts.len() == items.len() => Some(ts),
+                    _ => None,
+                };
+                let mut elems = Vec::with_capacity(items.len());
+                let mut good = true;
+                for (i, item) in items.iter().enumerate() {
+                    let Some(x) = self.expr_with(item, wanted.map(|w| &w[i])) else {
+                        good = false;
+                        continue;
+                    };
+                    if !x.ty.is_value() {
+                        self.error(Diagnostic::error(
+                            "a tuple member cannot have type `Unit`",
+                            x.span,
+                        ));
+                        good = false;
+                        continue;
+                    }
+                    elems.push(x);
+                }
+                if !good {
+                    return None;
+                }
+                let ty = Type::Tuple(elems.iter().map(|x| x.ty.clone()).collect());
+                (hir::ExprKind::Tuple(elems), ty)
+            }
+            AE::Index { base, index } => {
+                let base = self.expr(base);
+                let index = self.expr(index);
+                let (base, index) = (base?, index?);
+                let Type::List(elem) = &base.ty else {
+                    self.error(
+                        Diagnostic::error(
+                            format!("cannot index into a value of type `{}`", base.ty),
+                            base.span,
+                        )
+                        .with_note(
+                            "only lists can be indexed with `[i]`; use `.0`, `.1`, ... for tuples",
+                        ),
+                    );
+                    return None;
+                };
+                if index.ty != Type::Int {
+                    self.error(Diagnostic::error(
+                        format!(
+                            "mismatched types: a list index must be `Int`, found `{}`",
+                            index.ty
+                        ),
+                        index.span,
+                    ));
+                    return None;
+                }
+                let ty = (**elem).clone();
+                (
+                    hir::ExprKind::Index {
+                        base: Box::new(base),
+                        index: Box::new(index),
+                    },
+                    ty,
+                )
+            }
+            AE::TupleField { base, field } => {
+                let base = self.expr(base)?;
+                let Type::Tuple(members) = &base.ty else {
+                    self.error(
+                        Diagnostic::error(
+                            format!(
+                                "cannot read field `.{field}` of a value of type `{}`",
+                                base.ty
+                            ),
+                            span,
+                        )
+                        .with_note("`.N` works on tuples only"),
+                    );
+                    return None;
+                };
+                let Some(ty) = members.get(*field as usize).cloned() else {
+                    self.error(Diagnostic::error(
+                        format!(
+                            "the tuple type `{}` has no field `.{field}` (it has {} members, numbered from 0)",
+                            base.ty,
+                            members.len()
+                        ),
+                        span,
+                    ));
+                    return None;
+                };
+                (
+                    hir::ExprKind::TupleField {
+                        base: Box::new(base),
+                        field: *field,
+                    },
+                    ty,
+                )
+            }
             AE::Unary { op, operand } => {
                 let operand = self.expr(operand)?;
-                let ty = match (op, operand.ty) {
+                let ty = match (op, &operand.ty) {
                     (UnaryOp::Neg, Type::Int) => Type::Int,
                     (UnaryOp::Neg, Type::Float) => Type::Float,
                     (UnaryOp::Not, Type::Bool) => Type::Bool,
@@ -652,9 +1067,14 @@ impl Checker {
             AE::Binary { op, lhs, rhs } => {
                 // Check both sides before bailing so each side's errors appear.
                 let l = self.expr(lhs);
-                let r = self.expr(rhs);
+                let side = if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+                    l.as_ref().map(|l| l.ty.clone())
+                } else {
+                    None
+                };
+                let r = self.expr_with(rhs, side.as_ref());
                 let (l, r) = (l?, r?);
-                let Some(ty) = binary_type(*op, l.ty, r.ty) else {
+                let Some(ty) = binary_type(*op, &l.ty, &r.ty) else {
                     self.error(
                         Diagnostic::error(
                             format!(
@@ -678,126 +1098,172 @@ impl Checker {
                     ty,
                 )
             }
-            AE::Call { callee, args } => {
-                // Check every argument so errors inside them are reported.
-                let mut checked = Vec::with_capacity(args.len());
-                for a in args {
-                    checked.push(self.expr(a));
-                }
-                if callee.name == "print" {
-                    self.error(
-                        Diagnostic::error(
-                            "`print` produces no value and cannot be used in an expression",
-                            span,
-                        )
-                        .with_note("use `print(...)` as a statement on its own line"),
-                    );
-                    return None;
-                }
-                let conversion = match callee.name.as_str() {
-                    "to_float" => Some((hir::Conversion::IntToFloat, Type::Int, Type::Float)),
-                    "to_int" => Some((hir::Conversion::FloatToInt, Type::Float, Type::Int)),
-                    _ => None,
-                };
-                if let Some((kind, from, to)) = conversion {
-                    if checked.len() != 1 {
-                        self.error(Diagnostic::error(
-                            format!(
-                                "`{}` takes exactly 1 argument, but {} were supplied",
-                                callee.name,
-                                checked.len()
-                            ),
-                            span,
-                        ));
-                        return None;
-                    }
-                    let arg = checked.pop().flatten()?;
-                    if arg.ty != from {
-                        self.error(
-                            Diagnostic::error(
-                                format!(
-                                    "mismatched types: `{}` expects `{from}`, found `{}`",
-                                    callee.name, arg.ty
-                                ),
-                                arg.span,
-                            )
-                            .with_note(
-                                "there are no implicit conversions between `Int` and `Float`",
-                            ),
-                        );
-                        return None;
-                    }
-                    return Some(hir::Expr {
-                        kind: hir::ExprKind::Convert {
-                            kind,
-                            operand: Box::new(arg),
-                        },
-                        ty: to,
+            AE::Call { callee, args } => return self.call_expr(callee, args, span),
+        };
+        Some(hir::Expr { kind, ty, span })
+    }
+
+    fn call_expr(
+        &mut self,
+        callee: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> Option<hir::Expr> {
+        // Parameter types give `[]` arguments something to infer from.
+        let sig = self.fns.get(&callee.name).cloned();
+        let mut checked = Vec::with_capacity(args.len());
+        for (i, a) in args.iter().enumerate() {
+            let expected = sig.as_ref().filter(|s| s.ok).and_then(|s| s.params.get(i));
+            checked.push(self.expr_with(a, expected));
+        }
+        match callee.name.as_str() {
+            "print" => {
+                self.error(
+                    Diagnostic::error(
+                        "`print` produces no value and cannot be used in an expression",
                         span,
-                    });
-                }
-                let Some(sig) = self.fns.get(&callee.name).cloned() else {
-                    self.error(Diagnostic::error(
-                        format!("unknown function `{}`", callee.name),
-                        callee.span,
-                    ));
-                    return None;
-                };
-                if !sig.ok {
-                    return None; // the signature's own error was reported
-                }
-                if checked.len() != sig.params.len() {
-                    let plural = if sig.params.len() == 1 { "" } else { "s" };
+                    )
+                    .with_note("use `print(...)` as a statement on its own line"),
+                );
+                return None;
+            }
+            "push" => {
+                self.error(
+                    Diagnostic::error(
+                        "`push` produces no value and cannot be used in an expression",
+                        span,
+                    )
+                    .with_note("use `push(xs, value);` as a statement on its own line"),
+                );
+                return None;
+            }
+            "len" => {
+                if checked.len() != 1 {
                     self.error(Diagnostic::error(
                         format!(
-                            "function `{}` takes {} argument{plural}, but {} {} supplied",
-                            callee.name,
-                            sig.params.len(),
-                            checked.len(),
-                            if checked.len() == 1 { "was" } else { "were" }
+                            "`len` takes exactly 1 argument, but {} were supplied",
+                            checked.len()
                         ),
                         span,
                     ));
                     return None;
                 }
-                let mut good = true;
-                let mut hir_args = Vec::with_capacity(checked.len());
-                for (i, (arg, want)) in checked.into_iter().zip(sig.params.iter()).enumerate() {
-                    match arg {
-                        Some(a) if a.ty == *want => hir_args.push(a),
-                        Some(a) => {
-                            good = false;
-                            self.error(
-                                Diagnostic::error(
-                                    format!(
-                                        "mismatched types: expected `{want}`, found `{}`",
-                                        a.ty
-                                    ),
-                                    a.span,
-                                )
-                                .with_note(format!(
-                                    "in argument {} of the call to `{}`",
-                                    i + 1,
-                                    callee.name
-                                )),
-                            );
-                        }
-                        None => good = false,
-                    }
-                }
-                if !good {
+                let arg = checked.pop().flatten()?;
+                if !matches!(arg.ty, Type::List(_)) {
+                    self.error(
+                        Diagnostic::error(
+                            format!("mismatched types: `len` expects a list, found `{}`", arg.ty),
+                            arg.span,
+                        )
+                        .with_note("`len` is available for lists"),
+                    );
                     return None;
                 }
-                (
-                    hir::ExprKind::Call {
-                        func: sig.index,
-                        args: hir_args,
-                    },
-                    sig.ret,
-                )
+                return Some(hir::Expr {
+                    kind: hir::ExprKind::Len(Box::new(arg)),
+                    ty: Type::Int,
+                    span,
+                });
             }
+            _ => {}
+        }
+        let conversion = match callee.name.as_str() {
+            "to_float" => Some((hir::Conversion::IntToFloat, Type::Int, Type::Float)),
+            "to_int" => Some((hir::Conversion::FloatToInt, Type::Float, Type::Int)),
+            _ => None,
         };
-        Some(hir::Expr { kind, ty, span })
+        if let Some((kind, from, to)) = conversion {
+            if checked.len() != 1 {
+                self.error(Diagnostic::error(
+                    format!(
+                        "`{}` takes exactly 1 argument, but {} were supplied",
+                        callee.name,
+                        checked.len()
+                    ),
+                    span,
+                ));
+                return None;
+            }
+            let arg = checked.pop().flatten()?;
+            if arg.ty != from {
+                self.error(
+                    Diagnostic::error(
+                        format!(
+                            "mismatched types: `{}` expects `{from}`, found `{}`",
+                            callee.name, arg.ty
+                        ),
+                        arg.span,
+                    )
+                    .with_note("there are no implicit conversions between `Int` and `Float`"),
+                );
+                return None;
+            }
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Convert {
+                    kind,
+                    operand: Box::new(arg),
+                },
+                ty: to,
+                span,
+            });
+        }
+        let Some(sig) = sig else {
+            self.error(Diagnostic::error(
+                format!("unknown function `{}`", callee.name),
+                callee.span,
+            ));
+            return None;
+        };
+        if !sig.ok {
+            return None; // the signature's own error was reported
+        }
+        if checked.len() != sig.params.len() {
+            let plural = if sig.params.len() == 1 { "" } else { "s" };
+            self.error(Diagnostic::error(
+                format!(
+                    "function `{}` takes {} argument{plural}, but {} {} supplied",
+                    callee.name,
+                    sig.params.len(),
+                    checked.len(),
+                    if checked.len() == 1 { "was" } else { "were" }
+                ),
+                span,
+            ));
+            return None;
+        }
+        let mut good = true;
+        let mut hir_args = Vec::with_capacity(checked.len());
+        for (i, (arg, want)) in checked.into_iter().zip(sig.params.iter()).enumerate() {
+            match arg {
+                Some(a) if a.ty == *want => hir_args.push(a),
+                Some(a) => {
+                    good = false;
+                    self.error(
+                        Diagnostic::error(
+                            format!("mismatched types: expected `{want}`, found `{}`", a.ty),
+                            a.span,
+                        )
+                        .with_note(format!(
+                            "in argument {} of the call to `{}`",
+                            i + 1,
+                            callee.name
+                        )),
+                    );
+                }
+                None => good = false,
+            }
+        }
+        if !good {
+            return None;
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::Call {
+                func: sig.index,
+                args: hir_args,
+            },
+            ty: sig.ret,
+            span,
+        })
     }
 }
 
@@ -838,7 +1304,7 @@ fn has_break(stmts: &[hir::Stmt]) -> bool {
     })
 }
 
-fn binary_type(op: BinaryOp, l: Type, r: Type) -> Option<Type> {
+fn binary_type(op: BinaryOp, l: &Type, r: &Type) -> Option<Type> {
     use BinaryOp::*;
     match (op, l, r) {
         (Add, Type::Int, Type::Int) => Some(Type::Int),
@@ -848,7 +1314,7 @@ fn binary_type(op: BinaryOp, l: Type, r: Type) -> Option<Type> {
         (Sub | Mul | Div | Rem, Type::Float, Type::Float) => Some(Type::Float),
         (Lt | Le | Gt | Ge, Type::Int, Type::Int) => Some(Type::Bool),
         (Lt | Le | Gt | Ge, Type::Float, Type::Float) => Some(Type::Bool),
-        (Eq | Ne, a, b) if a == b && a != Type::Unit => Some(Type::Bool),
+        (Eq | Ne, a, b) if a == b && a.is_value() => Some(Type::Bool),
         (And | Or, Type::Bool, Type::Bool) => Some(Type::Bool),
         _ => None,
     }
@@ -909,7 +1375,7 @@ mod tests {
             .body
             .iter()
             .map(|s| match &s.kind {
-                hir::StmtKind::Let { init, .. } => init.ty,
+                hir::StmtKind::Let { init, .. } => init.ty.clone(),
                 _ => unreachable!(),
             })
             .collect();
@@ -1240,7 +1706,7 @@ mod tests {
             .body
             .iter()
             .map(|s| match &s.kind {
-                hir::StmtKind::Let { init, .. } => init.ty,
+                hir::StmtKind::Let { init, .. } => init.ty.clone(),
                 _ => unreachable!(),
             })
             .collect();
@@ -1298,5 +1764,36 @@ mod tests {
     fn constants_do_not_fold_division_by_zero() {
         // Division by zero is a runtime error, not a compile-time one.
         ok("let x = 1 / 0;");
+    }
+
+    #[test]
+    fn lists_and_tuples_type_check() {
+        let h = ok("let xs = [1, 2, 3]; let t = (1, \"a\"); let n: Int = xs[0] + t.0 + len(xs); let s: String = t.1;");
+        assert_eq!(h.local_count, 4);
+        ok("let e: List<Int> = []; let n: List<List<String>> = [[], [\"a\"]];");
+        ok("fn f(xs: List<Int>) -> Int { return len(xs); } let a = f([]);");
+        ok("var xs: List<Int> = []; push(xs, 1); xs[0] = 2; xs = [];");
+        ok("let a = [(1, 2)]; print(a[0].1); print([1] == [1]);");
+    }
+
+    #[test]
+    fn list_and_tuple_errors() {
+        assert!(errors("let e = [];")[0].contains("cannot infer the element type"));
+        assert!(errors("let x = [1, \"a\"];")[0].contains("expected `Int`, found `String`"));
+        assert!(errors("let x = 1[0];")[0].contains("cannot index into"));
+        assert!(errors("let x = [1][true];")[0].contains("index must be `Int`"));
+        assert!(errors("let t = (1, 2); let x = t.2;")[0].contains("has no field `.2`"));
+        assert!(errors("let x = 1; let y = x.0;")[0].contains("cannot read field"));
+        assert!(errors("let xs = [1]; push(xs, 2);")[0].contains("immutable"));
+        assert!(errors("let xs = [1]; xs[0] = 2;")[0].contains("immutable"));
+        assert!(errors("var xs = [1]; push(xs, \"a\");")[0].contains("holds `Int`"));
+        assert!(errors("var xs = [1]; xs[0] += 1;")[0].contains("not supported"));
+        assert!(errors("var n = 1; push(n, 1);")[0].contains("needs a list"));
+        assert!(errors("let x = len(1);")[0].contains("expects a list"));
+        assert!(errors("let x: List = [1];")[0].contains("exactly 1 type argument"));
+        assert!(errors("let x: Int<Int> = 1;")[0].contains("takes no type arguments"));
+        assert!(errors("let x: List<Unit> = [];")[0].contains("`Unit`"));
+        assert!(errors("let x: Map<Int, Int> = 1;")[0].contains("unknown type `Map`"));
+        assert!(!errors("let x = push(y, 1);").is_empty());
     }
 }

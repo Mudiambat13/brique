@@ -1,6 +1,6 @@
-# BRIQUE 0.3.0 language reference
+# BRIQUE 0.4.0-dev language reference
 
-This document specifies exactly what version 0.3.0 accepts. Anything from the
+This document specifies exactly what the current development version accepts. Anything from the
 design that is absent here is not implemented.
 
 ## Source text
@@ -17,9 +17,45 @@ UTF-8. A leading byte-order mark is ignored. Line endings may be `\n` or
 | `Bool` | `true`, `false` |
 | `String` | immutable UTF-8 text |
 | `Unit` | no value (the type of statements; cannot be bound or printed) |
+| `List<T>` | growable sequence of `T` (`T` is any type except `Unit`) |
+| `(T1, T2, ...)` | tuple of 2 to 255 members of any types except `Unit` |
 
 There are **no implicit conversions**. `Int` and `String` never mix; `1 + "a"`
 is a compile error.
+
+### Lists and tuples
+
+```
+let xs = [1, 2, 3];              // List<Int>
+let empty: List<String> = [];    // an empty list needs a type annotation
+let t = (1, "one", 2.5);         // (Int, String, Float)
+print(xs[0]);                    // indexing: Int index, bounds-checked
+print(t.1);                      // tuple fields are numbered from 0: t.0, t.1, ...
+var ys = xs;                     // lists are values: ys is an independent copy
+push(ys, 4);                     // appends in place; xs is unchanged
+ys[0] = 10;                      // replaces an element in place
+print(len(ys));                  // number of elements
+```
+
+* All elements of a list have the same type. `[1, "a"]` is a compile error.
+* Lists have **value semantics**: assigning, passing or returning a list never
+  aliases it (the VM shares storage until the first write, then copies).
+* `[]` takes its element type from the context: a `let` annotation, a
+  parameter, a return type, an assignment target, or the other side of `==`.
+  Without one it is an error.
+* `push(xs, v);` and `xs[i] = v;` require `xs` to be a plain `var` variable
+  holding a list. They cannot target a `let`, a parameter or an expression
+  such as `a[0][1] = v` (nested element assignment is not supported yet), and
+  compound forms like `xs[i] += 1` are rejected; write `xs[i] = xs[i] + 1`.
+* Indexing outside `0..len` (including negative indexes) is a runtime error.
+  A list may hold at most 10,000,000 elements. Tuple field numbers are checked
+  at compile time.
+* `==` / `!=` compare lists and tuples structurally (floats per IEEE 754, so
+  a list containing `NaN` is never equal to itself). Ordering comparisons do
+  not apply to lists or tuples.
+* `print` shows lists as `[1, 2]` and tuples as `(1, "a")`; strings nested in
+  a collection are quoted and escaped, a top-level string is printed raw.
+* `len` accepts lists only in this version (not strings).
 
 ### Float semantics
 
@@ -124,7 +160,9 @@ Operators and typing:
 | `- * / %` | `Int`,`Int` | `Int` |
 | `- * / %` | `Float`,`Float` | `Float` |
 | `< <= > >=` | `Int`,`Int` or `Float`,`Float` | `Bool` |
-| `== !=` | two equal types (`Int`, `Float`, `Bool` or `String`) | `Bool` |
+| `== !=` | two equal types (any type except `Unit`) | `Bool` |
+| `xs[i]` | `List<T>`, `Int` | `T` |
+| `t.N` | tuple | type of member `N` |
 | `&& \|\|` | `Bool`,`Bool` | `Bool`, short-circuit |
 | unary `-` | `Int` or `Float` | same type |
 | `!` | `Bool` | `Bool` |
@@ -144,7 +182,8 @@ when the left decides the result. Precedence is in `grammar.ebnf`.
 * `{ ... }` — a bare block; it only introduces a scope.
 * `return;` / `return expr;` — see Functions.
 * `print(expr);` — writes the value and a newline. Takes exactly one argument
-  of type `Int`, `Float`, `Bool` or `String`. `print` is a statement, not a value.
+  of any type except `Unit`. `print` is a statement, not a value.
+* `push(xs, v);` — see Lists and tuples.
 * An expression followed by `;` is allowed; its value is discarded.
 
 ## Strings
@@ -156,8 +195,8 @@ and `}` are ordinary characters (no interpolation).
 
 Nesting of blocks, loops, functions, parentheses and operator chains is limited
 to 256 levels (a diagnostic is reported beyond that). At run time: 1,000,000,000
-instructions (`--max-steps N`), 10,000 nested calls (`--max-depth N`) and 16 MiB per
-string. Expressions that would need more than 1024 operand-stack slots and
+instructions (`--max-steps N`), 10,000 nested calls (`--max-depth N`), 16 MiB per
+string and 10,000,000 elements per list (total memory is not capped yet). Expressions that would need more than 1024 operand-stack slots and
 functions with more than 65,536 locals are rejected at compile time. A non-terminating loop therefore ends with a runtime error rather than
 hanging forever.
 

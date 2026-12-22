@@ -48,6 +48,14 @@ pub mod opcode {
     pub const RETURN: u8 = 0x61;
     pub const INT_TO_FLOAT: u8 = 0x70;
     pub const FLOAT_TO_INT: u8 = 0x71;
+    pub const NEW_LIST: u8 = 0x80;
+    pub const LIST_APPEND: u8 = 0x81;
+    pub const MAKE_TUPLE: u8 = 0x82;
+    pub const LIST_GET: u8 = 0x83;
+    pub const TUPLE_GET: u8 = 0x84;
+    pub const LIST_LEN: u8 = 0x85;
+    pub const LIST_PUSH: u8 = 0x86;
+    pub const LIST_SET: u8 = 0x87;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -115,6 +123,25 @@ pub enum Op {
     /// Aborts with a runtime error. The compiler emits it after code that must
     /// never be reached (the end of a non-`Unit` function).
     Trap,
+    /// Pushes a new empty list.
+    NewList,
+    /// Pops a value and a list (value on top); pushes the list with the value
+    /// appended. Used to build list literals.
+    ListAppend,
+    /// Pops `n` values (2..=255; the last member is on top) and pushes a tuple.
+    MakeTuple(u8),
+    /// Pops an index and a list (index on top); pushes the element. A negative
+    /// or too-large index is a runtime error.
+    ListGet,
+    /// Pops a tuple and pushes its member `n`.
+    TupleGet(u8),
+    /// Pops a list and pushes its length as an `Int`.
+    ListLen,
+    /// Pops a value and appends it to the list stored in local `n` (in place).
+    ListPush(u32),
+    /// Pops a value and an index (value on top) and replaces that element of
+    /// the list stored in local `n` (in place; out of range is a runtime error).
+    ListSet(u32),
     Halt,
 }
 
@@ -156,7 +183,10 @@ impl Op {
             | Op::Jump(_)
             | Op::JumpIfFalse(_)
             | Op::JumpIfTrue(_)
+            | Op::ListPush(_)
+            | Op::ListSet(_)
             | Op::Call(_) => 5,
+            Op::MakeTuple(_) | Op::TupleGet(_) => 2,
             _ => 1,
         }
     }
@@ -188,6 +218,20 @@ impl Op {
             Op::JumpIfFalse(t) => with_u32(out, JUMP_IF_FALSE, t),
             Op::JumpIfTrue(t) => with_u32(out, JUMP_IF_TRUE, t),
             Op::Call(i) => with_u32(out, CALL, i),
+            Op::ListPush(i) => with_u32(out, LIST_PUSH, i),
+            Op::ListSet(i) => with_u32(out, LIST_SET, i),
+            Op::MakeTuple(n) => {
+                out.push(MAKE_TUPLE);
+                out.push(n);
+            }
+            Op::TupleGet(n) => {
+                out.push(TUPLE_GET);
+                out.push(n);
+            }
+            Op::NewList => simple(out, NEW_LIST),
+            Op::ListAppend => simple(out, LIST_APPEND),
+            Op::ListGet => simple(out, LIST_GET),
+            Op::ListLen => simple(out, LIST_LEN),
             Op::PushFloat(v) => {
                 out.push(PUSH_FLOAT);
                 out.extend_from_slice(&v.to_le_bytes());
@@ -249,6 +293,14 @@ impl Op {
             JUMP_IF_FALSE => Op::JumpIfFalse(u32_at(code, pc + 1)?),
             JUMP_IF_TRUE => Op::JumpIfTrue(u32_at(code, pc + 1)?),
             CALL => Op::Call(u32_at(code, pc + 1)?),
+            LIST_PUSH => Op::ListPush(u32_at(code, pc + 1)?),
+            LIST_SET => Op::ListSet(u32_at(code, pc + 1)?),
+            MAKE_TUPLE => Op::MakeTuple(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
+            TUPLE_GET => Op::TupleGet(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
+            NEW_LIST => Op::NewList,
+            LIST_APPEND => Op::ListAppend,
+            LIST_GET => Op::ListGet,
+            LIST_LEN => Op::ListLen,
             PUSH_FLOAT => {
                 let s = code.get(pc + 1..pc + 9).ok_or(DecodeOpError::Truncated)?;
                 Op::PushFloat(f64::from_le_bytes(s.try_into().expect("slice of 8")))
@@ -303,8 +355,13 @@ impl Op {
             | Op::PushUnit
             | Op::PushFloat(_)
             | Op::LoadLocal(_)
+            | Op::NewList
             | Op::Call(_) => (0, 1),
-            Op::StoreLocal(_) | Op::Pop | Op::Print | Op::Return => (1, 0),
+            Op::StoreLocal(_) | Op::Pop | Op::Print | Op::Return | Op::ListPush(_) => (1, 0),
+            Op::ListSet(_) => (2, 0),
+            Op::ListAppend | Op::ListGet => (2, 1),
+            Op::MakeTuple(n) => (*n as u32, 1),
+            Op::TupleGet(_) | Op::ListLen => (1, 1),
             Op::Dup => (1, 2),
             Op::Add
             | Op::Sub
@@ -406,6 +463,16 @@ mod tests {
             Op::Call(2),
             Op::Return,
             Op::Trap,
+            Op::NewList,
+            Op::ListAppend,
+            Op::MakeTuple(2),
+            Op::MakeTuple(255),
+            Op::ListGet,
+            Op::TupleGet(0),
+            Op::TupleGet(254),
+            Op::ListLen,
+            Op::ListPush(4),
+            Op::ListSet(5),
             Op::LoadLocal(3),
             Op::StoreLocal(9),
             Op::Dup,
