@@ -33,7 +33,13 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
     let mut functions = Vec::with_capacity(program.functions.len() + 1);
     functions.push(e.function("main", 0, program.local_count, None, &program.body));
     for f in &program.functions {
-        functions.push(e.function(&f.name, f.arity, f.local_count, Some(f.ret), &f.body));
+        functions.push(e.function(
+            &f.name,
+            f.arity,
+            f.local_count,
+            Some(f.ret.clone()),
+            &f.body,
+        ));
     }
 
     if let Some(d) = e.error {
@@ -192,6 +198,16 @@ impl Emitter<'_> {
                 self.expr(value);
                 self.op(Op::StoreLocal(*slot));
             }
+            StmtKind::Push { slot, value } => {
+                self.expr(value);
+                self.op(Op::ListPush(*slot));
+            }
+            StmtKind::SetIndex { slot, index, value } => {
+                self.expr(index);
+                self.expr(value);
+                self.mark(s.span);
+                self.op(Op::ListSet(*slot));
+            }
             StmtKind::Block(body) => self.stmts(body),
             StmtKind::Return(value) => {
                 match value {
@@ -303,6 +319,35 @@ impl Emitter<'_> {
             ExprKind::Float(n) => {
                 self.op(Op::PushFloat(*n));
             }
+            ExprKind::List(items) => {
+                self.op(Op::NewList);
+                for item in items {
+                    self.expr(item);
+                    self.op(Op::ListAppend);
+                }
+            }
+            ExprKind::Tuple(items) => {
+                for item in items {
+                    self.expr(item);
+                }
+                // the checker limits tuples to 255 members
+                self.op(Op::MakeTuple(u8::try_from(items.len()).unwrap_or(u8::MAX)));
+            }
+            ExprKind::Index { base, index } => {
+                self.expr(base);
+                self.expr(index);
+                self.mark(e.span);
+                self.op(Op::ListGet);
+            }
+            ExprKind::TupleField { base, field } => {
+                self.expr(base);
+                // the checker guarantees `field` < the tuple size <= 255
+                self.op(Op::TupleGet(u8::try_from(*field).unwrap_or(u8::MAX)));
+            }
+            ExprKind::Len(list) => {
+                self.expr(list);
+                self.op(Op::ListLen);
+            }
             ExprKind::Convert { kind, operand } => {
                 self.expr(operand);
                 self.mark(e.span);
@@ -320,7 +365,7 @@ impl Emitter<'_> {
             }
             ExprKind::Unary { op, operand } => {
                 self.expr(operand);
-                self.op(match (op, operand.ty) {
+                self.op(match (op, &operand.ty) {
                     (UnaryOp::Neg, Type::Float) => Op::FNeg,
                     (UnaryOp::Neg, _) => Op::Neg,
                     (UnaryOp::Not, _) => Op::Not,

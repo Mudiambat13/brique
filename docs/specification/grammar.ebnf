@@ -10,7 +10,8 @@ statement      = let_stmt | assign_stmt | if_stmt | while_stmt | loop_stmt
                | "break" , ";" | "continue" , ";"
                | "return" , [ expression ] , ";" | block | expr_stmt ;
 let_stmt       = ( "let" | "var" ) , identifier , [ ":" , type ] , "=" , expression , ";" ;
-assign_stmt    = identifier , ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) , expression , ";" ;
+assign_stmt    = identifier , [ "[" , expression , "]" ] ,
+                 ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) , expression , ";" ;
 while_stmt     = "while" , expression , block ;
 loop_stmt      = "loop" , block ;
 expr_stmt      = expression , ";" ;
@@ -18,15 +19,20 @@ if_stmt        = "if" , expression , block ,
                  [ "else" , ( if_stmt | block ) ] ;
 block          = "{" , { statement } , "}" ;
 
-type           = identifier ;            (* Int | Float | Float64 | Bool | String | Unit *)
+type           = identifier , [ "<" , type , { "," , type } , ">" ]   (* List<T> *)
+               | "(" , type , { "," , type } , ")" ;                    (* tuple, 2+ *)
+                                         (* names: Int Float Float64 Bool String Unit List *)
 
 expression     = binary ;                (* precedence table below *)
 binary         = unary , { binary_op , unary } ;
-unary          = ( "-" | "!" ) , unary | primary ;
+unary          = ( "-" | "!" ) , unary | postfix ;
+postfix        = primary , { "[" , expression , "]" | "." , integer } ;
 primary        = integer | float | string | "true" | "false"
                | identifier
                | identifier , "(" , [ expression , { "," , expression } , [ "," ] ] , ")"
-               | "(" , expression , ")" ;
+               | "(" , expression , ")"
+               | "(" , expression , "," , expression , { "," , expression } , [ "," ] , ")"
+               | "[" , [ expression , { "," , expression } , [ "," ] ] , "]" ;
 
 (* Binary operators, loosest to tightest; all left-associative:
      1  ||

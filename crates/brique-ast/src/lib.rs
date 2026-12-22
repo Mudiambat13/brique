@@ -35,7 +35,12 @@ pub struct Ident {
 /// A written type, e.g. `Int`. Resolved to a real type by the semantic phase.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeRef {
+    /// Base name (`Int`, `List`); empty for a tuple type.
     pub name: String,
+    /// Type arguments (`List<Int>`) or tuple members.
+    pub args: Vec<TypeRef>,
+    /// `true` for `(T1, T2, ...)`.
+    pub is_tuple: bool,
     pub span: Span,
 }
 
@@ -63,6 +68,8 @@ pub enum StmtKind {
     /// `x = e;` (`op: None`) or `x += e;` (`op: Some(Add)`), etc.
     Assign {
         target: Ident,
+        /// `Some(i)` for `target[i] = value`.
+        index: Option<Expr>,
         op: Option<BinaryOp>,
         value: Expr,
     },
@@ -107,6 +114,20 @@ pub enum ExprKind {
     Bool(bool),
     Str(String),
     Ident(String),
+    /// `[a, b, c]`
+    List(Vec<Expr>),
+    /// `(a, b)`: two or more elements.
+    Tuple(Vec<Expr>),
+    /// `base[index]`
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+    },
+    /// `base.0`
+    TupleField {
+        base: Box<Expr>,
+        field: u32,
+    },
     Unary {
         op: UnaryOp,
         operand: Box<Expr>,

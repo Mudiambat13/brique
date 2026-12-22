@@ -195,7 +195,7 @@ impl Parser {
                     kind: StmtKind::Block(b),
                 })
             }
-            TokenKind::Ident(_) if self.assign_op_ahead() => self.assign_stmt(),
+            TokenKind::Ident(_) if self.assign_ahead() => self.assign_stmt(),
             TokenKind::Reserved(w) => {
                 let (w, span) = (w.clone(), self.cur().span);
                 self.err(
@@ -210,6 +210,13 @@ impl Parser {
             _ => {
                 let e = self.expr()?;
                 let start = e.span.start;
+                if Self::is_assign_op(&self.cur().kind) {
+                    let span = self.cur().span;
+                    return self.err(
+                        Diagnostic::error("invalid assignment target", span)
+                            .with_note("only a variable or `variable[index]` can be assigned to"),
+                    );
+                }
                 self.expect_semi(" after expression")?;
                 Ok(Stmt {
                     span: Span::new(start, self.prev_end()),
@@ -219,11 +226,9 @@ impl Parser {
         }
     }
 
-    /// Is the token after the current one `=` or a compound assignment?
-    fn assign_op_ahead(&self) -> bool {
-        let next = (self.pos + 1).min(self.tokens.len() - 1);
+    fn is_assign_op(kind: &TokenKind) -> bool {
         matches!(
-            self.tokens[next].kind,
+            kind,
             TokenKind::Assign
                 | TokenKind::PlusEq
                 | TokenKind::MinusEq
@@ -233,8 +238,49 @@ impl Parser {
         )
     }
 
+    /// At an identifier: does this statement assign to `name` or `name[...]`?
+    /// The scan never leaves the current statement (it stops at `;`, braces
+    /// and end of file), so it costs time proportional to that statement.
+    fn assign_ahead(&self) -> bool {
+        let last = self.tokens.len() - 1;
+        let at = |i: usize| &self.tokens[i.min(last)].kind;
+        if Self::is_assign_op(at(self.pos + 1)) {
+            return true;
+        }
+        if *at(self.pos + 1) != TokenKind::LBracket {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut i = self.pos + 1;
+        while i <= last {
+            match at(i) {
+                TokenKind::LBracket => depth += 1,
+                TokenKind::RBracket => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Self::is_assign_op(at(i + 1));
+                    }
+                }
+                TokenKind::Semi | TokenKind::LBrace | TokenKind::RBrace | TokenKind::Eof => {
+                    return false;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
     fn assign_stmt(&mut self) -> PResult<Stmt> {
         let target = self.ident("as assignment target")?;
+        let index = if self.at(&TokenKind::LBracket) {
+            self.advance();
+            let i = self.expr()?;
+            self.expect(TokenKind::RBracket, " to close the index")?;
+            Some(i)
+        } else {
+            None
+        };
         let op_tok = self.advance();
         let op = match op_tok.kind {
             TokenKind::PlusEq => Some(BinaryOp::Add),
@@ -248,7 +294,12 @@ impl Parser {
         self.expect_semi(" after assignment")?;
         Ok(Stmt {
             span: Span::new(target.span.start, self.prev_end()),
-            kind: StmtKind::Assign { target, op, value },
+            kind: StmtKind::Assign {
+                target,
+                index,
+                op,
+                value,
+            },
         })
     }
 
@@ -392,10 +443,56 @@ impl Parser {
     }
 
     fn type_ref(&mut self) -> PResult<TypeRef> {
+        self.enter()?;
+        let r = self.type_ref_inner();
+        self.leave();
+        r
+    }
+
+    fn type_ref_inner(&mut self) -> PResult<TypeRef> {
+        if self.at(&TokenKind::LParen) {
+            let start = self.advance().span.start;
+            let mut args = Vec::new();
+            if !self.at(&TokenKind::RParen) {
+                loop {
+                    args.push(self.type_ref()?);
+                    if self.at(&TokenKind::Comma) {
+                        self.advance();
+                        if self.at(&TokenKind::RParen) {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            }
+            self.expect(TokenKind::RParen, " to close the tuple type")?;
+            return Ok(TypeRef {
+                name: String::new(),
+                args,
+                is_tuple: true,
+                span: Span::new(start, self.prev_end()),
+            });
+        }
         let id = self.ident("as a type name")?;
+        let mut args = Vec::new();
+        if self.at(&TokenKind::Lt) {
+            self.advance();
+            loop {
+                args.push(self.type_ref()?);
+                if self.at(&TokenKind::Comma) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::Gt, " to close the type arguments")?;
+        }
         Ok(TypeRef {
             name: id.name,
-            span: id.span,
+            args,
+            is_tuple: false,
+            span: Span::new(id.span.start, self.prev_end()),
         })
     }
 
@@ -522,6 +619,70 @@ impl Parser {
     }
 
     fn prefix(&mut self) -> PResult<Expr> {
+        let e = self.atom()?;
+        self.postfix(e)
+    }
+
+    /// `e[i]` and `e.0`, binding tighter than any operator.
+    fn postfix(&mut self, mut e: Expr) -> PResult<Expr> {
+        let mut chain = 0usize;
+        loop {
+            let kind = &self.cur().kind;
+            if *kind != TokenKind::LBracket && *kind != TokenKind::Dot {
+                return Ok(e);
+            }
+            chain += 1;
+            if self.depth + chain > MAX_NESTING {
+                let span = self.cur().span;
+                return self.err(Diagnostic::error(
+                    format!("expression is too long or deeply nested (limit is {MAX_NESTING})"),
+                    span,
+                ));
+            }
+            if self.at(&TokenKind::LBracket) {
+                self.advance();
+                let index = self.expr()?;
+                let close = self.expect(TokenKind::RBracket, " to close the index")?;
+                let span = e.span.merge(close.span);
+                e = Expr {
+                    kind: ExprKind::Index {
+                        base: Box::new(e),
+                        index: Box::new(index),
+                    },
+                    span,
+                };
+            } else {
+                self.advance(); // `.`
+                let tok = self.cur().clone();
+                let TokenKind::Int(n) = tok.kind else {
+                    return self.err(Diagnostic::error(
+                        format!(
+                            "expected a tuple field number after `.`, found {}",
+                            tok.kind.describe()
+                        ),
+                        tok.span,
+                    ));
+                };
+                self.advance();
+                let Ok(field) = u32::try_from(n) else {
+                    return self.err(Diagnostic::error(
+                        "tuple field number is too large",
+                        tok.span,
+                    ));
+                };
+                let span = e.span.merge(tok.span);
+                e = Expr {
+                    kind: ExprKind::TupleField {
+                        base: Box::new(e),
+                        field,
+                    },
+                    span,
+                };
+            }
+        }
+    }
+
+    fn atom(&mut self) -> PResult<Expr> {
         let tok = self.cur().clone();
         match tok.kind {
             TokenKind::Int(n) => {
@@ -568,9 +729,49 @@ impl Parser {
             }
             TokenKind::LParen => {
                 self.advance();
-                let inner = self.expr()?;
-                self.expect(TokenKind::RParen, " to close this parenthesis")?;
-                Ok(inner)
+                let first = self.expr()?;
+                if !self.at(&TokenKind::Comma) {
+                    self.expect(TokenKind::RParen, " to close this parenthesis")?;
+                    return Ok(first);
+                }
+                // a tuple: at least two elements
+                let mut elems = vec![first];
+                while self.at(&TokenKind::Comma) {
+                    self.advance();
+                    if self.at(&TokenKind::RParen) {
+                        break; // trailing comma
+                    }
+                    elems.push(self.expr()?);
+                }
+                let close = self.expect(TokenKind::RParen, " to close this tuple")?;
+                let span = tok.span.merge(close.span);
+                if elems.len() < 2 {
+                    return self.err(
+                        Diagnostic::error("a tuple needs at least two elements", span)
+                            .with_note("write `(x)` for a parenthesized value"),
+                    );
+                }
+                Ok(Expr {
+                    kind: ExprKind::Tuple(elems),
+                    span,
+                })
+            }
+            TokenKind::LBracket => {
+                self.advance();
+                let mut elems = Vec::new();
+                while !self.at(&TokenKind::RBracket) {
+                    elems.push(self.expr()?);
+                    if self.at(&TokenKind::Comma) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                let close = self.expect(TokenKind::RBracket, " to close this list")?;
+                Ok(Expr {
+                    kind: ExprKind::List(elems),
+                    span: tok.span.merge(close.span),
+                })
             }
             TokenKind::Minus | TokenKind::Bang => {
                 self.advance();
@@ -644,6 +845,16 @@ mod tests {
         match &e.kind {
             ExprKind::Int(n) => n.to_string(),
             ExprKind::Float(n) => format!("{n:?}"),
+            ExprKind::List(es) => {
+                let a: Vec<_> = es.iter().map(sexp).collect();
+                format!("[{}]", a.join(", "))
+            }
+            ExprKind::Tuple(es) => {
+                let a: Vec<_> = es.iter().map(sexp).collect();
+                format!("({})", a.join(", "))
+            }
+            ExprKind::Index { base, index } => format!("{}[{}]", sexp(base), sexp(index)),
+            ExprKind::TupleField { base, field } => format!("{}.{field}", sexp(base)),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Str(s) => format!("{s:?}"),
             ExprKind::Ident(n) => n.clone(),
@@ -928,6 +1139,105 @@ mod tests {
         assert!(!d.is_empty());
         assert_eq!(p.funcs.len(), 1);
         assert_eq!(p.stmts.len(), 1);
+    }
+
+    #[test]
+    fn list_tuple_index_and_field_expressions() {
+        assert_eq!(expr_of("[1, 2, 3]"), "[1, 2, 3]");
+        assert_eq!(expr_of("[]"), "[]");
+        assert_eq!(expr_of("[1, 2,]"), "[1, 2]");
+        assert_eq!(expr_of("(1, \"a\", true)"), "(1, \"a\", true)");
+        assert_eq!(expr_of("(1, 2,)"), "(1, 2)");
+        assert_eq!(expr_of("xs[0]"), "xs[0]");
+        assert_eq!(expr_of("xs[i + 1][j]"), "xs[(+ i 1)][j]");
+        assert_eq!(expr_of("t.0"), "t.0");
+        assert_eq!(expr_of("t.0.1"), "t.0.1");
+        assert_eq!(expr_of("f(1)[2].0"), "f(1)[2].0");
+        assert_eq!(expr_of("(1, 2).1"), "(1, 2).1");
+        // postfix binds tighter than unary and binary operators
+        assert_eq!(expr_of("-xs[0] * 2"), "(* (- xs[0]) 2)");
+        assert_eq!(
+            expr_of("!flags[1] && t.0 > 1"),
+            "(&& (! flags[1]) (> t.0 1))"
+        );
+        // parentheses still just group
+        assert_eq!(expr_of("(1 + 2) * 3"), "(* (+ 1 2) 3)");
+    }
+
+    #[test]
+    fn composite_type_annotations() {
+        let p = ok("let a: List<Int> = x; let b: (Int, String) = x; let c: List<List<Float>> = x; let d: List<(Int, Int)> = x;");
+        let ty = |i: usize| match &p.stmts[i].kind {
+            StmtKind::Let { ty: Some(t), .. } => t.clone(),
+            other => panic!("{other:?}"),
+        };
+        let a = ty(0);
+        assert_eq!(
+            (a.name.as_str(), a.args.len(), a.is_tuple),
+            ("List", 1, false)
+        );
+        let b = ty(1);
+        assert!(b.is_tuple && b.args.len() == 2 && b.name.is_empty());
+        let c = ty(2);
+        assert_eq!(c.args[0].args[0].name, "Float");
+        let d = ty(3);
+        assert!(d.args[0].is_tuple);
+    }
+
+    #[test]
+    fn index_assignment_statements() {
+        let p = ok("xs[0] = 1; xs[i + 1] += 2; x = 3;");
+        let StmtKind::Assign { index, op, .. } = &p.stmts[0].kind else {
+            panic!()
+        };
+        assert!(index.is_some() && op.is_none());
+        let StmtKind::Assign { index, op, .. } = &p.stmts[1].kind else {
+            panic!()
+        };
+        assert!(index.is_some() && op.is_some());
+        let StmtKind::Assign { index, .. } = &p.stmts[2].kind else {
+            panic!()
+        };
+        assert!(index.is_none());
+        // an indexed expression that is not assigned stays an expression statement
+        assert!(matches!(ok("xs[0];").stmts[0].kind, StmtKind::Expr(_)));
+        assert!(matches!(ok("xs[0] == 1;").stmts[0].kind, StmtKind::Expr(_)));
+    }
+
+    #[test]
+    fn collection_syntax_errors() {
+        assert!(errs("(1,);")[0].contains("at least two elements"));
+        assert!(errs("();")[0].contains("expected expression, found `)`"));
+        assert!(errs("[1, 2;")[0].contains("expected `]`"));
+        assert!(errs("xs[1;")[0].contains("expected `]`"));
+        assert!(errs("t.x;")[0].contains("tuple field number"));
+        assert!(errs("t.;")[0].contains("tuple field number"));
+        assert!(errs("let a: List<Int = x;")[0].contains("expected `>`"));
+        assert!(errs("let a: (Int, = x;")[0].contains("expected identifier as a type name"));
+        assert!(errs("xs[0][1] = 2;")[0].contains("invalid assignment target"));
+        assert!(errs("f(x) = 2;")[0].contains("invalid assignment target"));
+        assert!(errs("1 = 2;")[0].contains("invalid assignment target"));
+    }
+
+    #[test]
+    fn hostile_postfix_and_type_nesting_is_bounded() {
+        let src = format!("let x = a{};", "[0]".repeat(50_000));
+        assert!(errs(&src)[0].contains("too long or deeply nested"));
+        let src = format!("let x = a{};", ".0".repeat(50_000));
+        assert!(errs(&src)[0].contains("too long or deeply nested"));
+        let src = format!(
+            "let x: {}Int{} = 1;",
+            "List<".repeat(50_000),
+            ">".repeat(50_000)
+        );
+        assert!(errs(&src)[0].contains("nested too deeply"));
+        let src = format!("let x = {}1{};", "[".repeat(50_000), "]".repeat(50_000));
+        assert!(errs(&src)[0].contains("nested too deeply"));
+        // many unmatched index openers must stay linear, not quadratic
+        let src = "a[ ".repeat(30_000) + ";";
+        let started = std::time::Instant::now();
+        let _ = parse(&src);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

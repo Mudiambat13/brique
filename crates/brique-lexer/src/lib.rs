@@ -36,6 +36,9 @@ pub enum TokenKind {
     RParen,
     LBrace,
     RBrace,
+    LBracket,
+    RBracket,
+    Dot,
     Colon,
     Semi,
     Comma,
@@ -94,6 +97,9 @@ impl TokenKind {
             TokenKind::RParen => "`)`".into(),
             TokenKind::LBrace => "`{`".into(),
             TokenKind::RBrace => "`}`".into(),
+            TokenKind::LBracket => "`[`".into(),
+            TokenKind::RBracket => "`]`".into(),
+            TokenKind::Dot => "`.`".into(),
             TokenKind::Colon => "`:`".into(),
             TokenKind::Semi => "`;`".into(),
             TokenKind::Comma => "`,`".into(),
@@ -258,7 +264,13 @@ impl Lexer<'_> {
             self.bump();
         }
         let mut is_float = false;
-        if self.peek() == Some('.') && matches!(self.peek2(), Some(c) if c.is_ascii_digit()) {
+        // After a `.` (tuple field access: `t.0.1`) only plain integers are
+        // lexed, so `0.1` is not mistaken for a float.
+        let after_dot = matches!(self.tokens.last(), Some(t) if t.kind == TokenKind::Dot);
+        if !after_dot
+            && self.peek() == Some('.')
+            && matches!(self.peek2(), Some(c) if c.is_ascii_digit())
+        {
             self.bump();
             while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
                 self.bump();
@@ -266,7 +278,7 @@ impl Lexer<'_> {
             is_float = true;
         }
         // Exponent: `e`/`E`, optional sign, at least one digit.
-        if matches!(self.peek(), Some('e' | 'E')) {
+        if !after_dot && matches!(self.peek(), Some('e' | 'E')) {
             let mut ahead = self.src[self.pos..].chars().skip(1);
             let mut c = ahead.next();
             if matches!(c, Some('+' | '-')) {
@@ -391,6 +403,9 @@ impl Lexer<'_> {
             ')' => Some(TokenKind::RParen),
             '{' => Some(TokenKind::LBrace),
             '}' => Some(TokenKind::RBrace),
+            '[' => Some(TokenKind::LBracket),
+            ']' => Some(TokenKind::RBracket),
+            '.' => Some(TokenKind::Dot),
             ':' => Some(TokenKind::Colon),
             ';' => Some(TokenKind::Semi),
             ',' => Some(TokenKind::Comma),
@@ -627,9 +642,36 @@ mod tests {
             assert_eq!(kinds(src)[0], TokenKind::Float(want), "{src}");
         }
         // an integer followed by `.` and a non-digit is not a float
-        let (t, d) = lex("1.x");
-        assert_eq!(t[0].kind, TokenKind::Int(1));
-        assert!(!d.is_empty());
+        let k = kinds("1.x");
+        assert_eq!(k[0], TokenKind::Int(1));
+        assert_eq!(k[1], TokenKind::Dot);
+    }
+
+    #[test]
+    fn brackets_dot_and_tuple_field_chains() {
+        let k = kinds("a[0] t.0.1 [1, 2]");
+        assert_eq!(
+            k,
+            vec![
+                TokenKind::Ident("a".into()),
+                TokenKind::LBracket,
+                TokenKind::Int(0),
+                TokenKind::RBracket,
+                TokenKind::Ident("t".into()),
+                TokenKind::Dot,
+                TokenKind::Int(0),
+                TokenKind::Dot,
+                TokenKind::Int(1),
+                TokenKind::LBracket,
+                TokenKind::Int(1),
+                TokenKind::Comma,
+                TokenKind::Int(2),
+                TokenKind::RBracket,
+                TokenKind::Eof
+            ]
+        );
+        // a real float is still a float when no `.` precedes it
+        assert_eq!(kinds("0.1")[0], TokenKind::Float(0.1));
     }
 
     #[test]

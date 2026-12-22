@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! magic        4 bytes   "BQBC"
-//! version      u16 LE    FORMAT_VERSION (3 since float ops were added)
+//! version      u16 LE    FORMAT_VERSION (4 since list and tuple ops were added)
 //! reserved     u16 LE    must be 0 (flags / target info, none defined yet)
 //! const_count  u32 LE
 //!   const*     tag u8 (1 = string) · len u32 · UTF-8 bytes
@@ -18,7 +18,7 @@ use std::fmt;
 use crate::{Const, Function, LineEntry, Module};
 
 pub const MAGIC: [u8; 4] = *b"BQBC";
-pub const FORMAT_VERSION: u16 = 3;
+pub const FORMAT_VERSION: u16 = 4;
 
 const TAG_STR: u8 = 1;
 

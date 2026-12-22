@@ -1,0 +1,4 @@
+// runtime-error: index -1 is out of range for a list of length 2
+var xs = [1, 2];
+let i = 0 - 1;
+xs[i] = 5;

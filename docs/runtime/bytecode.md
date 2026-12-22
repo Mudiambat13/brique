@@ -1,4 +1,4 @@
-# Bytecode and VM (format version 3)
+# Bytecode and VM (format version 4)
 
 ## `.bbc` container
 
@@ -44,7 +44,20 @@ remaining input are rejected.
 | RETURN | 61 | | result → (back to caller) |
 | INT_TO_FLOAT | 70 | | Int → Float |
 | FLOAT_TO_INT | 71 | | Float → Int (truncates; NaN/out of range is a runtime error) |
+| NEW_LIST | 80 | | → list (empty) |
+| LIST_APPEND | 81 | | list v → list′ (builds literals) |
+| MAKE_TUPLE | 82 | u8 n (2–255) | v₁ … vₙ → tuple |
+| LIST_GET | 83 | | list i → v (runtime error if `i` outside `0..len`) |
+| TUPLE_GET | 84 | u8 k | tuple → vₖ |
+| LIST_LEN | 85 | | list → Int |
+| LIST_PUSH | 86 | u32 slot | v → (appends to the list in that local, in place) |
+| LIST_SET | 87 | u32 slot | i v → (replaces an element of the list in that local) |
 | HALT | FF | | |
+
+Lists are reference-counted and copy-on-write: copying a list value (`LOAD_LOCAL`,
+`DUP`, argument passing) is O(1) and the first write to a shared list copies it,
+so lists behave as values. `LIST_PUSH`/`LIST_SET` verify that the slot is in
+range; the VM re-checks operand types and never trusts them.
 
 ## Calls
 
@@ -96,4 +109,4 @@ loop that can never exit is unreachable and is accepted.
 ## VM limits
 
 Default: 1,000,000,000 instructions per run (shared across all frames); 10,000
-nested calls; 16 MiB per string value.
+nested calls; 16 MiB per string value; 10,000,000 elements per list.

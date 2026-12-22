@@ -609,4 +609,85 @@ if answer == 42 {
         src.push_str("print(v1999);\n");
         assert_eq!(run_src(&src).unwrap(), "2000\n");
     }
+
+    #[test]
+    fn collections_end_to_end() {
+        let src = r#"
+            var xs: List<Int> = [];
+            var i = 0;
+            while i < 1000 { push(xs, i); i += 1; }
+            var total = 0;
+            i = 0;
+            while i < len(xs) { total += xs[i]; i += 1; }
+            print(total);
+            let t = (xs[999], "x");
+            print(t);
+        "#;
+        assert_eq!(run_src(src).unwrap(), "499500\n(999, \"x\")\n");
+    }
+
+    #[test]
+    fn lists_are_values_across_calls() {
+        let src = r#"
+            fn bump(xs: List<Int>) -> List<Int> {
+                var ys = xs;
+                push(ys, 99);
+                ys[0] = 0;
+                return ys;
+            }
+            let a = [1, 2];
+            let b = bump(a);
+            print(a);
+            print(b);
+        "#;
+        assert_eq!(run_src(src).unwrap(), "[1, 2]\n[0, 2, 99]\n");
+    }
+
+    #[test]
+    fn index_error_reports_line() {
+        let e = run_src("let xs = [1];\nprint(xs[5]);").unwrap_err();
+        assert!(
+            e.contains("index 5 is out of range for a list of length 1"),
+            "{e}"
+        );
+        assert!(e.contains("line 2"), "{e}");
+    }
+
+    #[test]
+    fn tuple_size_limit() {
+        let members = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
+        let ok = format!("let t = ({}); print(t.254);", members(255));
+        assert_eq!(run_src(&ok).unwrap(), "254\n");
+        let bad = format!("let t = ({});", members(256));
+        assert!(run_src(&bad).unwrap_err().contains("at most 255"));
+    }
+
+    #[test]
+    fn large_literal_and_deep_nesting_do_not_crash() {
+        let n = 20_000;
+        let lit = (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        let src = format!("let xs = [{lit}]; print(len(xs)); print(xs[{}]);", n - 1);
+        assert_eq!(run_src(&src).unwrap(), format!("{n}\n{}\n", n - 1));
+        // 100 levels of nesting is fine; hostile depth is a clean compile error
+        let deep = format!(
+            "let x = {}1{}; print(len(x));",
+            "[".repeat(100),
+            "]".repeat(100)
+        );
+        assert_eq!(run_src(&deep).unwrap(), "1\n");
+        let hostile = format!("let x = {}1{};", "[".repeat(5000), "]".repeat(5000));
+        assert!(run_src(&hostile).is_err());
+    }
+
+    #[test]
+    fn collection_limit_stops_runaway_growth() {
+        let file = SourceFile::new("t.bq", "var xs: List<Int> = []; loop { push(xs, 1); }");
+        let m = compile_verified(&file).unwrap();
+        let limits = Limits {
+            max_collection_len: 1000,
+            ..Limits::default()
+        };
+        let e = run(&m, &mut Vec::new(), limits).unwrap_err();
+        assert_eq!(e.kind, RuntimeErrorKind::CollectionTooLarge);
+    }
 }
