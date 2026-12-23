@@ -1,0 +1,17 @@
+{"alice": 25, "bob": 31, "carol": 41}
+3
+25
+false
+["alice", "bob", "carol"]
+[25, 31, 41]
+{"bob": 31, "carol": 41}
+{1, 2, 3}
+3
+true
+{1, 2, 3}
+{2, 3}
+a
+b
+{}
+false
+[false, true]

@@ -1,0 +1,2 @@
+// error: cannot change immutable variable `s`
+let s: Set<Int> = {}; insert(s, 1);

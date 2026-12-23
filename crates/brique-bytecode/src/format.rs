@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! magic        4 bytes   "BQBC"
-//! version      u16 LE    FORMAT_VERSION (6 since enums were added)
+//! version      u16 LE    FORMAT_VERSION (7 since maps and sets were added)
 //! reserved     u16 LE    must be 0 (flags / target info, none defined yet)
 //! const_count  u32 LE
 //!   const*     tag u8 (1 = string) · len u32 · UTF-8 bytes
@@ -23,7 +23,7 @@ use std::fmt;
 use crate::{Const, EnumDef, Function, LineEntry, Module, StructDef, VariantDef};
 
 pub const MAGIC: [u8; 4] = *b"BQBC";
-pub const FORMAT_VERSION: u16 = 6;
+pub const FORMAT_VERSION: u16 = 7;
 
 const TAG_STR: u8 = 1;
 

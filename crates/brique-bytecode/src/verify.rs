@@ -138,7 +138,13 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                 }
                 Some(_) => {}
             },
-            Op::LoadLocal(i) | Op::StoreLocal(i) | Op::ListPush(i) | Op::ListSet(i)
+            Op::LoadLocal(i)
+            | Op::StoreLocal(i)
+            | Op::ListPush(i)
+            | Op::ListSet(i)
+            | Op::MapSet(i)
+            | Op::SetAdd(i)
+            | Op::Remove(i)
                 if i >= f.local_count =>
             {
                 return Err((Some(pc), format!("local index {i} out of range")));

@@ -21,7 +21,9 @@ use brique_diagnostics::{Diagnostic, Span};
 use brique_types::Type;
 
 /// Names the language defines itself; user functions cannot reuse them.
-const BUILTINS: &[&str] = &["print", "to_float", "to_int", "len", "push"];
+const BUILTINS: &[&str] = &[
+    "print", "to_float", "to_int", "len", "push", "contains", "keys", "values", "insert", "remove",
+];
 
 /// Most members a tuple may have; tuple members live on the VM operand stack.
 const MAX_TUPLE: usize = 255;
@@ -1026,13 +1028,24 @@ impl Checker {
                 (b, a, Type::Int, true)
             }
             (a, None) => {
+                let a = match a.ty.clone() {
+                    // a set is walked through its sorted element list
+                    Type::Set(t) => hir::Expr {
+                        span: a.span,
+                        ty: Type::List(t),
+                        kind: hir::ExprKind::Keys(Box::new(a)),
+                    },
+                    _ => a,
+                };
                 let Type::List(elem) = &a.ty else {
                     self.error(
                         Diagnostic::error(
                             format!("cannot iterate over a value of type `{}`", a.ty),
                             a.span,
                         )
-                        .with_note("`for` works on lists and on integer ranges like `0..10`"),
+                        .with_note(
+                            "`for` works on lists, sets and integer ranges like `0..10`; use `keys(m)` or `values(m)` for a map",
+                        ),
                     );
                     return None;
                 };
@@ -1162,6 +1175,59 @@ impl Checker {
         })
     }
 
+    fn resolve_collection_type(&mut self, t: &ast::TypeRef) -> Option<Type> {
+        let want = if t.name == "Map" { 2 } else { 1 };
+        if t.args.len() != want {
+            self.error(
+                Diagnostic::error(
+                    format!(
+                        "`{}` takes exactly {want} type argument{}, but {} were supplied",
+                        t.name,
+                        if want == 1 { "" } else { "s" },
+                        t.args.len()
+                    ),
+                    t.span,
+                )
+                .with_note("write it as `Map<String, Int>` or `Set<Int>`"),
+            );
+            return None;
+        }
+        let mut args = Vec::new();
+        let mut ok = true;
+        for (i, a) in t.args.iter().enumerate() {
+            let Some(ty) = self.resolve_type(a) else {
+                ok = false;
+                continue;
+            };
+            if i == 0 && !ty.is_key() {
+                self.error(
+                    Diagnostic::error(
+                        format!("`{ty}` cannot be used as a {} key", t.name.to_lowercase()),
+                        a.span,
+                    )
+                    .with_note("keys must be `Int`, `String` or `Bool`"),
+                );
+                ok = false;
+            } else if i == 1 && !ty.is_value() {
+                self.error(Diagnostic::error(
+                    "a map cannot hold values of type `Unit`",
+                    a.span,
+                ));
+                ok = false;
+            }
+            args.push(ty);
+        }
+        if !ok {
+            return None;
+        }
+        let mut it = args.into_iter();
+        let k = it.next()?;
+        Some(match it.next() {
+            Some(v) => Type::Map(Box::new(k), Box::new(v)),
+            None => Type::Set(Box::new(k)),
+        })
+    }
+
     fn resolve_type(&mut self, t: &ast::TypeRef) -> Option<Type> {
         if t.is_tuple {
             let mut members = Vec::new();
@@ -1214,6 +1280,9 @@ impl Checker {
                 return None;
             }
             return Some(Type::List(Box::new(inner)));
+        }
+        if t.name == "Map" || t.name == "Set" {
+            return self.resolve_collection_type(t);
         }
         if self.enums.contains_key(&t.name) {
             if !t.args.is_empty() {
@@ -1456,6 +1525,9 @@ impl Checker {
                     match callee.name.as_str() {
                         "print" => return self.print_stmt(args, e.span, s.span),
                         "push" => return self.push_stmt(args, e.span, s.span),
+                        "insert" | "remove" => {
+                            return self.collection_stmt(&callee.name, args, e.span, s.span)
+                        }
                         _ => {}
                     }
                 }
@@ -1731,6 +1803,7 @@ impl Checker {
     ) -> Option<hir::Stmt> {
         let elem_expected = match self.lookup(&target.name).and_then(|v| v.ty) {
             Some(Type::List(t)) => Some(*t),
+            Some(Type::Map(_, v)) => Some(*v),
             _ => None,
         };
         let index = self.expr(index);
@@ -1766,11 +1839,46 @@ impl Checker {
             return None;
         }
         let var_ty = var.ty.clone()?;
+        if let Type::Map(k, v) = &var_ty {
+            let (key, value) = (index?, value?);
+            let mut good = true;
+            if key.ty != **k {
+                good = false;
+                self.error(Diagnostic::error(
+                    format!(
+                        "mismatched types: `{}` has `{k}` keys, found `{}`",
+                        target.name, key.ty
+                    ),
+                    key.span,
+                ));
+            }
+            if value.ty != **v {
+                good = false;
+                self.error(Diagnostic::error(
+                    format!(
+                        "mismatched types: `{}` holds `{v}` values, found `{}`",
+                        target.name, value.ty
+                    ),
+                    value.span,
+                ));
+            }
+            if !good {
+                return None;
+            }
+            return Some(hir::Stmt {
+                kind: hir::StmtKind::MapSet {
+                    slot: var.slot,
+                    key,
+                    value,
+                },
+                span,
+            });
+        }
         let Type::List(elem) = &var_ty else {
             self.error(
                 Diagnostic::error(
                     format!(
-                        "cannot index into `{}`: it has type `{var_ty}`, not a list",
+                        "cannot index into `{}`: it has type `{var_ty}`, not a list or map",
                         target.name
                     ),
                     target.span,
@@ -1899,6 +2007,336 @@ impl Checker {
         })
     }
 
+    /// `insert(s, v);` and `remove(c, k);`
+    fn collection_stmt(
+        &mut self,
+        name: &str,
+        args: &[ast::Expr],
+        call_span: Span,
+        stmt_span: Span,
+    ) -> Option<hir::Stmt> {
+        if args.len() != 2 {
+            self.error(Diagnostic::error(
+                format!(
+                    "`{name}` takes exactly 2 arguments, but {} were supplied",
+                    args.len()
+                ),
+                call_span,
+            ));
+            for a in args {
+                self.expr(a);
+            }
+            return None;
+        }
+        let AE::Ident(var_name) = &args[0].kind else {
+            self.error(
+                Diagnostic::error(
+                    format!("the first argument of `{name}` must be the name of a variable"),
+                    args[0].span,
+                )
+                .with_note(format!("`{name}` changes a `var` collection in place")),
+            );
+            self.expr(&args[1]);
+            return None;
+        };
+        let Some(var) = self.lookup(var_name) else {
+            self.unknown_variable(var_name, args[0].span);
+            self.expr(&args[1]);
+            return None;
+        };
+        let key_ty = match (&var.ty, name) {
+            (Some(Type::Set(t)), _) => Some((**t).clone()),
+            (Some(Type::Map(k, _)), "remove") => Some((**k).clone()),
+            (Some(other), _) => {
+                let wants = if name == "insert" {
+                    "a set"
+                } else {
+                    "a map or set"
+                };
+                self.error(Diagnostic::error(
+                    format!("`{name}` needs {wants}, but `{var_name}` has type `{other}`"),
+                    args[0].span,
+                ));
+                self.expr(&args[1]);
+                return None;
+            }
+            (None, _) => None,
+        };
+        let value = self.expr_with(&args[1], key_ty.as_ref());
+        if !var.mutable {
+            self.error(
+                Diagnostic::error(
+                    format!("cannot change immutable variable `{var_name}`"),
+                    args[0].span,
+                )
+                .with_note("declare it with `var` instead of `let` to allow changes"),
+            );
+            return None;
+        }
+        let (key_ty, value) = (key_ty?, value?);
+        if value.ty != key_ty {
+            self.error(Diagnostic::error(
+                format!(
+                    "mismatched types: `{var_name}` has `{key_ty}` keys, found `{}`",
+                    value.ty
+                ),
+                value.span,
+            ));
+            return None;
+        }
+        let kind = if name == "insert" {
+            hir::StmtKind::SetAdd {
+                slot: var.slot,
+                value,
+            }
+        } else {
+            hir::StmtKind::Remove {
+                slot: var.slot,
+                key: value,
+            }
+        };
+        Some(hir::Stmt {
+            kind,
+            span: stmt_span,
+        })
+    }
+
+    /// `contains(c, k)`, `keys(c)`, `values(m)`.
+    fn collection_query(
+        &mut self,
+        name: &str,
+        mut checked: Vec<Option<hir::Expr>>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let arity = if name == "contains" { 2 } else { 1 };
+        if checked.len() != arity {
+            self.error(Diagnostic::error(
+                format!(
+                    "`{name}` takes exactly {arity} argument{}, but {} were supplied",
+                    if arity == 1 { "" } else { "s" },
+                    checked.len()
+                ),
+                span,
+            ));
+            return None;
+        }
+        let key = if arity == 2 {
+            checked.pop().flatten()
+        } else {
+            None
+        };
+        let base = checked.pop().flatten()?;
+        let (key_ty, list_ty) = match (&base.ty, name) {
+            (Type::Map(k, _), "contains") => ((**k).clone(), Type::Bool),
+            (Type::Set(t), "contains") => ((**t).clone(), Type::Bool),
+            (Type::Map(k, _), "keys") => ((**k).clone(), Type::List(k.clone())),
+            (Type::Set(t), "keys") => ((**t).clone(), Type::List(t.clone())),
+            (Type::Map(k, v), "values") => ((**k).clone(), Type::List(v.clone())),
+            (other, _) => {
+                let wants = if name == "values" {
+                    "a map"
+                } else {
+                    "a map or set"
+                };
+                self.error(Diagnostic::error(
+                    format!("mismatched types: `{name}` expects {wants}, found `{other}`"),
+                    base.span,
+                ));
+                return None;
+            }
+        };
+        match name {
+            "contains" => {
+                let key = key?;
+                if key.ty != key_ty {
+                    self.error(Diagnostic::error(
+                        format!("mismatched types: expected `{key_ty}`, found `{}`", key.ty),
+                        key.span,
+                    ));
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Has {
+                        base: Box::new(base),
+                        key: Box::new(key),
+                    },
+                    ty: list_ty,
+                    span,
+                })
+            }
+            "keys" => Some(hir::Expr {
+                kind: hir::ExprKind::Keys(Box::new(base)),
+                ty: list_ty,
+                span,
+            }),
+            _ => Some(hir::Expr {
+                kind: hir::ExprKind::Values(Box::new(base)),
+                ty: list_ty,
+                span,
+            }),
+        }
+    }
+
+    fn map_lit(
+        &mut self,
+        pairs: &[(ast::Expr, ast::Expr)],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if pairs.is_empty() {
+            return match expected {
+                Some(Type::Map(..)) => Some(hir::Expr {
+                    kind: hir::ExprKind::MapLit(Vec::new()),
+                    ty: expected?.clone(),
+                    span,
+                }),
+                Some(Type::Set(_)) => Some(hir::Expr {
+                    kind: hir::ExprKind::SetLit(Vec::new()),
+                    ty: expected?.clone(),
+                    span,
+                }),
+                _ => {
+                    self.error(
+                        Diagnostic::error("cannot infer the type of an empty `{}`", span)
+                            .with_note(
+                                "add a type annotation, e.g. `let m: Map<String, Int> = {};`",
+                            ),
+                    );
+                    None
+                }
+            };
+        }
+        let (mut kt, mut vt) = match expected {
+            Some(Type::Map(k, v)) => (Some((**k).clone()), Some((**v).clone())),
+            _ => (None, None),
+        };
+        let mut out = Vec::with_capacity(pairs.len());
+        let mut good = true;
+        for (k, v) in pairs {
+            let key = self.expr_with(k, kt.as_ref());
+            let val = self.expr_with(v, vt.as_ref());
+            let (Some(key), Some(val)) = (key, val) else {
+                good = false;
+                continue;
+            };
+            if !key.ty.is_key() {
+                self.error(
+                    Diagnostic::error(
+                        format!("`{}` cannot be used as a map key", key.ty),
+                        key.span,
+                    )
+                    .with_note("keys must be `Int`, `String` or `Bool`"),
+                );
+                good = false;
+                continue;
+            }
+            if !val.ty.is_value() {
+                self.error(Diagnostic::error(
+                    "a map cannot hold values of type `Unit`",
+                    val.span,
+                ));
+                good = false;
+                continue;
+            }
+            match &kt {
+                None => kt = Some(key.ty.clone()),
+                Some(t) if *t != key.ty => {
+                    self.error(
+                        Diagnostic::error(
+                            format!("mismatched types: expected `{t}`, found `{}`", key.ty),
+                            key.span,
+                        )
+                        .with_note("all keys of a map must have the same type"),
+                    );
+                    good = false;
+                    continue;
+                }
+                Some(_) => {}
+            }
+            match &vt {
+                None => vt = Some(val.ty.clone()),
+                Some(t) if *t != val.ty => {
+                    self.error(
+                        Diagnostic::error(
+                            format!("mismatched types: expected `{t}`, found `{}`", val.ty),
+                            val.span,
+                        )
+                        .with_note("all values of a map must have the same type"),
+                    );
+                    good = false;
+                    continue;
+                }
+                Some(_) => {}
+            }
+            out.push((key, val));
+        }
+        if !good {
+            return None;
+        }
+        let ty = Type::Map(Box::new(kt?), Box::new(vt?));
+        Some(hir::Expr {
+            kind: hir::ExprKind::MapLit(out),
+            ty,
+            span,
+        })
+    }
+
+    fn set_lit(
+        &mut self,
+        items: &[ast::Expr],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let mut et = match expected {
+            Some(Type::Set(t)) => Some((**t).clone()),
+            _ => None,
+        };
+        let mut out = Vec::with_capacity(items.len());
+        let mut good = true;
+        for item in items {
+            let Some(x) = self.expr_with(item, et.as_ref()) else {
+                good = false;
+                continue;
+            };
+            if !x.ty.is_key() {
+                self.error(
+                    Diagnostic::error(
+                        format!("`{}` cannot be used as a set element", x.ty),
+                        x.span,
+                    )
+                    .with_note("set elements must be `Int`, `String` or `Bool`"),
+                );
+                good = false;
+                continue;
+            }
+            match &et {
+                None => et = Some(x.ty.clone()),
+                Some(t) if *t != x.ty => {
+                    self.error(
+                        Diagnostic::error(
+                            format!("mismatched types: expected `{t}`, found `{}`", x.ty),
+                            x.span,
+                        )
+                        .with_note("all elements of a set must have the same type"),
+                    );
+                    good = false;
+                    continue;
+                }
+                Some(_) => {}
+            }
+            out.push(x);
+        }
+        if !good {
+            return None;
+        }
+        let ty = Type::Set(Box::new(et?));
+        Some(hir::Expr {
+            kind: hir::ExprKind::SetLit(out),
+            ty,
+            span,
+        })
+    }
+
     fn print_stmt(
         &mut self,
         args: &[ast::Expr],
@@ -2003,6 +2441,8 @@ impl Checker {
                 };
                 (hir::ExprKind::List(elems), Type::List(Box::new(elem_ty)))
             }
+            AE::MapLit(pairs) => return self.map_lit(pairs, expected, span),
+            AE::SetLit(items) => return self.set_lit(items, expected, span),
             AE::Tuple(items) => {
                 if items.len() > MAX_TUPLE {
                     self.error(Diagnostic::error(
@@ -2237,6 +2677,27 @@ impl Checker {
                 let base = self.expr(base);
                 let index = self.expr(index);
                 let (base, index) = (base?, index?);
+                if let Type::Map(k, v) = &base.ty {
+                    if index.ty != **k {
+                        self.error(Diagnostic::error(
+                            format!(
+                                "mismatched types: this map has `{k}` keys, found `{}`",
+                                index.ty
+                            ),
+                            index.span,
+                        ));
+                        return None;
+                    }
+                    let ty = (**v).clone();
+                    return Some(hir::Expr {
+                        kind: hir::ExprKind::MapGet {
+                            base: Box::new(base),
+                            key: Box::new(index),
+                        },
+                        ty,
+                        span,
+                    });
+                }
                 let Type::List(elem) = &base.ty else {
                     self.error(
                         Diagnostic::error(
@@ -2244,7 +2705,7 @@ impl Checker {
                             base.span,
                         )
                         .with_note(
-                            "only lists can be indexed with `[i]`; use `.0`, `.1`, ... for tuples",
+                            "only lists and maps can be indexed with `[i]`; use `.0`, `.1`, ... for tuples",
                         ),
                     );
                     return None;
@@ -2397,6 +2858,25 @@ impl Checker {
                 );
                 return None;
             }
+            "insert" | "remove" => {
+                self.error(
+                    Diagnostic::error(
+                        format!(
+                            "`{}` produces no value and cannot be used in an expression",
+                            callee.name
+                        ),
+                        span,
+                    )
+                    .with_note(format!(
+                        "use `{}(c, key);` as a statement on its own line",
+                        callee.name
+                    )),
+                );
+                return None;
+            }
+            "contains" | "keys" | "values" => {
+                return self.collection_query(&callee.name, checked, span);
+            }
             "len" => {
                 if checked.len() != 1 {
                     self.error(Diagnostic::error(
@@ -2409,13 +2889,16 @@ impl Checker {
                     return None;
                 }
                 let arg = checked.pop().flatten()?;
-                if !matches!(arg.ty, Type::List(_)) {
+                if !matches!(arg.ty, Type::List(_) | Type::Map(..) | Type::Set(_)) {
                     self.error(
                         Diagnostic::error(
-                            format!("mismatched types: `len` expects a list, found `{}`", arg.ty),
+                            format!(
+                                "mismatched types: `len` expects a list, map or set, found `{}`",
+                                arg.ty
+                            ),
                             arg.span,
                         )
-                        .with_note("`len` is available for lists"),
+                        .with_note("`len` is available for lists, maps and sets"),
                     );
                     return None;
                 }
@@ -2575,7 +3058,14 @@ fn type_depth(
     visiting: &mut HashSet<String>,
 ) -> Option<usize> {
     match ty {
-        Type::List(t) => Some(type_depth(t, env, memo, visiting)? + 1),
+        Type::List(t) | Type::Set(t) => Some(type_depth(t, env, memo, visiting)? + 1),
+        Type::Map(k, v) => {
+            let (a, b) = (
+                type_depth(k, env, memo, visiting)?,
+                type_depth(v, env, memo, visiting)?,
+            );
+            Some(a.max(b) + 1)
+        }
         Type::Tuple(ts) => {
             let mut max = 0;
             for t in ts {
@@ -3110,11 +3600,25 @@ mod tests {
         assert!(errors("var xs = [1]; push(xs, \"a\");")[0].contains("holds `Int`"));
         assert!(errors("var xs = [1]; xs[0] += 1;")[0].contains("not supported"));
         assert!(errors("var n = 1; push(n, 1);")[0].contains("needs a list"));
-        assert!(errors("let x = len(1);")[0].contains("expects a list"));
+        assert!(errors("let x = len(1);")[0].contains("expects a list, map or set"));
         assert!(errors("let x: List = [1];")[0].contains("exactly 1 type argument"));
         assert!(errors("let x: Int<Int> = 1;")[0].contains("takes no type arguments"));
         assert!(errors("let x: List<Unit> = [];")[0].contains("`Unit`"));
-        assert!(errors("let x: Map<Int, Int> = 1;")[0].contains("unknown type `Map`"));
+        assert!(errors("let x: Option<Int> = 1;")[0].contains("unknown type `Option`"));
         assert!(!errors("let x = push(y, 1);").is_empty());
+    }
+
+    #[test]
+    fn maps_and_sets_check() {
+        ok("var m: Map<String, Int> = {}; m[\"a\"] = 1; print(m[\"a\"]); remove(m, \"a\");");
+        ok("var s = {1, 2}; insert(s, 3); print(contains(s, 3)); print(len(s)); for x in s { print(x); }");
+        ok("let m = {1: [2]}; print(values(m)); print(keys(m));");
+        assert!(errors("let s: Set<List<Int>> = {};")[0].contains("cannot be used as a set key"));
+        assert!(errors("var m = {1: 2}; m[1] += 1;")[0].contains("compound assignment"));
+        assert!(errors("var m = {1: 2}; m[\"a\"] = 1;")[0].contains("has `Int` keys"));
+        assert!(errors("var m = {1: 2}; insert(m, 1);")[0].contains("needs a set"));
+        assert!(errors("let m = {1: 2}; print(values({1, 2}));")[0].contains("expects a map"));
+        assert!(errors("let x = insert(1, 2);")[0].contains("produces no value"));
+        assert!(errors("let m = {1: 2, 2: \"a\"};")[0].contains("expected `Int`, found `String`"));
     }
 }

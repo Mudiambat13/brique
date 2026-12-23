@@ -1,0 +1,2 @@
+// error: `Map` takes exactly 2 type arguments
+let m: Map<Int> = {};

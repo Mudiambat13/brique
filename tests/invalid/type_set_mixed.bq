@@ -1,0 +1,2 @@
+// error: mismatched types: expected `Int`, found `String`
+let s = {1, "a"};

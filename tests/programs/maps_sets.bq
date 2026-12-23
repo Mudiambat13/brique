@@ -1,0 +1,33 @@
+// Maps and sets: ordered by key, value semantics.
+var ages: Map<String, Int> = {"bob": 30, "alice": 25};
+ages["carol"] = 41;
+ages["bob"] = ages["bob"] + 1;
+print(ages);
+print(len(ages));
+print(ages["alice"]);
+print(contains(ages, "dave"));
+print(keys(ages));
+print(values(ages));
+remove(ages, "alice");
+remove(ages, "nobody");
+print(ages);
+
+var seen: Set<Int> = {};
+for x in [3, 1, 3, 2, 1] {
+    insert(seen, x);
+}
+print(seen);
+print(len(seen));
+print(contains(seen, 2));
+let copy = seen;
+remove(seen, 1);
+print(copy);
+print(seen);
+for s in ({"b", "a"}) {
+    print(s);
+}
+let empty: Map<Int, Bool> = {};
+print(empty);
+let flags = {1: true, 2: false};
+print(flags[2]);
+print(keys({true: 1, false: 2}));

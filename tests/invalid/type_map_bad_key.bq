@@ -1,0 +1,2 @@
+// error: `Float` cannot be used as a map key
+let m: Map<Float, Int> = {};
