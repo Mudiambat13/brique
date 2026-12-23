@@ -804,6 +804,7 @@ impl Parser {
             TokenKind::Ident(name) => self.ident_atom(name, tok.span),
             TokenKind::LParen => self.paren_atom(tok.span),
             TokenKind::LBracket => self.list_atom(tok.span),
+            TokenKind::LBrace if !self.no_struct => self.brace_atom(tok.span),
             TokenKind::Minus | TokenKind::Bang => {
                 self.advance();
                 let op = if tok.kind == TokenKind::Minus {
@@ -878,6 +879,61 @@ impl Parser {
         Ok(Expr {
             kind: ExprKind::Tuple(elems),
             span,
+        })
+    }
+
+    /// `{}`, `{k: v, ...}` (map) or `{a, b, ...}` (set).
+    fn brace_atom(&mut self, open: Span) -> PResult<Expr> {
+        self.advance();
+        if self.at(&TokenKind::RBrace) {
+            let close = self.advance();
+            return Ok(Expr {
+                kind: ExprKind::MapLit(Vec::new()),
+                span: open.merge(close.span),
+            });
+        }
+        let first = self.nested_expr()?;
+        if self.at(&TokenKind::Colon) {
+            self.map_rest(open, first)
+        } else {
+            self.set_rest(open, first)
+        }
+    }
+
+    #[inline(never)]
+    fn map_rest(&mut self, open: Span, first: Expr) -> PResult<Expr> {
+        self.advance();
+        let mut pairs = vec![(first, self.nested_expr()?)];
+        while self.at(&TokenKind::Comma) {
+            self.advance();
+            if self.at(&TokenKind::RBrace) {
+                break;
+            }
+            let k = self.nested_expr()?;
+            self.expect(TokenKind::Colon, " between a map key and its value")?;
+            pairs.push((k, self.nested_expr()?));
+        }
+        let close = self.expect(TokenKind::RBrace, " to close this map")?;
+        Ok(Expr {
+            kind: ExprKind::MapLit(pairs),
+            span: open.merge(close.span),
+        })
+    }
+
+    #[inline(never)]
+    fn set_rest(&mut self, open: Span, first: Expr) -> PResult<Expr> {
+        let mut elems = vec![first];
+        while self.at(&TokenKind::Comma) {
+            self.advance();
+            if self.at(&TokenKind::RBrace) {
+                break;
+            }
+            elems.push(self.nested_expr()?);
+        }
+        let close = self.expect(TokenKind::RBrace, " to close this set")?;
+        Ok(Expr {
+            kind: ExprKind::SetLit(elems),
+            span: open.merge(close.span),
         })
     }
 
@@ -1251,6 +1307,17 @@ mod tests {
             }
             ExprKind::Index { base, index } => format!("{}[{}]", sexp(base), sexp(index)),
             ExprKind::TupleField { base, field } => format!("{}.{field}", sexp(base)),
+            ExprKind::MapLit(ps) => {
+                let xs: Vec<String> = ps
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", sexp(k), sexp(v)))
+                    .collect();
+                format!("{{{}}}", xs.join(", "))
+            }
+            ExprKind::SetLit(es) => {
+                let xs: Vec<String> = es.iter().map(sexp).collect();
+                format!("set{{{}}}", xs.join(", "))
+            }
             ExprKind::Field { base, name } => format!("{}.{}", sexp(base), name.name),
             ExprKind::Variant { path, args } => {
                 let xs: Vec<String> = args.iter().map(sexp).collect();
@@ -1830,6 +1897,31 @@ mod tests {
         );
         assert!(errs(&deep)[0].contains("nested too deeply"));
         let deep = "match x { _ => { match x { _ => { ".repeat(3000);
+        assert!(errs(&deep)[0].contains("nested too deeply"));
+    }
+
+    #[test]
+    fn map_and_set_literals() {
+        assert_eq!(expr_of("({})"), "{}");
+        assert_eq!(expr_of("({\"a\": 1, \"b\": 2,})"), "{\"a\": 1, \"b\": 2}");
+        assert_eq!(expr_of("({1, 2, 3})"), "set{1, 2, 3}");
+        assert_eq!(expr_of("({x,})"), "set{x}");
+        assert_eq!(expr_of("({ {1: [2]}: 3 })"), "{{1: [2]}: 3}");
+        // a block statement is still a block
+        assert!(matches!(
+            ok("{ print(1); }").stmts[0].kind,
+            StmtKind::Block(_)
+        ));
+        assert!(matches!(
+            ok("let m = {1: 2}; m[1];").stmts[1].kind,
+            StmtKind::Expr(_)
+        ));
+        let p = ok("let m: Map<String, List<Int>> = {}; let s: Set<Int> = {};");
+        assert_eq!(p.stmts.len(), 2);
+        assert!(errs("let m = {1: 2;")[0].contains("expected `}`"));
+        assert!(errs("let m = {1: 2, 3};")[0].contains("expected `:`"));
+        assert!(errs("let s = {1, 2;")[0].contains("expected `}`"));
+        let deep = format!("let x = {}1{};", "{".repeat(5000), "}".repeat(5000));
         assert!(errs(&deep)[0].contains("nested too deeply"));
     }
 }

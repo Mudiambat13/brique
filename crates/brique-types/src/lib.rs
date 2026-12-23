@@ -22,6 +22,10 @@ pub enum Type {
     Struct(String),
     /// A user-declared enum, identified by its (unique) name.
     Enum(String),
+    /// `Map<K, V>`: ordered by key; `K` is `Int`, `String` or `Bool`.
+    Map(Box<Type>, Box<Type>),
+    /// `Set<T>`: ordered; `T` is `Int`, `String` or `Bool`.
+    Set(Box<Type>),
 }
 
 impl Type {
@@ -54,8 +58,6 @@ impl Type {
                 | "Float32"
                 | "Char"
                 | "Byte"
-                | "Map"
-                | "Set"
                 | "Array"
                 | "Option"
                 | "Result"
@@ -66,6 +68,11 @@ impl Type {
 impl Type {
     /// Can a value of this type be stored in a variable, list or tuple?
     /// (`Unit` is the absence of a value.)
+    /// Can this type be a map key or set element?
+    pub fn is_key(&self) -> bool {
+        matches!(self, Type::Int | Type::String | Type::Bool)
+    }
+
     pub fn is_value(&self) -> bool {
         *self != Type::Unit
     }
@@ -81,6 +88,8 @@ impl fmt::Display for Type {
             Type::Unit => f.write_str("Unit"),
             Type::List(t) => write!(f, "List<{t}>"),
             Type::Struct(name) | Type::Enum(name) => f.write_str(name),
+            Type::Map(k, v) => write!(f, "Map<{k}, {v}>"),
+            Type::Set(t) => write!(f, "Set<{t}>"),
             Type::Tuple(ts) => {
                 f.write_str("(")?;
                 for (i, t) in ts.iter().enumerate() {

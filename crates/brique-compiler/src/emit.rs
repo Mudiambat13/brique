@@ -239,6 +239,21 @@ impl Emitter<'_> {
                 self.mark(s.span);
                 self.op(Op::ListSet(*slot));
             }
+            StmtKind::MapSet { slot, key, value } => {
+                self.expr(key);
+                self.expr(value);
+                self.mark(s.span);
+                self.op(Op::MapSet(*slot));
+            }
+            StmtKind::SetAdd { slot, value } => {
+                self.expr(value);
+                self.mark(s.span);
+                self.op(Op::SetAdd(*slot));
+            }
+            StmtKind::Remove { slot, key } => {
+                self.expr(key);
+                self.op(Op::Remove(*slot));
+            }
             StmtKind::Block(body) => self.stmts(body),
             StmtKind::Return(value) => {
                 match value {
@@ -356,6 +371,44 @@ impl Emitter<'_> {
                     self.expr(item);
                     self.op(Op::ListAppend);
                 }
+            }
+            ExprKind::MapLit(pairs) => {
+                self.op(Op::NewMap);
+                for (k, v) in pairs {
+                    self.expr(k);
+                    self.expr(v);
+                    self.mark(e.span);
+                    self.op(Op::MapInsert);
+                }
+            }
+            ExprKind::SetLit(items) => {
+                self.op(Op::NewSet);
+                for item in items {
+                    self.expr(item);
+                    self.mark(e.span);
+                    self.op(Op::SetInsert);
+                }
+            }
+            ExprKind::MapGet { base, key } => {
+                self.expr(base);
+                self.expr(key);
+                self.mark(e.span);
+                self.op(Op::MapGet);
+            }
+            ExprKind::Has { base, key } => {
+                self.expr(base);
+                self.expr(key);
+                self.op(Op::Has);
+            }
+            ExprKind::Keys(c) => {
+                self.expr(c);
+                self.mark(e.span);
+                self.op(Op::Keys);
+            }
+            ExprKind::Values(c) => {
+                self.expr(c);
+                self.mark(e.span);
+                self.op(Op::Values);
             }
             ExprKind::StructNew { def, fields } => {
                 for f in fields {

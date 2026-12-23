@@ -1,4 +1,4 @@
-# Bytecode and VM (format version 6)
+# Bytecode and VM (format version 7)
 
 ## `.bbc` container
 
@@ -50,6 +50,18 @@ remaining input are rejected.
 | LIST_GET | 83 | | list i → v (runtime error if `i` outside `0..len`) |
 | TUPLE_GET | 84 | u8 k | tuple → vₖ |
 | LIST_LEN | 85 | | list → Int |
+| NEW_MAP | 144 | | → Map (empty) |
+| NEW_SET | 145 | | → Set (empty) |
+| MAP_INSERT | 146 | | map k v → map |
+| SET_INSERT | 147 | | set v → set |
+| MAP_GET | 148 | | map k → v (KeyNotFound if absent) |
+| HAS | 149 | | c k → Bool |
+| KEYS | 150 | | c → List (ascending) |
+| VALUES | 151 | | map → List (in key order) |
+| MAP_SET | 152 | u32 slot | k v → (in place) |
+| SET_ADD | 153 | u32 slot | v → (in place) |
+| REMOVE | 154 | u32 slot | k → (in place) |
+| LIST_LEN also accepts maps and sets | | | |
 | LIST_PUSH | 86 | u32 slot | v → (appends to the list in that local, in place) |
 | LIST_SET | 87 | u32 slot | i v → (replaces an element of the list in that local) |
 | MAKE_STRUCT | 88 | u32 def, u8 n | v₁ … vₙ → struct (`n` = field count of struct `def`) |

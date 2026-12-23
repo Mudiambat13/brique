@@ -195,6 +195,10 @@ pub enum ExprKind {
     Ident(String),
     /// `[a, b, c]`
     List(Vec<Expr>),
+    /// `{k: v, ...}`; `{}` is an empty map (or set, if the context says so).
+    MapLit(Vec<(Expr, Expr)>),
+    /// `{a, b, ...}` (at least one element)
+    SetLit(Vec<Expr>),
     /// `(a, b)`: two or more elements.
     Tuple(Vec<Expr>),
     /// `base[index]`

@@ -16,6 +16,8 @@ statement      = let_stmt | assign_stmt | if_stmt | while_stmt | loop_stmt | for
                | "break" , ";" | "continue" , ";"
                | "return" , [ expression ] , ";" | block | expr_stmt ;
 let_stmt       = ( "let" | "var" ) , identifier , [ ":" , type ] , "=" , expression , ";" ;
+(* literals: map_lit = "{" [ expr ":" expr { "," expr ":" expr } [ "," ] ] "}" ;
+   set_lit = "{" expr { "," expr } [ "," ] "}" ;  `{}` is empty; type comes from context *)
 assign_stmt    = identifier , [ "[" , expression , "]" | "." , identifier ] ,
                  ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) , expression , ";" ;
 while_stmt     = "while" , expression , block ;

@@ -19,6 +19,8 @@ UTF-8. A leading byte-order mark is ignored. Line endings may be `\n` or
 | `Unit` | no value (the type of statements; cannot be bound or printed) |
 | `List<T>` | growable sequence of `T` (`T` is any type except `Unit`) |
 | `(T1, T2, ...)` | tuple of 2 to 255 members of any types except `Unit` |
+| `Map<K, V>` | ordered map from keys `K` to values `V` (`V` is any type except `Unit`) |
+| `Set<T>` | ordered set of elements `T` |
 | `Name` | a struct declared with `struct Name { ... }` or an enum declared with `enum Name { ... }` |
 
 There are **no implicit conversions**. `Int` and `String` never mix; `1 + "a"`
@@ -57,6 +59,29 @@ print(len(ys));                  // number of elements
 * `print` shows lists as `[1, 2]` and tuples as `(1, "a")`; strings nested in
   a collection are quoted and escaped, a top-level string is printed raw.
 * `len` accepts lists only in this version (not strings).
+
+### Maps and sets
+
+Keys (and set elements) must be `Int`, `String` or `Bool`. Both collections are
+ordered by key, so printing, `keys` and `for` are deterministic, and both have
+value semantics like lists.
+
+```
+var ages: Map<String, Int> = {"bob": 30, "alice": 25};
+ages["carol"] = 41;          // insert or replace (var only)
+print(ages["alice"]);        // 25; a missing key is a run-time error
+print(contains(ages, "x"));  // false
+print(keys(ages));           // ["alice", "bob", "carol"]
+print(values(ages));         // [25, 30, 41]
+remove(ages, "bob");         // absent keys are ignored
+var s: Set<Int> = {};        // `{}` needs a type annotation (map or set)
+insert(s, 3);
+for x in s { print(x); }     // ascending; use `keys(m)` for maps
+print(len(s));
+```
+
+A literal `{...}` is not recognised directly in `if`/`while`/`for` headers;
+wrap it in parentheses. Compound assignment to `m[k]` is not supported.
 
 ### Structs
 

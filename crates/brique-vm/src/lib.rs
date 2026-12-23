@@ -11,6 +11,7 @@
 //! * `String` is immutable UTF-8; `+` concatenates, bounded by
 //!   [`Limits::max_string_len`].
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
@@ -50,6 +51,8 @@ pub enum RuntimeErrorKind {
     CallDepthExceeded,
     /// A list index outside `0..len`.
     IndexOutOfBounds,
+    /// `map[key]` on a key that is not present.
+    KeyNotFound,
     /// A list grew past [`Limits::max_collection_len`].
     CollectionTooLarge,
     /// `to_int` applied to NaN or a value outside the `Int` range.
@@ -100,6 +103,37 @@ enum Value {
     Struct(Rc<StructVal>),
     /// An enum value: definition, variant index and payload.
     Enum(Rc<EnumVal>),
+    /// Ordered map; copy-on-write like lists.
+    Map(Rc<BTreeMap<Key, Value>>),
+    Set(Rc<BTreeSet<Key>>),
+}
+
+/// A map key or set element: only `Int`, `String` and `Bool` can be ordered
+/// and compared exactly.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Key {
+    Bool(bool),
+    Int(i64),
+    Str(Rc<str>),
+}
+
+impl Key {
+    fn from_value(v: &Value) -> Option<Key> {
+        match v {
+            Value::Bool(b) => Some(Key::Bool(*b)),
+            Value::Int(n) => Some(Key::Int(*n)),
+            Value::Str(s) => Some(Key::Str(s.clone())),
+            _ => None,
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        match self {
+            Key::Bool(b) => Value::Bool(*b),
+            Key::Int(n) => Value::Int(*n),
+            Key::Str(s) => Value::Str(s.clone()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -141,6 +175,28 @@ fn write_value<W: Write>(out: &mut W, defs: &Defs, v: &Value, nested: bool) -> s
                 write_value(out, defs, x, true)?;
             }
             out.write_all(b"]")
+        }
+        Value::Map(m) => {
+            out.write_all(b"{")?;
+            for (i, (k, x)) in m.iter().enumerate() {
+                if i > 0 {
+                    out.write_all(b", ")?;
+                }
+                write_value(out, defs, &k.to_value(), true)?;
+                out.write_all(b": ")?;
+                write_value(out, defs, x, true)?;
+            }
+            out.write_all(b"}")
+        }
+        Value::Set(m) => {
+            out.write_all(b"{")?;
+            for (i, k) in m.iter().enumerate() {
+                if i > 0 {
+                    out.write_all(b", ")?;
+                }
+                write_value(out, defs, &k.to_value(), true)?;
+            }
+            out.write_all(b"}")
         }
         Value::Enum(ev) => {
             let def = defs.enums.get(ev.def as usize);
@@ -552,8 +608,108 @@ impl Frame<'_> {
                     *field = v;
                 }
                 Op::ListLen => {
-                    let list = self.pop_list(at)?;
-                    self.stack.push(Value::Int(list.len() as i64));
+                    // `len` of a list, map or set
+                    let n = match self.pop(at)? {
+                        Value::List(l) => l.len(),
+                        Value::Map(m) => m.len(),
+                        Value::Set(m) => m.len(),
+                        _ => return Err(self.mismatch(at, "expected a List, Map or Set operand")),
+                    };
+                    self.stack.push(Value::Int(n as i64));
+                }
+                Op::NewMap => self.stack.push(Value::Map(Rc::new(BTreeMap::new()))),
+                Op::NewSet => self.stack.push(Value::Set(Rc::new(BTreeSet::new()))),
+                Op::MapInsert => {
+                    let v = self.pop(at)?;
+                    let k = self.pop_key(at)?;
+                    let Some(Value::Map(m)) = self.stack.last_mut() else {
+                        return Err(self.mismatch(at, "expected a Map operand"));
+                    };
+                    if m.len() >= limits.max_collection_len && !m.contains_key(&k) {
+                        return Err(self.too_large(at, limits));
+                    }
+                    Rc::make_mut(m).insert(k, v);
+                }
+                Op::SetInsert => {
+                    let k = self.pop_key(at)?;
+                    let Some(Value::Set(m)) = self.stack.last_mut() else {
+                        return Err(self.mismatch(at, "expected a Set operand"));
+                    };
+                    if m.len() >= limits.max_collection_len && !m.contains(&k) {
+                        return Err(self.too_large(at, limits));
+                    }
+                    Rc::make_mut(m).insert(k);
+                }
+                Op::MapGet => {
+                    let k = self.pop_key(at)?;
+                    let Value::Map(m) = self.pop(at)? else {
+                        return Err(self.mismatch(at, "expected a Map operand"));
+                    };
+                    let Some(v) = m.get(&k) else {
+                        return Err(self.fail(
+                            at,
+                            RuntimeErrorKind::KeyNotFound,
+                            format!("key {} is not in the map", self.show_key(&k)),
+                        ));
+                    };
+                    self.stack.push(v.clone());
+                }
+                Op::Has => {
+                    let k = self.pop_key(at)?;
+                    let found = match self.pop(at)? {
+                        Value::Map(m) => m.contains_key(&k),
+                        Value::Set(m) => m.contains(&k),
+                        _ => return Err(self.mismatch(at, "expected a Map or Set operand")),
+                    };
+                    self.stack.push(Value::Bool(found));
+                }
+                Op::Keys => {
+                    let keys: Vec<Value> = match self.pop(at)? {
+                        Value::Map(m) => m.keys().map(Key::to_value).collect(),
+                        Value::Set(m) => m.iter().map(Key::to_value).collect(),
+                        _ => return Err(self.mismatch(at, "expected a Map or Set operand")),
+                    };
+                    self.stack.push(Value::List(Rc::new(keys)));
+                }
+                Op::Values => {
+                    let Value::Map(m) = self.pop(at)? else {
+                        return Err(self.mismatch(at, "expected a Map operand"));
+                    };
+                    self.stack
+                        .push(Value::List(Rc::new(m.values().cloned().collect())));
+                }
+                Op::MapSet(slot) => {
+                    let v = self.pop(at)?;
+                    let k = self.pop_key(at)?;
+                    let Value::Map(m) = &mut self.locals[slot as usize] else {
+                        return Err(self.mismatch(at, "expected a Map local"));
+                    };
+                    if m.len() >= limits.max_collection_len && !m.contains_key(&k) {
+                        return Err(self.too_large(at, limits));
+                    }
+                    Rc::make_mut(m).insert(k, v);
+                }
+                Op::SetAdd(slot) => {
+                    let k = self.pop_key(at)?;
+                    let Value::Set(m) = &mut self.locals[slot as usize] else {
+                        return Err(self.mismatch(at, "expected a Set local"));
+                    };
+                    if m.len() >= limits.max_collection_len && !m.contains(&k) {
+                        return Err(self.too_large(at, limits));
+                    }
+                    Rc::make_mut(m).insert(k);
+                }
+                Op::Remove(slot) => {
+                    let k = self.pop_key(at)?;
+                    match &mut self.locals[slot as usize] {
+                        Value::Map(m) => {
+                            Rc::make_mut(m).remove(&k);
+                        }
+                        Value::Set(m) => {
+                            Rc::make_mut(m).remove(&k);
+                        }
+                        _ => return Err(self.mismatch(at, "expected a Map or Set local")),
+                    }
                 }
                 Op::ListPush(slot) => {
                     let v = self.pop(at)?;
@@ -662,6 +818,19 @@ impl Frame<'_> {
         self.stack
             .pop()
             .ok_or_else(|| self.mismatch(at, "operand stack underflow"))
+    }
+
+    fn pop_key(&mut self, at: usize) -> Result<Key, RuntimeError> {
+        let v = self.pop(at)?;
+        Key::from_value(&v).ok_or_else(|| self.mismatch(at, "expected an Int, String or Bool key"))
+    }
+
+    fn show_key(&self, k: &Key) -> String {
+        match k {
+            Key::Bool(b) => b.to_string(),
+            Key::Int(n) => n.to_string(),
+            Key::Str(s) => format!("{:?}", &**s),
+        }
     }
 
     fn pop_int(&mut self, at: usize) -> Result<i64, RuntimeError> {

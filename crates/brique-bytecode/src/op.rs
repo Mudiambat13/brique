@@ -60,6 +60,17 @@ pub mod opcode {
     pub const FIELD_SET: u8 = 0x89;
     pub const MAKE_VARIANT: u8 = 0x8A;
     pub const IS_VARIANT: u8 = 0x8B;
+    pub const NEW_MAP: u8 = 0x90;
+    pub const NEW_SET: u8 = 0x91;
+    pub const MAP_INSERT: u8 = 0x92;
+    pub const SET_INSERT: u8 = 0x93;
+    pub const MAP_GET: u8 = 0x94;
+    pub const HAS: u8 = 0x95;
+    pub const KEYS: u8 = 0x96;
+    pub const VALUES: u8 = 0x97;
+    pub const MAP_SET: u8 = 0x98;
+    pub const SET_ADD: u8 = 0x99;
+    pub const REMOVE: u8 = 0x9A;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -157,6 +168,29 @@ pub enum Op {
     MakeVariant(u32, u8, u8),
     /// Pops an enum value and pushes whether it is variant `n`.
     IsVariant(u8),
+    /// Pushes a new empty map.
+    NewMap,
+    /// Pushes a new empty set.
+    NewSet,
+    /// `map key value → map′` (builds map literals).
+    MapInsert,
+    /// `set value → set′` (builds set literals).
+    SetInsert,
+    /// `map key → value`; a missing key is a runtime error.
+    MapGet,
+    /// `map|set key → Bool`.
+    Has,
+    /// `map|set → List` of the keys/elements in ascending order.
+    Keys,
+    /// `map → List` of the values in ascending key order.
+    Values,
+    /// `key value →`: stores into the map held in local `n` (in place).
+    MapSet(u32),
+    /// `value →`: adds to the set held in local `n` (in place).
+    SetAdd(u32),
+    /// `key →`: removes from the map or set held in local `n` (in place; a
+    /// missing key is not an error).
+    Remove(u32),
     Halt,
 }
 
@@ -200,6 +234,9 @@ impl Op {
             | Op::JumpIfTrue(_)
             | Op::ListPush(_)
             | Op::ListSet(_)
+            | Op::MapSet(_)
+            | Op::SetAdd(_)
+            | Op::Remove(_)
             | Op::Call(_) => 5,
             Op::MakeTuple(_) | Op::TupleGet(_) => 2,
             Op::MakeStruct(..) | Op::FieldSet(..) => 6,
@@ -266,6 +303,17 @@ impl Op {
                 out.push(IS_VARIANT);
                 out.push(v);
             }
+            Op::MapSet(i) => with_u32(out, MAP_SET, i),
+            Op::SetAdd(i) => with_u32(out, SET_ADD, i),
+            Op::Remove(i) => with_u32(out, REMOVE, i),
+            Op::NewMap => simple(out, NEW_MAP),
+            Op::NewSet => simple(out, NEW_SET),
+            Op::MapInsert => simple(out, MAP_INSERT),
+            Op::SetInsert => simple(out, SET_INSERT),
+            Op::MapGet => simple(out, MAP_GET),
+            Op::Has => simple(out, HAS),
+            Op::Keys => simple(out, KEYS),
+            Op::Values => simple(out, VALUES),
             Op::NewList => simple(out, NEW_LIST),
             Op::ListAppend => simple(out, LIST_APPEND),
             Op::ListGet => simple(out, LIST_GET),
@@ -349,6 +397,17 @@ impl Op {
                 *code.get(pc + 6).ok_or(DecodeOpError::Truncated)?,
             ),
             IS_VARIANT => Op::IsVariant(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
+            MAP_SET => Op::MapSet(u32_at(code, pc + 1)?),
+            SET_ADD => Op::SetAdd(u32_at(code, pc + 1)?),
+            REMOVE => Op::Remove(u32_at(code, pc + 1)?),
+            NEW_MAP => Op::NewMap,
+            NEW_SET => Op::NewSet,
+            MAP_INSERT => Op::MapInsert,
+            SET_INSERT => Op::SetInsert,
+            MAP_GET => Op::MapGet,
+            HAS => Op::Has,
+            KEYS => Op::Keys,
+            VALUES => Op::Values,
             NEW_LIST => Op::NewList,
             LIST_APPEND => Op::ListAppend,
             LIST_GET => Op::ListGet,
@@ -408,9 +467,15 @@ impl Op {
             | Op::PushFloat(_)
             | Op::LoadLocal(_)
             | Op::NewList
+            | Op::NewMap
+            | Op::NewSet
             | Op::Call(_) => (0, 1),
             Op::StoreLocal(_) | Op::Pop | Op::Print | Op::Return | Op::ListPush(_) => (1, 0),
-            Op::ListSet(_) => (2, 0),
+            Op::ListSet(_) | Op::MapSet(_) => (2, 0),
+            Op::SetAdd(_) | Op::Remove(_) => (1, 0),
+            Op::MapInsert => (3, 1),
+            Op::SetInsert | Op::MapGet | Op::Has => (2, 1),
+            Op::Keys | Op::Values => (1, 1),
             Op::ListAppend | Op::ListGet => (2, 1),
             Op::MakeTuple(n) | Op::MakeStruct(_, n) => (*n as u32, 1),
             Op::FieldSet(..) => (1, 0),
@@ -531,6 +596,17 @@ mod tests {
             Op::MakeStruct(7, 3),
             Op::MakeVariant(9, 2, 4),
             Op::IsVariant(1),
+            Op::NewMap,
+            Op::NewSet,
+            Op::MapInsert,
+            Op::SetInsert,
+            Op::MapGet,
+            Op::Has,
+            Op::Keys,
+            Op::Values,
+            Op::MapSet(3),
+            Op::SetAdd(4),
+            Op::Remove(5),
             Op::FieldSet(2, 1),
             Op::LoadLocal(3),
             Op::StoreLocal(9),

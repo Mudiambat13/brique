@@ -81,6 +81,23 @@ pub enum StmtKind {
         index: Expr,
         value: Expr,
     },
+    /// `m[k] = v` on a map held in a mutable local (inserts or replaces).
+    MapSet {
+        slot: u32,
+        key: Expr,
+        value: Expr,
+    },
+    /// `insert(s, v)`: adds to the set held in a mutable local.
+    SetAdd {
+        slot: u32,
+        value: Expr,
+    },
+    /// `remove(c, k)`: removes a key from the map or set held in a mutable
+    /// local; absent keys are ignored.
+    Remove {
+        slot: u32,
+        key: Expr,
+    },
     While {
         cond: Expr,
         body: Vec<Stmt>,
@@ -138,6 +155,24 @@ pub enum ExprKind {
         base: Box<Expr>,
         variant: u32,
     },
+    /// `{k: v, ..}`; the expression's type is `Map<K, V>`.
+    MapLit(Vec<(Expr, Expr)>),
+    /// `{a, b}`; the expression's type is `Set<T>`.
+    SetLit(Vec<Expr>),
+    /// `m[k]` on a map; a missing key is a run-time error.
+    MapGet {
+        base: Box<Expr>,
+        key: Box<Expr>,
+    },
+    /// `contains(c, k)` on a map or set.
+    Has {
+        base: Box<Expr>,
+        key: Box<Expr>,
+    },
+    /// `keys(c)` (map or set): a list in ascending key order.
+    Keys(Box<Expr>),
+    /// `values(m)`: a list in ascending key order.
+    Values(Box<Expr>),
     /// `(a, b)`; two to 255 members.
     Tuple(Vec<Expr>),
     /// `base[index]` on a list; bounds-checked at run time.
@@ -151,7 +186,7 @@ pub enum ExprKind {
         base: Box<Expr>,
         field: u32,
     },
-    /// Built-in `len(List<T>)`.
+    /// Built-in `len(..)` on a list, map or set.
     Len(Box<Expr>),
     Call {
         /// Index in the module's function table.

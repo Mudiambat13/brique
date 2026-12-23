@@ -6,7 +6,7 @@ release may change the language.
 
 ## [Unreleased]
 
-First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples, structs, enums).
+First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples, structs, enums, maps, sets).
 
 ### Added
 - `Float` type (alias `Float64`): IEEE 754 binary64, literals such as `1.5`,
@@ -37,6 +37,10 @@ First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples, structs, en
 - Bytecode: `MAKE_STRUCT`, `FIELD_SET`, and a struct table in the container.
   `struct` is now a keyword (no longer merely reserved).
 
+- `Map<K, V>` and `Set<T>` (keys `Int`/`String`/`Bool`, ordered): literals
+  `{k: v}` / `{a, b}`, `m[k]`, `m[k] = v`, `len`, `contains`, `keys`, `values`,
+  `insert`, `remove`, `for x in set`; run-time error `KeyNotFound`. Bytecode
+  format version 7.
 - Enums with payloads (`enum Shape { Circle(Float), Empty }`, `Shape::Circle(1.0)`)
   and `match` statements with literal, tuple, variant, binding, wildcard and
   alternative patterns. `match` must be exhaustive (checked, with a work budget).
