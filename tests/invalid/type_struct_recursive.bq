@@ -1,2 +1,2 @@
-// error: struct `Node` cannot contain itself
+// error: type `Node` cannot contain itself
 struct Node { next: List<Node> }

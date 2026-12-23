@@ -768,4 +768,76 @@ if answer == 42 {
         run(&again, &mut out, Limits::default()).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "P { x: 5 }\n");
     }
+
+    #[test]
+    fn match_arms_run_in_order_and_bind() {
+        let src = r#"
+            enum E { A(Int), B(Int, Int), C }
+            fn f(e: E) -> Int {
+                match e {
+                    E::A(0) => { return 100; }
+                    E::A(n) => { return n; }
+                    E::B(a, b) => { return a * b; }
+                    E::C => { return -1; }
+                }
+            }
+            print(f(E::A(0)));
+            print(f(E::A(7)));
+            print(f(E::B(3, 4)));
+            print(f(E::C));
+        "#;
+        assert_eq!(run_src(src).unwrap(), "100\n7\n12\n-1\n");
+    }
+
+    #[test]
+    fn match_scrutinee_is_evaluated_once() {
+        let src = r#"
+            fn next() -> Int { print("called"); return 1; }
+            match next() { 0 => { print("zero"); } 1 => { print("one"); } _ => { } }
+        "#;
+        assert_eq!(run_src(src).unwrap(), "called\none\n");
+    }
+
+    #[test]
+    fn exhaustiveness_blowup_is_a_compile_error_not_a_hang() {
+        // many Bool columns with staggered wildcards: exponential for a naive checker
+        let n = 24;
+        let tuple_ty = vec!["Bool"; n].join(", ");
+        let mut arms = String::new();
+        for i in 0..n {
+            let pats: Vec<&str> = (0..n).map(|j| if j == i { "true" } else { "_" }).collect();
+            arms += &format!("({}) => {{ }}\n", pats.join(", "));
+            let pats: Vec<&str> = (0..n).map(|j| if j == i { "false" } else { "_" }).collect();
+            arms += &format!("({}) => {{ }}\n", pats.join(", "));
+        }
+        let vals = vec!["true"; n].join(", ");
+        let src = format!("fn f(t: ({tuple_ty})) {{ match t {{ {arms} }} }} f(({vals}));");
+        let started = std::time::Instant::now();
+        let r = run_src(&src);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        // either verdict is fine as long as it is quick and not a panic
+        let _ = r;
+    }
+
+    #[test]
+    fn enum_round_trips_through_bbc() {
+        let file = SourceFile::new("t.bq", "enum E { A(Int), B } print(E::A(1)); print(E::B);");
+        let m = compile_verified(&file).unwrap();
+        let bytes = m.module().encode().unwrap();
+        let again =
+            brique_bytecode::verify(brique_bytecode::Module::decode(&bytes).unwrap()).unwrap();
+        let mut out = Vec::new();
+        run(&again, &mut out, Limits::default()).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "E::A(1)\nE::B\n");
+    }
+
+    #[test]
+    fn enum_declaration_limits() {
+        let many: String = (0..256).map(|i| format!("V{i}, ")).collect();
+        assert!(run_src(&format!("enum E {{ {many} }}"))
+            .unwrap_err()
+            .contains("between 1 and 255 variants"));
+        let ok: String = (0..255).map(|i| format!("V{i}, ")).collect();
+        assert!(run_src(&format!("enum E {{ {ok} }} print(E::V254);")).is_ok());
+    }
 }

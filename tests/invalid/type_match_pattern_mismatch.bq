@@ -1,0 +1,2 @@
+// error: this pattern is a string
+match 1 { "a" => { } _ => { } }

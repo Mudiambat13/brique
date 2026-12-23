@@ -1,0 +1,2 @@
+// error: must have between 1 and 255 variants
+enum E { }

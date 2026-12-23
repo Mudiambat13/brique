@@ -43,9 +43,11 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         main_names: HashSet::new(),
         structs: HashMap::new(),
         struct_list: Vec::new(),
+        enums: HashMap::new(),
+        enum_list: Vec::new(),
         diags: Vec::new(),
     };
-    c.collect_structs(&program.structs);
+    c.collect_types(&program.structs, &program.enums);
     c.collect_signatures(&program.funcs, MAX_PARAMS);
 
     // Entry code first, so its top-level names are known when a function body
@@ -66,6 +68,18 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
             body,
             local_count,
             functions,
+            enums: c
+                .enum_list
+                .iter()
+                .map(|n| hir::EnumDef {
+                    name: n.clone(),
+                    variants: c.enums[n]
+                        .variants
+                        .iter()
+                        .map(|(v, p)| (v.clone(), p.len() as u32))
+                        .collect(),
+                })
+                .collect(),
             structs: c
                 .struct_list
                 .iter()
@@ -119,6 +133,9 @@ struct Checker {
     structs: HashMap<String, StructInfo>,
     /// Struct names by definition index.
     struct_list: Vec<String>,
+    enums: HashMap<String, EnumInfo>,
+    /// Enum names by definition index.
+    enum_list: Vec<String>,
     diags: Vec<Diagnostic>,
 }
 
@@ -129,6 +146,124 @@ struct StructInfo {
     ok: bool,
 }
 
+/// A checked pattern: names are resolved to slots, variants to indices.
+enum CPat {
+    Wild,
+    Bind(u32),
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    Tuple(Vec<CPat>),
+    Variant { variant: u32, args: Vec<CPat> },
+}
+
+/// Work allowed for one exhaustiveness check before giving up, so a hostile
+/// `match` cannot make the compiler run forever.
+const EXHAUSTIVENESS_BUDGET: usize = 200_000;
+
+fn and_all(mut conds: Vec<hir::Expr>, span: Span) -> hir::Expr {
+    if conds.is_empty() {
+        return hir::Expr {
+            kind: hir::ExprKind::Bool(true),
+            ty: Type::Bool,
+            span,
+        };
+    }
+    let first = conds.remove(0);
+    conds.into_iter().fold(first, |a, b| {
+        let span = a.span.merge(b.span);
+        hir::Expr {
+            kind: hir::ExprKind::Binary {
+                op: BinaryOp::And,
+                lhs: Box::new(a),
+                rhs: Box::new(b),
+            },
+            ty: Type::Bool,
+            span,
+        }
+    })
+}
+
+static WILD: CPat = CPat::Wild;
+
+/// Is there a value that no row of `rows` matches? (Maranget's usefulness of
+/// the all-wildcard vector.) `Err` means the work budget ran out.
+fn wildcard_is_useful(
+    rows: &[Vec<&CPat>],
+    tys: &[Type],
+    env: &TypeEnv<'_>,
+    budget: &mut usize,
+) -> Result<bool, ()> {
+    if *budget < rows.len() + 1 {
+        return Err(());
+    }
+    *budget -= rows.len() + 1;
+    let Some((ty, rest_tys)) = tys.split_first() else {
+        return Ok(rows.is_empty());
+    };
+    // The constructors of `ty` when it has a finite set: (ids, payload types).
+    let signature: Option<Vec<Vec<Type>>> = match ty {
+        Type::Bool => Some(vec![vec![], vec![]]),
+        Type::Tuple(ts) => Some(vec![ts.clone()]),
+        Type::Enum(n) => env
+            .enums
+            .get(n)
+            .map(|i| i.variants.iter().map(|(_, p)| p.clone()).collect()),
+        _ => None,
+    };
+    let ctor_id = |p: &CPat| -> Option<usize> {
+        match p {
+            CPat::Bool(b) => Some(usize::from(*b)),
+            CPat::Tuple(_) => Some(0),
+            CPat::Variant { variant, .. } => Some(*variant as usize),
+            _ => None,
+        }
+    };
+    if let Some(sig) = signature {
+        let present: HashSet<usize> = rows.iter().filter_map(|r| ctor_id(r[0])).collect();
+        let complete = matches!(ty, Type::Tuple(_)) || (0..sig.len()).all(|c| present.contains(&c));
+        if complete {
+            for (c, payload) in sig.iter().enumerate() {
+                let mut spec: Vec<Vec<&CPat>> = Vec::new();
+                for r in rows {
+                    let subs: Vec<&CPat> = match r[0] {
+                        CPat::Wild | CPat::Bind(_) => vec![&WILD; payload.len()],
+                        CPat::Tuple(ps) => ps.iter().collect(),
+                        CPat::Variant { variant, args } if *variant as usize == c => {
+                            args.iter().collect()
+                        }
+                        CPat::Bool(b) if usize::from(*b) == c => Vec::new(),
+                        _ => continue,
+                    };
+                    let mut row = subs;
+                    row.extend_from_slice(&r[1..]);
+                    spec.push(row);
+                }
+                let mut new_tys = payload.clone();
+                new_tys.extend_from_slice(rest_tys);
+                if wildcard_is_useful(&spec, &new_tys, env, budget)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+    }
+    // Some constructor (or any literal, for infinite types) is not mentioned:
+    // only rows starting with a wildcard can cover it.
+    let default: Vec<Vec<&CPat>> = rows
+        .iter()
+        .filter(|r| matches!(r[0], CPat::Wild | CPat::Bind(_)))
+        .map(|r| r[1..].to_vec())
+        .collect();
+    wildcard_is_useful(&default, rest_tys, env, budget)
+}
+
+struct EnumInfo {
+    index: u32,
+    variants: Vec<(String, Vec<Type>)>,
+    ok: bool,
+}
+
 /// Most structs a program may declare, and the deepest nesting of types a
 /// struct field may have. Together they bound the recursion of the VM's
 /// drop/compare/print code on hostile programs.
@@ -136,47 +271,75 @@ const MAX_STRUCTS: usize = 1000;
 const MAX_TYPE_DEPTH: usize = 64;
 
 impl Checker {
-    fn collect_structs(&mut self, decls: &[ast::StructDecl]) {
-        // Pass 1: register every name so fields may refer to any struct.
-        let mut registered = Vec::new();
-        for d in decls {
-            let name = &d.name.name;
-            let reserved =
-                Type::from_name(name).is_some() || name == "List" || Type::is_planned(name);
-            let ok = if reserved {
-                self.error(Diagnostic::error(
-                    format!("`{name}` is a built-in type name and cannot be used for a struct"),
-                    d.name.span,
-                ));
-                false
-            } else if self.structs.contains_key(name) {
-                self.error(Diagnostic::error(
-                    format!("struct `{name}` is already defined"),
-                    d.name.span,
-                ));
-                false
-            } else if self.struct_list.len() >= MAX_STRUCTS {
-                self.error(Diagnostic::error(
-                    format!("too many structs (limit is {MAX_STRUCTS})"),
-                    d.name.span,
-                ));
-                false
-            } else {
+    /// Register a user type name. Returns `false` (after reporting) if the name
+    /// is unusable.
+    fn register_type_name(&mut self, kind: &str, name: &ast::Ident) -> bool {
+        let reserved = Type::from_name(&name.name).is_some()
+            || name.name == "List"
+            || Type::is_planned(&name.name);
+        if reserved {
+            self.error(Diagnostic::error(
+                format!(
+                    "`{}` is a built-in type name and cannot be used for {kind}",
+                    name.name
+                ),
+                name.span,
+            ));
+            false
+        } else if self.structs.contains_key(&name.name) || self.enums.contains_key(&name.name) {
+            self.error(Diagnostic::error(
+                format!("type `{}` is already defined", name.name),
+                name.span,
+            ));
+            false
+        } else if self.struct_list.len() + self.enum_list.len() >= MAX_STRUCTS {
+            self.error(Diagnostic::error(
+                format!("too many structs and enums (limit is {MAX_STRUCTS})"),
+                name.span,
+            ));
+            false
+        } else {
+            true
+        }
+    }
+
+    fn collect_types(&mut self, structs: &[ast::StructDecl], enums: &[ast::EnumDecl]) {
+        // Pass 1: register every name so fields and payloads may refer to any
+        // struct or enum, whatever the declaration order.
+        let mut struct_ok = Vec::new();
+        for d in structs {
+            let ok = self.register_type_name("a struct", &d.name);
+            if ok {
                 self.structs.insert(
-                    name.clone(),
+                    d.name.name.clone(),
                     StructInfo {
                         index: self.struct_list.len() as u32,
                         fields: Vec::new(),
                         ok: false,
                     },
                 );
-                self.struct_list.push(name.clone());
-                true
-            };
-            registered.push(ok);
+                self.struct_list.push(d.name.name.clone());
+            }
+            struct_ok.push(ok);
         }
-        // Pass 2: resolve field types.
-        for (d, _) in decls.iter().zip(&registered).filter(|(_, r)| **r) {
+        let mut enum_ok = Vec::new();
+        for d in enums {
+            let ok = self.register_type_name("an enum", &d.name);
+            if ok {
+                self.enums.insert(
+                    d.name.name.clone(),
+                    EnumInfo {
+                        index: self.enum_list.len() as u32,
+                        variants: Vec::new(),
+                        ok: false,
+                    },
+                );
+                self.enum_list.push(d.name.name.clone());
+            }
+            enum_ok.push(ok);
+        }
+        // Pass 2: resolve field and payload types.
+        for (d, _) in structs.iter().zip(&struct_ok).filter(|(_, r)| **r) {
             let mut fields: Vec<(String, Type)> = Vec::new();
             let mut ok = true;
             if d.fields.is_empty() || d.fields.len() > 255 {
@@ -214,39 +377,108 @@ impl Checker {
             info.fields = fields;
             info.ok = ok;
         }
-        // Pass 3: no struct may contain itself (a value of it could never be
+        for (d, _) in enums.iter().zip(&enum_ok).filter(|(_, r)| **r) {
+            let mut variants: Vec<(String, Vec<Type>)> = Vec::new();
+            let mut ok = true;
+            if d.variants.is_empty() || d.variants.len() > 255 {
+                self.error(Diagnostic::error(
+                    format!(
+                        "enum `{}` must have between 1 and 255 variants",
+                        d.name.name
+                    ),
+                    d.name.span,
+                ));
+                ok = false;
+            }
+            for v in &d.variants {
+                if variants.iter().any(|(n, _)| *n == v.name.name) {
+                    self.error(Diagnostic::error(
+                        format!("variant `{}` is declared more than once", v.name.name),
+                        v.name.span,
+                    ));
+                    ok = false;
+                    continue;
+                }
+                if v.payload.len() > 255 {
+                    self.error(Diagnostic::error(
+                        "a variant can carry at most 255 values",
+                        v.name.span,
+                    ));
+                    ok = false;
+                    continue;
+                }
+                let mut payload = Vec::new();
+                for t in &v.payload {
+                    match self.resolve_type(t) {
+                        Some(t) if t.is_value() => payload.push(t),
+                        Some(_) => {
+                            self.error(Diagnostic::error(
+                                "a variant payload cannot have type `Unit`",
+                                t.span,
+                            ));
+                            ok = false;
+                        }
+                        None => ok = false,
+                    }
+                }
+                variants.push((v.name.name.clone(), payload));
+            }
+            let info = self.enums.get_mut(&d.name.name).expect("registered");
+            info.variants = variants;
+            info.ok = ok;
+        }
+        // Pass 3: no type may contain itself (a value of it could never be
         // built, and unbounded nesting would be unbounded recursion at run
         // time), and nesting stays shallow.
         let mut memo: HashMap<String, Option<usize>> = HashMap::new();
-        for (d, _) in decls.iter().zip(&registered).filter(|(_, r)| **r) {
-            let name = &d.name.name;
-            if !self.structs[name].ok {
+        let names: Vec<(String, Span, bool)> = structs
+            .iter()
+            .zip(&struct_ok)
+            .filter(|(_, r)| **r)
+            .map(|(d, _)| (d.name.name.clone(), d.name.span, true))
+            .chain(
+                enums
+                    .iter()
+                    .zip(&enum_ok)
+                    .filter(|(_, r)| **r)
+                    .map(|(d, _)| (d.name.name.clone(), d.name.span, false)),
+            )
+            .collect();
+        for (name, span, is_struct) in names {
+            let usable = if is_struct {
+                self.structs[&name].ok
+            } else {
+                self.enums[&name].ok
+            };
+            if !usable {
                 continue;
             }
+            let env = TypeEnv {
+                structs: &self.structs,
+                enums: &self.enums,
+            };
             let mut visiting = HashSet::new();
-            match struct_depth(name, &self.structs, &mut memo, &mut visiting) {
-                None => {
-                    self.error(
-                        Diagnostic::error(
-                            format!("struct `{name}` cannot contain itself"),
-                            d.name.span,
-                        )
+            let depth = named_depth(&name, &env, &mut memo, &mut visiting);
+            let problem = match depth {
+                None => Some(
+                    Diagnostic::error(format!("type `{name}` cannot contain itself"), span)
                         .with_note(
-                            "directly or through other structs, lists and tuples; recursive types are not supported yet",
+                            "directly or through other structs, enums, lists and tuples; recursive types are not supported yet",
                         ),
-                    );
-                    self.structs.get_mut(name).expect("registered").ok = false;
+                ),
+                Some(d) if d > MAX_TYPE_DEPTH => Some(Diagnostic::error(
+                    format!("type `{name}` nests types too deeply (limit is {MAX_TYPE_DEPTH})"),
+                    span,
+                )),
+                Some(_) => None,
+            };
+            if let Some(d) = problem {
+                self.error(d);
+                if is_struct {
+                    self.structs.get_mut(&name).expect("registered").ok = false;
+                } else {
+                    self.enums.get_mut(&name).expect("registered").ok = false;
                 }
-                Some(depth) if depth > MAX_TYPE_DEPTH => {
-                    self.error(Diagnostic::error(
-                        format!(
-                            "struct `{name}` nests types too deeply (limit is {MAX_TYPE_DEPTH})"
-                        ),
-                        d.name.span,
-                    ));
-                    self.structs.get_mut(name).expect("registered").ok = false;
-                }
-                Some(_) => {}
             }
         }
     }
@@ -405,6 +637,347 @@ impl Checker {
         let out = self.stmts(stmts);
         self.scopes.pop();
         out
+    }
+
+    /// Check one pattern against the type it must match. Names it binds are
+    /// appended to `binds` as `(name, slot, type, span)`.
+    fn check_pattern(
+        &mut self,
+        p: &ast::Pattern,
+        ty: &Type,
+        binds: &mut Vec<(String, u32, Type, Span)>,
+    ) -> Option<CPat> {
+        use ast::PatKind as P;
+        let mismatch = |this: &mut Self, what: &str| {
+            this.error(Diagnostic::error(
+                format!("mismatched types: this pattern is {what}, but the matched value has type `{ty}`"),
+                p.span,
+            ));
+            None
+        };
+        match &p.kind {
+            P::Wild => Some(CPat::Wild),
+            P::Bind(name) => {
+                if binds.iter().any(|(n, ..)| n == name) {
+                    self.error(Diagnostic::error(
+                        format!("`{name}` is bound more than once in this pattern"),
+                        p.span,
+                    ));
+                    return None;
+                }
+                let slot = self.hidden_slot();
+                binds.push((name.clone(), slot, ty.clone(), p.span));
+                Some(CPat::Bind(slot))
+            }
+            P::Int(n) if *ty == Type::Int => Some(CPat::Int(*n)),
+            P::Int(_) => mismatch(self, "an integer"),
+            P::Bool(b) if *ty == Type::Bool => Some(CPat::Bool(*b)),
+            P::Bool(_) => mismatch(self, "a boolean"),
+            P::Str(s) if *ty == Type::String => Some(CPat::Str(s.clone())),
+            P::Str(_) => mismatch(self, "a string"),
+            P::Tuple(ps) => {
+                let Type::Tuple(ts) = ty else {
+                    return mismatch(self, "a tuple");
+                };
+                if ts.len() != ps.len() {
+                    self.error(Diagnostic::error(
+                        format!(
+                            "mismatched types: this tuple pattern has {} elements, but the value has {}",
+                            ps.len(),
+                            ts.len()
+                        ),
+                        p.span,
+                    ));
+                    return None;
+                }
+                let mut good = true;
+                let mut subs = Vec::new();
+                for (sp, st) in ps.iter().zip(ts) {
+                    match self.check_pattern(sp, st, binds) {
+                        Some(c) => subs.push(c),
+                        None => good = false,
+                    }
+                }
+                good.then_some(CPat::Tuple(subs))
+            }
+            P::Variant { path, args } => {
+                let (ename, vname) = (&path.enum_name, &path.variant);
+                let Some(info) = self.enums.get(&ename.name) else {
+                    self.error(Diagnostic::error(
+                        format!("unknown enum `{}`", ename.name),
+                        ename.span,
+                    ));
+                    return None;
+                };
+                if !info.ok {
+                    return None;
+                }
+                if *ty != Type::Enum(ename.name.clone()) {
+                    return mismatch(self, &format!("a variant of enum `{}`", ename.name));
+                }
+                let Some(vi) = info.variants.iter().position(|(n, _)| *n == vname.name) else {
+                    self.error(Diagnostic::error(
+                        format!("enum `{}` has no variant `{}`", ename.name, vname.name),
+                        vname.span,
+                    ));
+                    return None;
+                };
+                let payload = info.variants[vi].1.clone();
+                if payload.len() != args.len() {
+                    self.error(Diagnostic::error(
+                        format!(
+                            "variant `{}::{}` carries {} value{}, but the pattern has {}",
+                            ename.name,
+                            vname.name,
+                            payload.len(),
+                            if payload.len() == 1 { "" } else { "s" },
+                            args.len()
+                        ),
+                        p.span,
+                    ));
+                    return None;
+                }
+                let mut good = true;
+                let mut subs = Vec::new();
+                for (sp, st) in args.iter().zip(&payload) {
+                    match self.check_pattern(sp, st, binds) {
+                        Some(c) => subs.push(c),
+                        None => good = false,
+                    }
+                }
+                good.then_some(CPat::Variant {
+                    variant: vi as u32,
+                    args: subs,
+                })
+            }
+        }
+    }
+
+    /// Turn a checked pattern into tests (`conds`, all of which must hold,
+    /// in order) and bindings (`lets`, valid once they do). `path` is the
+    /// expression for the value being matched.
+    fn lower_pattern(
+        &self,
+        p: &CPat,
+        path: &hir::Expr,
+        conds: &mut Vec<hir::Expr>,
+        lets: &mut Vec<hir::Stmt>,
+    ) {
+        let span = path.span;
+        let lit_eq = |lit: hir::ExprKind| hir::Expr {
+            kind: hir::ExprKind::Binary {
+                op: BinaryOp::Eq,
+                lhs: Box::new(path.clone()),
+                rhs: Box::new(hir::Expr {
+                    kind: lit,
+                    ty: path.ty.clone(),
+                    span,
+                }),
+            },
+            ty: Type::Bool,
+            span,
+        };
+        let member = |i: usize, ty: &Type| hir::Expr {
+            kind: hir::ExprKind::TupleField {
+                base: Box::new(path.clone()),
+                field: i as u32,
+            },
+            ty: ty.clone(),
+            span,
+        };
+        match p {
+            CPat::Wild => {}
+            CPat::Bind(slot) => lets.push(hir::Stmt {
+                kind: hir::StmtKind::Let {
+                    slot: *slot,
+                    init: path.clone(),
+                },
+                span,
+            }),
+            CPat::Int(n) => conds.push(lit_eq(hir::ExprKind::Int(*n))),
+            CPat::Bool(b) => conds.push(lit_eq(hir::ExprKind::Bool(*b))),
+            CPat::Str(s) => conds.push(lit_eq(hir::ExprKind::Str(s.clone()))),
+            CPat::Tuple(subs) => {
+                if let Type::Tuple(ts) = &path.ty {
+                    for (i, (sp, t)) in subs.iter().zip(ts).enumerate() {
+                        self.lower_pattern(sp, &member(i, t), conds, lets);
+                    }
+                }
+            }
+            CPat::Variant { variant, args } => {
+                conds.push(hir::Expr {
+                    kind: hir::ExprKind::IsVariant {
+                        base: Box::new(path.clone()),
+                        variant: *variant,
+                    },
+                    ty: Type::Bool,
+                    span,
+                });
+                if let Type::Enum(name) = &path.ty {
+                    let payload = &self.enums[name].variants[*variant as usize].1;
+                    for (i, (sp, t)) in args.iter().zip(payload).enumerate() {
+                        self.lower_pattern(sp, &member(i, t), conds, lets);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `match` is lowered to an `if`/`else if`/`else` chain over a hidden copy
+    /// of the scrutinee; exhaustiveness (checked here) lets the last arm be a
+    /// plain `else`.
+    fn match_stmt(
+        &mut self,
+        scrutinee: &ast::Expr,
+        arms: &[ast::MatchArm],
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let scrut = self.expr(scrutinee);
+        if arms.is_empty() {
+            self.error(
+                Diagnostic::error("a `match` needs at least one arm", span)
+                    .with_note("for example `_ => { }` matches anything"),
+            );
+            return None;
+        }
+        let scrut = scrut?;
+        if !scrut.ty.is_value() {
+            self.error(Diagnostic::error(
+                "cannot match on a value of type `Unit`",
+                scrut.span,
+            ));
+            return None;
+        }
+        let ty = scrut.ty.clone();
+        let hidden = self.hidden_slot();
+        let path = hir::Expr {
+            kind: hir::ExprKind::Local(hidden),
+            ty: ty.clone(),
+            span: scrut.span,
+        };
+
+        struct Checked {
+            conds: hir::Expr,
+            body: Vec<hir::Stmt>,
+        }
+        let mut good = true;
+        let mut checked: Vec<Checked> = Vec::new();
+        let mut rows: Vec<CPat> = Vec::new();
+        for arm in arms {
+            self.scopes.push(HashMap::new());
+            let mut alt_conds: Vec<hir::Expr> = Vec::new();
+            let mut lets: Vec<hir::Stmt> = Vec::new();
+            let mut arm_good = true;
+            for alt in &arm.pats {
+                let mut binds = Vec::new();
+                let Some(cp) = self.check_pattern(alt, &ty, &mut binds) else {
+                    arm_good = false;
+                    continue;
+                };
+                if arm.pats.len() > 1 && !binds.is_empty() {
+                    self.error(
+                        Diagnostic::error("an alternative pattern cannot bind variables", alt.span)
+                            .with_note("use `_` instead, or write separate arms"),
+                    );
+                    arm_good = false;
+                    continue;
+                }
+                for (name, slot, vty, _) in &binds {
+                    self.scopes.last_mut().expect("pushed").insert(
+                        name.clone(),
+                        Var {
+                            slot: *slot,
+                            ty: Some(vty.clone()),
+                            mutable: false,
+                        },
+                    );
+                }
+                let mut conds = Vec::new();
+                self.lower_pattern(&cp, &path, &mut conds, &mut lets);
+                alt_conds.push(and_all(conds, alt.span));
+                rows.push(cp);
+            }
+            let body = self.scoped(&arm.body.stmts);
+            self.scopes.pop();
+            if !arm_good {
+                good = false;
+                continue;
+            }
+            let cond = alt_conds
+                .into_iter()
+                .reduce(|a, b| {
+                    let span = a.span.merge(b.span);
+                    hir::Expr {
+                        kind: hir::ExprKind::Binary {
+                            op: BinaryOp::Or,
+                            lhs: Box::new(a),
+                            rhs: Box::new(b),
+                        },
+                        ty: Type::Bool,
+                        span,
+                    }
+                })
+                .expect("an arm has at least one pattern");
+            lets.extend(body);
+            checked.push(Checked {
+                conds: cond,
+                body: lets,
+            });
+        }
+        if !good {
+            return None;
+        }
+        let env = TypeEnv {
+            structs: &self.structs,
+            enums: &self.enums,
+        };
+        let mut budget = EXHAUSTIVENESS_BUDGET;
+        let table: Vec<Vec<&CPat>> = rows.iter().map(|r| vec![r]).collect();
+        match wildcard_is_useful(&table, std::slice::from_ref(&ty), &env, &mut budget) {
+            Err(()) => {
+                self.error(Diagnostic::error(
+                    "this `match` is too complex to check for exhaustiveness",
+                    span,
+                ));
+                return None;
+            }
+            Ok(true) => {
+                self.error(
+                    Diagnostic::error("non-exhaustive `match`: some values are not covered", span)
+                        .with_note("add the missing patterns, or a final `_ => { ... }` arm"),
+                );
+                return None;
+            }
+            Ok(false) => {}
+        }
+        let mut chain: Vec<hir::Stmt> = Vec::new();
+        let n = checked.len();
+        for (i, arm) in checked.into_iter().enumerate().rev() {
+            if i == n - 1 {
+                chain = arm.body;
+            } else {
+                chain = vec![hir::Stmt {
+                    kind: hir::StmtKind::If {
+                        cond: arm.conds,
+                        then_body: arm.body,
+                        else_body: chain,
+                    },
+                    span,
+                }];
+            }
+        }
+        let mut block = vec![hir::Stmt {
+            kind: hir::StmtKind::Let {
+                slot: hidden,
+                init: scrut,
+            },
+            span,
+        }];
+        block.extend(chain);
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Block(block),
+            span,
+        })
     }
 
     fn hidden_slot(&mut self) -> u32 {
@@ -642,6 +1215,16 @@ impl Checker {
             }
             return Some(Type::List(Box::new(inner)));
         }
+        if self.enums.contains_key(&t.name) {
+            if !t.args.is_empty() {
+                self.error(Diagnostic::error(
+                    format!("type `{}` takes no type arguments", t.name),
+                    t.span,
+                ));
+                return None;
+            }
+            return Some(Type::Enum(t.name.clone()));
+        }
         if self.structs.contains_key(&t.name) {
             if !t.args.is_empty() {
                 self.error(Diagnostic::error(
@@ -670,7 +1253,7 @@ impl Checker {
             ));
         } else {
             d = d.with_note(
-                "available types: Int, Float, Bool, String, Unit, List<T>, (T1, T2) and declared structs",
+                "available types: Int, Float, Bool, String, Unit, List<T>, (T1, T2) and declared structs and enums",
             );
         }
         self.error(d);
@@ -791,6 +1374,7 @@ impl Checker {
                 end,
                 body,
             } => self.for_stmt(var, iter, end.as_ref(), body, s.span),
+            AS::Match { scrutinee, arms } => self.match_stmt(scrutinee, arms, s.span),
             AS::Loop { body } => {
                 self.loop_depth += 1;
                 let body = self.scoped(&body.stmts);
@@ -1454,6 +2038,77 @@ impl Checker {
                 let ty = Type::Tuple(elems.iter().map(|x| x.ty.clone()).collect());
                 (hir::ExprKind::Tuple(elems), ty)
             }
+            AE::Variant { path, args } => {
+                let (ename, vname) = (&path.enum_name, &path.variant);
+                let Some(info) = self.enums.get(&ename.name) else {
+                    for a in args {
+                        self.expr(a);
+                    }
+                    self.error(
+                        Diagnostic::error(format!("unknown enum `{}`", ename.name), ename.span)
+                            .with_note("enums are declared with `enum Name { Variant, ... }`"),
+                    );
+                    return None;
+                };
+                let (def, ok) = (info.index, info.ok);
+                let Some(vi) = info.variants.iter().position(|(n, _)| *n == vname.name) else {
+                    for a in args {
+                        self.expr(a);
+                    }
+                    if ok {
+                        self.error(Diagnostic::error(
+                            format!("enum `{}` has no variant `{}`", ename.name, vname.name),
+                            vname.span,
+                        ));
+                    }
+                    return None;
+                };
+                let payload: Vec<Type> = info.variants[vi].1.clone();
+                if args.len() != payload.len() {
+                    for a in args {
+                        self.expr(a);
+                    }
+                    self.error(Diagnostic::error(
+                        format!(
+                            "variant `{}::{}` takes {} value{}, but {} {} supplied",
+                            ename.name,
+                            vname.name,
+                            payload.len(),
+                            if payload.len() == 1 { "" } else { "s" },
+                            args.len(),
+                            if args.len() == 1 { "was" } else { "were" }
+                        ),
+                        span,
+                    ));
+                    return None;
+                }
+                let mut good = true;
+                let mut fields = Vec::with_capacity(args.len());
+                for (a, want) in args.iter().zip(&payload) {
+                    match self.expr_with(a, Some(want)) {
+                        Some(v) if v.ty == *want => fields.push(v),
+                        Some(v) => {
+                            good = false;
+                            self.error(Diagnostic::error(
+                                format!("mismatched types: expected `{want}`, found `{}`", v.ty),
+                                v.span,
+                            ));
+                        }
+                        None => good = false,
+                    }
+                }
+                if !good {
+                    return None;
+                }
+                (
+                    hir::ExprKind::EnumNew {
+                        def,
+                        variant: vi as u32,
+                        fields,
+                    },
+                    Type::Enum(ename.name.clone()),
+                )
+            }
             AE::StructLit { name, fields } => {
                 let Some(info) = self.structs.get(&name.name) else {
                     for (_, e) in fields {
@@ -1872,11 +2527,16 @@ impl Checker {
     }
 }
 
-/// Nesting depth of struct `name` (1 for a struct of plain fields), or
-/// `None` if it contains itself through any chain of structs, lists, tuples.
-fn struct_depth(
+struct TypeEnv<'a> {
+    structs: &'a HashMap<String, StructInfo>,
+    enums: &'a HashMap<String, EnumInfo>,
+}
+
+/// Nesting depth of the struct or enum `name` (1 for plain fields), or `None`
+/// if it contains itself through any chain of structs, enums, lists, tuples.
+fn named_depth(
     name: &str,
-    structs: &HashMap<String, StructInfo>,
+    env: &TypeEnv<'_>,
     memo: &mut HashMap<String, Option<usize>>,
     visiting: &mut HashSet<String>,
 ) -> Option<usize> {
@@ -1884,17 +2544,22 @@ fn struct_depth(
         return *d;
     }
     if !visiting.insert(name.to_string()) {
-        return None; // back on a struct still being measured: a cycle
+        return None; // back on a type still being measured: a cycle
     }
+    let members: Vec<&Type> = if let Some(info) = env.structs.get(name) {
+        info.fields.iter().map(|(_, t)| t).collect()
+    } else if let Some(info) = env.enums.get(name) {
+        info.variants.iter().flat_map(|(_, p)| p.iter()).collect()
+    } else {
+        Vec::new()
+    };
     let mut depth = Some(1);
-    if let Some(info) = structs.get(name) {
-        for (_, t) in &info.fields {
-            match type_depth(t, structs, memo, visiting) {
-                Some(d) => depth = depth.map(|cur| cur.max(d + 1)),
-                None => {
-                    depth = None;
-                    break;
-                }
+    for t in members {
+        match type_depth(t, env, memo, visiting) {
+            Some(d) => depth = depth.map(|cur| cur.max(d + 1)),
+            None => {
+                depth = None;
+                break;
             }
         }
     }
@@ -1905,20 +2570,20 @@ fn struct_depth(
 
 fn type_depth(
     ty: &Type,
-    structs: &HashMap<String, StructInfo>,
+    env: &TypeEnv<'_>,
     memo: &mut HashMap<String, Option<usize>>,
     visiting: &mut HashSet<String>,
 ) -> Option<usize> {
     match ty {
-        Type::List(t) => Some(type_depth(t, structs, memo, visiting)? + 1),
+        Type::List(t) => Some(type_depth(t, env, memo, visiting)? + 1),
         Type::Tuple(ts) => {
             let mut max = 0;
             for t in ts {
-                max = max.max(type_depth(t, structs, memo, visiting)?);
+                max = max.max(type_depth(t, env, memo, visiting)?);
             }
             Some(max + 1)
         }
-        Type::Struct(n) => struct_depth(n, structs, memo, visiting),
+        Type::Struct(n) | Type::Enum(n) => named_depth(n, env, memo, visiting),
         _ => Some(0),
     }
 }

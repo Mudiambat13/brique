@@ -20,6 +20,8 @@ pub enum Type {
     Tuple(Vec<Type>),
     /// A user-declared struct, identified by its (unique) name.
     Struct(String),
+    /// A user-declared enum, identified by its (unique) name.
+    Enum(String),
 }
 
 impl Type {
@@ -78,7 +80,7 @@ impl fmt::Display for Type {
             Type::String => f.write_str("String"),
             Type::Unit => f.write_str("Unit"),
             Type::List(t) => write!(f, "List<{t}>"),
-            Type::Struct(name) => f.write_str(name),
+            Type::Struct(name) | Type::Enum(name) => f.write_str(name),
             Type::Tuple(ts) => {
                 f.write_str("(")?;
                 for (i, t) in ts.iter().enumerate() {

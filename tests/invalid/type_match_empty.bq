@@ -1,0 +1,2 @@
+// error: a `match` needs at least one arm
+match 1 { }

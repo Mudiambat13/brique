@@ -1,0 +1,119 @@
+// Enums with payloads and exhaustive pattern matching.
+enum Color { Red, Green, Blue }
+
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Empty,
+}
+
+enum Cmd {
+    Move(Int, Int),
+    Say(String),
+    Paint(Color),
+    Stop,
+}
+
+struct Robot {
+    x: Int,
+    y: Int,
+}
+
+fn area(s: Shape) -> Float {
+    match s {
+        Shape::Circle(r) => { return 3.0 * r * r; }
+        Shape::Rect(w, h) => { return w * h; }
+        Shape::Empty => { return 0.0; }
+    }
+}
+
+fn name(c: Color) -> String {
+    match c {
+        Color::Red => { return "red"; }
+        Color::Green => { return "green"; }
+        Color::Blue => { return "blue"; }
+    }
+}
+
+fn classify(n: Int) -> String {
+    match n {
+        0 => { return "zero"; }
+        1 | 2 | 3 => { return "small"; }
+        -1 => { return "minus one"; }
+        _ => { return "other"; }
+    }
+}
+
+fn quadrant(p: (Int, Int)) -> String {
+    match p {
+        (0, 0) => { return "origin"; }
+        (0, _) | (_, 0) => { return "axis"; }
+        (x, y) => {
+            if x > 0 && y > 0 { return "first"; }
+            return "elsewhere";
+        }
+    }
+}
+
+print(area(Shape::Circle(2.0)));
+print(area(Shape::Rect(2.0, 3.5)));
+print(area(Shape::Empty));
+print(Shape::Rect(1.0, 2.0));
+print(Shape::Empty);
+print(Shape::Empty == Shape::Empty);
+print(Shape::Circle(1.0) == Shape::Circle(2.0));
+print(name(Color::Green));
+print(classify(0));
+print(classify(2));
+print(classify(-1));
+print(classify(99));
+print(quadrant((0, 0)));
+print(quadrant((0, 5)));
+print(quadrant((3, 4)));
+print(quadrant((-3, 4)));
+
+// a state machine driven by a list of commands
+var robot = Robot { x: 0, y: 0 };
+let cmds = [
+    Cmd::Move(2, 3),
+    Cmd::Say("hello"),
+    Cmd::Paint(Color::Blue),
+    Cmd::Move(-1, 0),
+    Cmd::Stop,
+    Cmd::Say("unreachable"),
+];
+for c in cmds {
+    var done = false;
+    match c {
+        Cmd::Move(dx, dy) => {
+            robot.x += dx;
+            robot.y += dy;
+        }
+        Cmd::Say(text) => { print(text); }
+        Cmd::Paint(Color::Blue) => { print("painting blue"); }
+        Cmd::Paint(other) => { print(name(other)); }
+        Cmd::Stop => { done = true; }
+    }
+    if done { break; }
+}
+print(robot);
+
+// matching on bool and string, bindings, nested variants in lists
+match robot.x > 0 {
+    true => { print("right"); }
+    false => { print("left"); }
+}
+match "b" {
+    "a" => { print(1); }
+    "b" => { print(2); }
+    other => { print(other); }
+}
+let shapes = [Shape::Circle(1.0), Shape::Empty];
+var n = 0;
+for s in shapes {
+    match s {
+        Shape::Empty => { }
+        _ => { n += 1; }
+    }
+}
+print(n);

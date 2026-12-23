@@ -55,6 +55,20 @@ pub struct StructDef {
     pub fields: Vec<String>,
 }
 
+/// A user-declared enum: its name and variants (name and payload arity).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<VariantDef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariantDef {
+    pub name: String,
+    /// Number of payload values (0..=255).
+    pub arity: u8,
+}
+
 /// Most fields a struct (or members a tuple) may have.
 pub const MAX_FIELDS: usize = 255;
 
@@ -62,6 +76,7 @@ pub const MAX_FIELDS: usize = 255;
 pub struct Module {
     pub constants: Vec<Const>,
     pub structs: Vec<StructDef>,
+    pub enums: Vec<EnumDef>,
     /// Function 0 is the entry point (`main`, arity 0).
     pub functions: Vec<Function>,
 }

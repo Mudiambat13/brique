@@ -1,0 +1,2 @@
+// error: has 3 elements, but the value has 2
+match (1, 2) { (a, b, c) => { } }

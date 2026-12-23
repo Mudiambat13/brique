@@ -5,9 +5,7 @@ use brique_diagnostics::{Diagnostic, Span};
 
 /// Words reserved by the language design but not implemented in this version.
 /// Reserving them now keeps programs written today valid tomorrow.
-pub const RESERVED: &[&str] = &[
-    "const", "trait", "impl", "enum", "match", "import", "async", "await",
-];
+pub const RESERVED: &[&str] = &["const", "trait", "impl", "import", "async", "await"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
@@ -22,6 +20,11 @@ pub enum TokenKind {
     For,
     In,
     Struct,
+    Enum,
+    Match,
+    ColonColon,
+    FatArrow,
+    Pipe,
     DotDot,
     Loop,
     Break,
@@ -82,6 +85,11 @@ impl TokenKind {
             TokenKind::While => "`while`".into(),
             TokenKind::For => "`for`".into(),
             TokenKind::Struct => "`struct`".into(),
+            TokenKind::Enum => "`enum`".into(),
+            TokenKind::Match => "`match`".into(),
+            TokenKind::ColonColon => "`::`".into(),
+            TokenKind::FatArrow => "`=>`".into(),
+            TokenKind::Pipe => "`|`".into(),
             TokenKind::In => "`in`".into(),
             TokenKind::DotDot => "`..`".into(),
             TokenKind::Loop => "`loop`".into(),
@@ -255,6 +263,8 @@ impl Lexer<'_> {
             "while" => TokenKind::While,
             "for" => TokenKind::For,
             "struct" => TokenKind::Struct,
+            "enum" => TokenKind::Enum,
+            "match" => TokenKind::Match,
             "in" => TokenKind::In,
             "loop" => TokenKind::Loop,
             "break" => TokenKind::Break,
@@ -400,6 +410,9 @@ impl Lexer<'_> {
     }
 
     fn punct(&mut self, c: char, start: usize) {
+        fn lx_peek_is(lx: &Lexer<'_>, c: char) -> bool {
+            lx.peek() == Some(c)
+        }
         self.bump();
         let two = |lx: &mut Self, next: char, yes: TokenKind, no: Option<TokenKind>| {
             if lx.peek() == Some(next) {
@@ -417,7 +430,7 @@ impl Lexer<'_> {
             '[' => Some(TokenKind::LBracket),
             ']' => Some(TokenKind::RBracket),
             '.' => two(self, '.', TokenKind::DotDot, Some(TokenKind::Dot)),
-            ':' => Some(TokenKind::Colon),
+            ':' => two(self, ':', TokenKind::ColonColon, Some(TokenKind::Colon)),
             ';' => Some(TokenKind::Semi),
             ',' => Some(TokenKind::Comma),
             '+' => two(self, '=', TokenKind::PlusEq, Some(TokenKind::Plus)),
@@ -429,7 +442,14 @@ impl Lexer<'_> {
             '*' => two(self, '=', TokenKind::StarEq, Some(TokenKind::Star)),
             '/' => two(self, '=', TokenKind::SlashEq, Some(TokenKind::Slash)),
             '%' => two(self, '=', TokenKind::PercentEq, Some(TokenKind::Percent)),
-            '=' => two(self, '=', TokenKind::EqEq, Some(TokenKind::Assign)),
+            '=' => {
+                if lx_peek_is(self, '>') {
+                    self.bump();
+                    Some(TokenKind::FatArrow)
+                } else {
+                    two(self, '=', TokenKind::EqEq, Some(TokenKind::Assign))
+                }
+            }
             '!' => two(self, '=', TokenKind::BangEq, Some(TokenKind::Bang)),
             '<' => two(self, '=', TokenKind::Le, Some(TokenKind::Lt)),
             '>' => two(self, '=', TokenKind::Ge, Some(TokenKind::Gt)),
@@ -442,15 +462,7 @@ impl Lexer<'_> {
                 }
                 k
             }
-            '|' => {
-                let k = two(self, '|', TokenKind::PipePipe, None);
-                if k.is_none() {
-                    self.error("unexpected character `|`", start)
-                        .notes
-                        .push("did you mean `||`?".into());
-                }
-                k
-            }
+            '|' => two(self, '|', TokenKind::PipePipe, Some(TokenKind::Pipe)),
             other => {
                 self.error(format!("unexpected character `{other}`"), start);
                 None
@@ -632,9 +644,9 @@ mod tests {
 
     #[test]
     fn reports_unknown_characters() {
-        let (_, d) = lex("let x = 1 @ 2; & |");
+        let (_, d) = lex("let x = 1 @ 2; &");
         let msgs: Vec<_> = d.iter().map(|d| d.message.as_str()).collect();
-        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs.len(), 2);
         assert!(msgs[0].contains('@'));
         assert!(d[1].notes[0].contains("&&"));
     }
@@ -726,6 +738,37 @@ mod tests {
                 TokenKind::Dot,
                 TokenKind::Int(0),
                 TokenKind::Float(1.5),
+                TokenKind::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn enum_match_tokens() {
+        assert_eq!(
+            kinds("enum match A::B x: y => | ||"),
+            vec![
+                TokenKind::Enum,
+                TokenKind::Match,
+                TokenKind::Ident("A".into()),
+                TokenKind::ColonColon,
+                TokenKind::Ident("B".into()),
+                TokenKind::Ident("x".into()),
+                TokenKind::Colon,
+                TokenKind::Ident("y".into()),
+                TokenKind::FatArrow,
+                TokenKind::Pipe,
+                TokenKind::PipePipe,
+                TokenKind::Eof
+            ]
+        );
+        // `=` followed by `=`/`>` stay distinct
+        assert_eq!(
+            kinds("= == =>"),
+            vec![
+                TokenKind::Assign,
+                TokenKind::EqEq,
+                TokenKind::FatArrow,
                 TokenKind::Eof
             ]
         );

@@ -1,0 +1,3 @@
+// error: type `P` is already defined
+struct P { x: Int }
+enum P { A }

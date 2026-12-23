@@ -1,2 +1,2 @@
-// error: `match` is reserved
-match x { }
+// error: `import` is reserved
+import x;

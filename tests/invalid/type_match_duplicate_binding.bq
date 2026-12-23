@@ -1,0 +1,2 @@
+// error: is bound more than once
+match (1, 2) { (a, a) => { } }

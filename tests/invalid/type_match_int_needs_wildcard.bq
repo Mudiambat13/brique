@@ -1,0 +1,2 @@
+// error: non-exhaustive `match`
+match 1 { 0 => { } 1 => { } }

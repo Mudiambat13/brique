@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use brique_ast::{BinaryOp, UnaryOp};
 use brique_bytecode::{
-    CodeBuilder, Const, Function, LineEntry, Module, Op, StructDef, MAX_LOCALS, MAX_STACK_DEPTH,
+    CodeBuilder, Const, EnumDef, Function, LineEntry, Module, Op, StructDef, VariantDef,
+    MAX_LOCALS, MAX_STACK_DEPTH,
 };
 use brique_diagnostics::{Diagnostic, SourceFile, Span};
 use brique_semantics::hir::{Conversion, Expr, ExprKind, Program, Stmt, StmtKind};
@@ -23,6 +24,21 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
         .map(|d| StructDef {
             name: d.name.clone(),
             fields: d.fields.clone(),
+        })
+        .collect();
+    let enums = program
+        .enums
+        .iter()
+        .map(|d| EnumDef {
+            name: d.name.clone(),
+            variants: d
+                .variants
+                .iter()
+                .map(|(n, a)| VariantDef {
+                    name: n.clone(),
+                    arity: u8::try_from(*a).unwrap_or(u8::MAX),
+                })
+                .collect(),
         })
         .collect();
     let mut e = Emitter {
@@ -65,6 +81,7 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
     Ok(Module {
         constants: e.constants,
         structs,
+        enums,
         functions,
     })
 }
@@ -349,6 +366,25 @@ impl Emitter<'_> {
                     *def,
                     u8::try_from(fields.len()).unwrap_or(u8::MAX),
                 ));
+            }
+            ExprKind::EnumNew {
+                def,
+                variant,
+                fields,
+            } => {
+                for f in fields {
+                    self.expr(f);
+                }
+                // the checker limits variants and payloads to 255
+                self.op(Op::MakeVariant(
+                    *def,
+                    u8::try_from(*variant).unwrap_or(u8::MAX),
+                    u8::try_from(fields.len()).unwrap_or(u8::MAX),
+                ));
+            }
+            ExprKind::IsVariant { base, variant } => {
+                self.expr(base);
+                self.op(Op::IsVariant(u8::try_from(*variant).unwrap_or(u8::MAX)));
             }
             ExprKind::Tuple(items) => {
                 for item in items {

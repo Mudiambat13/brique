@@ -2,12 +2,15 @@
 //!
 //! ```text
 //! magic        4 bytes   "BQBC"
-//! version      u16 LE    FORMAT_VERSION (5 since structs were added)
+//! version      u16 LE    FORMAT_VERSION (6 since enums were added)
 //! reserved     u16 LE    must be 0 (flags / target info, none defined yet)
 //! const_count  u32 LE
 //!   const*     tag u8 (1 = string) · len u32 · UTF-8 bytes
 //! struct_count u32 LE
 //!   struct*    name (len u32 · UTF-8) · field_count u32 · field name*
+//! enum_count   u32 LE
+//!   enum*      name (len u32 · UTF-8) · variant_count u32 ·
+//!              (variant name (len u32 · UTF-8) · arity u8)*
 //! func_count   u32 LE
 //!   func*      name (len u32 · UTF-8) · arity u32 · local_count u32
 //!              code_len u32 · code bytes
@@ -17,10 +20,10 @@
 
 use std::fmt;
 
-use crate::{Const, Function, LineEntry, Module, StructDef};
+use crate::{Const, EnumDef, Function, LineEntry, Module, StructDef, VariantDef};
 
 pub const MAGIC: [u8; 4] = *b"BQBC";
-pub const FORMAT_VERSION: u16 = 5;
+pub const FORMAT_VERSION: u16 = 6;
 
 const TAG_STR: u8 = 1;
 
@@ -143,6 +146,18 @@ impl Module {
             }
         }
 
+        out.extend_from_slice(&len32(self.enums.len(), "enum table")?.to_le_bytes());
+        for d in &self.enums {
+            out.extend_from_slice(&len32(d.name.len(), "enum name")?.to_le_bytes());
+            out.extend_from_slice(d.name.as_bytes());
+            out.extend_from_slice(&len32(d.variants.len(), "enum variants")?.to_le_bytes());
+            for v in &d.variants {
+                out.extend_from_slice(&len32(v.name.len(), "variant name")?.to_le_bytes());
+                out.extend_from_slice(v.name.as_bytes());
+                out.push(v.arity);
+            }
+        }
+
         out.extend_from_slice(&len32(self.functions.len(), "function table")?.to_le_bytes());
         for f in &self.functions {
             out.extend_from_slice(&len32(f.name.len(), "function name")?.to_le_bytes());
@@ -197,6 +212,21 @@ impl Module {
             structs.push(StructDef { name, fields });
         }
 
+        let nenum = r.count(8)?;
+        let mut enums = Vec::with_capacity(nenum);
+        for _ in 0..nenum {
+            let name = r.string()?;
+            let nvariants = r.count(5)?;
+            let mut variants = Vec::with_capacity(nvariants);
+            for _ in 0..nvariants {
+                variants.push(VariantDef {
+                    name: r.string()?,
+                    arity: r.u8()?,
+                });
+            }
+            enums.push(EnumDef { name, variants });
+        }
+
         let nfunc = r.count(20)?;
         let mut functions = Vec::with_capacity(nfunc);
         for _ in 0..nfunc {
@@ -227,6 +257,7 @@ impl Module {
         Ok(Module {
             constants,
             structs,
+            enums,
             functions,
         })
     }
@@ -239,6 +270,19 @@ mod tests {
     fn sample() -> Module {
         Module {
             constants: vec![Const::Str("héllo".into()), Const::Str(String::new())],
+            enums: vec![crate::EnumDef {
+                name: "Dé".into(),
+                variants: vec![
+                    crate::VariantDef {
+                        name: "A".into(),
+                        arity: 0,
+                    },
+                    crate::VariantDef {
+                        name: "B".into(),
+                        arity: 2,
+                    },
+                ],
+            }],
             structs: vec![crate::StructDef {
                 name: "Pointé".into(),
                 fields: vec!["x".into(), "y".into()],

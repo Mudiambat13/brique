@@ -1,0 +1,4 @@
+// error: a variant of enum `F`
+enum E { A }
+enum F { B }
+match E::A { F::B => { } _ => { } }
