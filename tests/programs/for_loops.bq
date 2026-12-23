@@ -1,0 +1,57 @@
+// for over lists and integer ranges
+var total = 0;
+for i in 0..5 {
+    total += i;
+}
+print(total);
+
+for x in [10, 20, 30] {
+    print(x);
+}
+
+for i in 3..3 { print("never"); }
+for i in 5..2 { print("never"); }
+
+// continue and break; the loop variable is fresh each iteration
+for i in 0..10 {
+    if i % 2 == 0 { continue; }
+    if i > 7 { break; }
+    print(i);
+}
+
+// nested loops, tuples and strings
+let names = ["ann", "bob"];
+for n in names {
+    for k in 1..3 {
+        print((n, k));
+    }
+}
+
+// the list is a snapshot: pushing inside does not extend the iteration
+var xs = [1, 2];
+for x in xs {
+    push(xs, x * 10);
+}
+print(xs);
+
+// early return from inside a loop
+fn find(xs: List<Int>, want: Int) -> Int {
+    for i in 0..len(xs) {
+        if xs[i] == want { return i; }
+    }
+    return -1;
+}
+print(find([5, 6, 7], 7));
+print(find([5, 6, 7], 8));
+
+// shadowing the loop variable inside the body
+for i in 0..2 {
+    let i = i + 100;
+    print(i);
+}
+// bounds are evaluated once
+var n = 3;
+for i in 0..n {
+    n = 10;
+    print(i);
+}

@@ -28,6 +28,9 @@ First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples).
   LIST_PUSH LIST_SET`; new runtime errors `IndexOutOfBounds` and
   `CollectionTooLarge`.
 
+- `for x in list { }` and `for i in a..b { }` loops (lowered to `while` by the
+  checker; no new bytecode). `for`, `in` are keywords, `..` a token.
+
 ### Changed
 - `.bbc` format version is now 4; older files are rejected.
 - `Float` and `Float64` are no longer reported as "planned" types; `Float32`

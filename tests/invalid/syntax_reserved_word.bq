@@ -1,2 +1,2 @@
-// error: `for` is reserved
-for x in y { }
+// error: `match` is reserved
+match x { }

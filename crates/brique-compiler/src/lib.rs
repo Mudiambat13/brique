@@ -690,4 +690,23 @@ if answer == 42 {
         let e = run(&m, &mut Vec::new(), limits).unwrap_err();
         assert_eq!(e.kind, RuntimeErrorKind::CollectionTooLarge);
     }
+
+    #[test]
+    fn for_loops_lower_to_while() {
+        assert_eq!(
+            run_src("for i in 0..3 { print(i); } for s in [\"a\"] { print(s); }").unwrap(),
+            "0\n1\n2\na\n"
+        );
+        // extreme bounds neither overflow nor loop forever
+        let src = "let m = 9223372036854775807; var n = 0; for i in m - 2..m { n += 1; } print(n);";
+        assert_eq!(run_src(src).unwrap(), "2\n");
+        // range bounds are evaluated left to right
+        let src = "fn p(n: Int) -> Int { print(n); return n; } for i in p(1)..p(2) { }";
+        assert_eq!(run_src(src).unwrap(), "1\n2\n");
+        assert!(
+            run_src("fn f(xs: List<Int>) -> Int { for x in xs { return x; } }")
+                .unwrap_err()
+                .contains("may finish without returning")
+        );
+    }
 }

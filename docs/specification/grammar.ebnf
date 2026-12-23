@@ -6,7 +6,7 @@ function       = "fn" , identifier , "(" , [ param , { "," , param } , [ "," ] ]
                  [ "->" , type ] , block ;     (* top level only *)
 param          = identifier , ":" , type ;
 
-statement      = let_stmt | assign_stmt | if_stmt | while_stmt | loop_stmt
+statement      = let_stmt | assign_stmt | if_stmt | while_stmt | loop_stmt | for_stmt
                | "break" , ";" | "continue" , ";"
                | "return" , [ expression ] , ";" | block | expr_stmt ;
 let_stmt       = ( "let" | "var" ) , identifier , [ ":" , type ] , "=" , expression , ";" ;
@@ -14,6 +14,7 @@ assign_stmt    = identifier , [ "[" , expression , "]" ] ,
                  ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) , expression , ";" ;
 while_stmt     = "while" , expression , block ;
 loop_stmt      = "loop" , block ;
+for_stmt       = "for" , identifier , "in" , expression , [ ".." , expression ] , block ;
 expr_stmt      = expression , ";" ;
 if_stmt        = "if" , expression , block ,
                  [ "else" , ( if_stmt | block ) ] ;
@@ -52,4 +53,4 @@ escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
 comment        = "//" , { any - newline } | "/*" , { any } , "*/" ;
 
 (* Reserved, not yet usable:
-   const struct trait impl enum match for in import async await            *)
+   const struct trait impl enum match import async await            *)

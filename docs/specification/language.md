@@ -176,8 +176,14 @@ when the left decides the result. Precedence is in `grammar.ebnf`.
 * `while cond { ... }` — repeats while `cond` (a `Bool`) is true; `cond` is
   re-evaluated before every iteration.
 * `loop { ... }` — repeats until a `break`.
+* `for x in xs { ... }` — runs the body once per element of the list `xs`;
+  `for i in a..b { ... }` — once per `Int` `i` with `a <= i < b` (empty when
+  `a >= b`). `x`/`i` is a fresh immutable variable per iteration. The list or
+  bounds are evaluated once, left to right, and a list is iterated as a
+  snapshot: pushing to the variable it came from inside the loop does not
+  extend the iteration. `break` and `continue` work as in other loops.
 * `break;` leaves and `continue;` skips to the next iteration of the innermost
-  enclosing loop. Using either outside a loop is a compile error. There are no
+  enclosing loop (`while`, `loop` or `for`). Using either outside a loop is a compile error. There are no
   labels yet.
 * `{ ... }` — a bare block; it only introduces a scope.
 * `return;` / `return expr;` — see Functions.
