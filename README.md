@@ -5,7 +5,7 @@ repository is a Cargo monorepo containing the compiler, bytecode format,
 verifier and virtual machine.
 
 **Status: 0.4.0 in development** (0.3.0 "Functions" is the last release;
-0.4.0 "Advanced data types" is being delivered in stages: `Float`, `List<T>`, tuples, `for` loops and structs are done, the
+0.4.0 "Advanced data types" is being delivered in stages: `Float`, `List<T>`, tuples, `for` loops, structs, enums and `match` are done, the
 other types are not). Only what is listed below exists. The
 rest of the [roadmap](#roadmap) (native backend, package manager, standard
 library, LSP, …) is planned, not implemented.
@@ -32,8 +32,8 @@ library, LSP, …) is planned, not implemented.
 * VM resource limits (instruction count, string size)
 
 Not yet implemented (reserved words are rejected with a clear message):
-`for`, collections, structs, traits, pattern
-matching, modules, async, the other numeric types, string interpolation.
+`Map`/`Set`, recursive types, traits, `match` as an expression, modules,
+async, the other numeric types, string interpolation.
 
 ## Build and run
 
@@ -124,7 +124,7 @@ added in the milestone that needs it.
 
 ## Roadmap
 
-0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types (in progress: `Float` ✅ lists/tuples ✅ structs ✅) ·
+0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types (in progress: `Float` ✅ lists/tuples ✅ structs ✅ enums/match ✅) ·
 0.5.0 modules · 0.6.0 typed IR · 0.7.0 native (Cranelift) · 0.8.0 developer
 tools · 0.9.0 runtime & stdlib · 1.0.0 stable.
 

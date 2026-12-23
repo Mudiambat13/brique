@@ -92,7 +92,7 @@ enum Shape { Circle(Float), Rect(Float, Float), Empty }   // 1 to 255 variants
 let s = Shape::Rect(2.0, 3.0);          // unit variants: Shape::Empty (no parentheses)
 match s {
     Shape::Circle(r) => { print(r); }   // r is bound to the payload
-    Shape::Rect(w, h) | Shape::Empty => { }   // alternatives cannot bind names
+    Shape::Rect(_, _) | Shape::Empty => { }   // alternatives cannot bind names
 }                                        // exhaustive: every variant is covered
 ```
 
