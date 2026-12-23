@@ -1,0 +1,2 @@
+// error: is a built-in type name
+struct Int { x: Int }

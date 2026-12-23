@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use brique_ast::{BinaryOp, UnaryOp};
 use brique_bytecode::{
-    CodeBuilder, Const, Function, LineEntry, Module, Op, MAX_LOCALS, MAX_STACK_DEPTH,
+    CodeBuilder, Const, Function, LineEntry, Module, Op, StructDef, MAX_LOCALS, MAX_STACK_DEPTH,
 };
 use brique_diagnostics::{Diagnostic, SourceFile, Span};
 use brique_semantics::hir::{Conversion, Expr, ExprKind, Program, Stmt, StmtKind};
@@ -17,6 +17,14 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
     let mut arities = vec![0];
     arities.extend(program.functions.iter().map(|f| f.arity));
 
+    let structs = program
+        .structs
+        .iter()
+        .map(|d| StructDef {
+            name: d.name.clone(),
+            fields: d.fields.clone(),
+        })
+        .collect();
     let mut e = Emitter {
         file,
         code: CodeBuilder::new(),
@@ -56,6 +64,7 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
     }
     Ok(Module {
         constants: e.constants,
+        structs,
         functions,
     })
 }
@@ -198,6 +207,11 @@ impl Emitter<'_> {
                 self.expr(value);
                 self.op(Op::StoreLocal(*slot));
             }
+            StmtKind::SetField { slot, field, value } => {
+                self.expr(value);
+                self.mark(s.span);
+                self.op(Op::FieldSet(*slot, u8::try_from(*field).unwrap_or(u8::MAX)));
+            }
             StmtKind::Push { slot, value } => {
                 self.expr(value);
                 self.op(Op::ListPush(*slot));
@@ -325,6 +339,16 @@ impl Emitter<'_> {
                     self.expr(item);
                     self.op(Op::ListAppend);
                 }
+            }
+            ExprKind::StructNew { def, fields } => {
+                for f in fields {
+                    self.expr(f);
+                }
+                // the checker limits structs to 255 fields
+                self.op(Op::MakeStruct(
+                    *def,
+                    u8::try_from(fields.len()).unwrap_or(u8::MAX),
+                ));
             }
             ExprKind::Tuple(items) => {
                 for item in items {

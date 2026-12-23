@@ -6,7 +6,7 @@ release may change the language.
 
 ## [Unreleased]
 
-First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples).
+First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples, structs).
 
 ### Added
 - `Float` type (alias `Float64`): IEEE 754 binary64, literals such as `1.5`,
@@ -31,8 +31,14 @@ First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples).
 - `for x in list { }` and `for i in a..b { }` loops (lowered to `while` by the
   checker; no new bytecode). `for`, `in` are keywords, `..` a token.
 
+- Structs: `struct Name { f: T }`, literals `Name { f: v }`, field access
+  `p.f`, field assignment `p.f = v` / `p.f += v`, structural `==`, value
+  semantics. Recursive structs are rejected (and depth/count limits apply).
+- Bytecode: `MAKE_STRUCT`, `FIELD_SET`, and a struct table in the container.
+  `struct` is now a keyword (no longer merely reserved).
+
 ### Changed
-- `.bbc` format version is now 4; older files are rejected.
+- `.bbc` format version is now 5; older files are rejected.
 - `Float` and `Float64` are no longer reported as "planned" types; `Float32`
   still is.
 - The project is licensed under the MIT license only (previously declared as

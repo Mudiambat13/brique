@@ -18,6 +18,8 @@ pub enum Type {
     List(Box<Type>),
     /// `(T1, T2, ...)`: a fixed-size group of two or more values.
     Tuple(Vec<Type>),
+    /// A user-declared struct, identified by its (unique) name.
+    Struct(String),
 }
 
 impl Type {
@@ -76,6 +78,7 @@ impl fmt::Display for Type {
             Type::String => f.write_str("String"),
             Type::Unit => f.write_str("Unit"),
             Type::List(t) => write!(f, "List<{t}>"),
+            Type::Struct(name) => f.write_str(name),
             Type::Tuple(ts) => {
                 f.write_str("(")?;
                 for (i, t) in ts.iter().enumerate() {

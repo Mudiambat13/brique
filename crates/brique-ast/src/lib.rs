@@ -6,6 +6,8 @@ use brique_diagnostics::Span;
 pub struct Program {
     /// Top-level function declarations, in source order.
     pub funcs: Vec<FnDecl>,
+    /// Top-level struct declarations, in source order.
+    pub structs: Vec<StructDecl>,
     /// Top-level statements: the program's entry code (`main`).
     pub stmts: Vec<Stmt>,
 }
@@ -14,6 +16,13 @@ pub struct Program {
 pub struct Param {
     pub name: Ident,
     pub ty: TypeRef,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructDecl {
+    pub name: Ident,
+    pub fields: Vec<Param>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,6 +79,8 @@ pub enum StmtKind {
         target: Ident,
         /// `Some(i)` for `target[i] = value`.
         index: Option<Expr>,
+        /// `Some(f)` for `target.f = value` (never together with `index`).
+        field: Option<Ident>,
         op: Option<BinaryOp>,
         value: Expr,
     },
@@ -130,6 +141,16 @@ pub enum ExprKind {
     Index {
         base: Box<Expr>,
         index: Box<Expr>,
+    },
+    /// `Name { field: value, ... }`
+    StructLit {
+        name: Ident,
+        fields: Vec<(Ident, Expr)>,
+    },
+    /// `base.name`
+    Field {
+        base: Box<Expr>,
+        name: Ident,
     },
     /// `base.0`
     TupleField {

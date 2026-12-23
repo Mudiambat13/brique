@@ -24,13 +24,17 @@ pub fn parse(source: &str) -> (Program, Vec<Diagnostic>) {
         pos: 0,
         diags,
         depth: 0,
+        no_struct: false,
     };
     let mut stmts = Vec::new();
     let mut funcs = Vec::new();
+    let mut structs = Vec::new();
     while !p.at(&TokenKind::Eof) && !p.too_many_errors() {
         let before = p.pos;
         let res = if p.at(&TokenKind::Fn) {
             p.fn_decl().map(|f| funcs.push(f))
+        } else if p.at(&TokenKind::Struct) {
+            p.struct_decl().map(|d| structs.push(d))
         } else {
             p.stmt().map(|s| stmts.push(s))
         };
@@ -46,7 +50,14 @@ pub fn parse(source: &str) -> (Program, Vec<Diagnostic>) {
             span,
         ));
     }
-    (Program { funcs, stmts }, p.diags)
+    (
+        Program {
+            funcs,
+            structs,
+            stmts,
+        },
+        p.diags,
+    )
 }
 
 type PResult<T> = Result<T, ()>;
@@ -56,6 +67,9 @@ struct Parser {
     pos: usize,
     diags: Vec<Diagnostic>,
     depth: usize,
+    /// `true` while parsing an `if`/`while`/`for` header, where `Name {`
+    /// starts the body block, not a struct literal.
+    no_struct: bool,
 }
 
 fn same_variant(a: &TokenKind, b: &TokenKind) -> bool {
@@ -148,6 +162,7 @@ impl Parser {
                 | TokenKind::Break
                 | TokenKind::Continue
                 | TokenKind::Fn
+                | TokenKind::Struct
                 | TokenKind::Return => return,
                 _ => {
                     self.advance();
@@ -188,6 +203,13 @@ impl Parser {
                 self.err(
                     Diagnostic::error("functions can only be declared at the top level", span)
                         .with_note("move this `fn` out of the enclosing block"),
+                )
+            }
+            TokenKind::Struct => {
+                let span = self.cur().span;
+                self.err(
+                    Diagnostic::error("structs can only be declared at the top level", span)
+                        .with_note("move this `struct` out of the enclosing block"),
                 )
             }
             TokenKind::LBrace => {
@@ -249,6 +271,12 @@ impl Parser {
         if Self::is_assign_op(at(self.pos + 1)) {
             return true;
         }
+        if *at(self.pos + 1) == TokenKind::Dot
+            && matches!(at(self.pos + 2), TokenKind::Ident(_))
+            && Self::is_assign_op(at(self.pos + 3))
+        {
+            return true;
+        }
         if *at(self.pos + 1) != TokenKind::LBracket {
             return false;
         }
@@ -275,14 +303,16 @@ impl Parser {
 
     fn assign_stmt(&mut self) -> PResult<Stmt> {
         let target = self.ident("as assignment target")?;
-        let index = if self.at(&TokenKind::LBracket) {
+        let mut index = None;
+        let mut field = None;
+        if self.at(&TokenKind::LBracket) {
             self.advance();
-            let i = self.expr()?;
+            index = Some(self.nested_expr()?);
             self.expect(TokenKind::RBracket, " to close the index")?;
-            Some(i)
-        } else {
-            None
-        };
+        } else if self.at(&TokenKind::Dot) {
+            self.advance();
+            field = Some(self.ident("as the field name after `.`")?);
+        }
         let op_tok = self.advance();
         let op = match op_tok.kind {
             TokenKind::PlusEq => Some(BinaryOp::Add),
@@ -299,6 +329,7 @@ impl Parser {
             kind: StmtKind::Assign {
                 target,
                 index,
+                field,
                 op,
                 value,
             },
@@ -308,7 +339,7 @@ impl Parser {
     fn while_stmt(&mut self) -> PResult<Stmt> {
         let start = self.advance().span.start; // `while`
         self.enter()?;
-        let cond = self.expr()?;
+        let cond = self.header_expr()?;
         let body = self.block()?;
         self.leave();
         Ok(Stmt {
@@ -322,10 +353,10 @@ impl Parser {
         self.enter()?;
         let var = self.ident("as the loop variable after `for`")?;
         self.expect(TokenKind::In, "after the loop variable")?;
-        let iter = self.expr()?;
+        let iter = self.header_expr()?;
         let end = if self.at(&TokenKind::DotDot) {
             self.advance();
-            Some(self.expr()?)
+            Some(self.header_expr()?)
         } else {
             None
         };
@@ -526,6 +557,7 @@ impl Parser {
     fn block(&mut self) -> PResult<Block> {
         let open = self.expect(TokenKind::LBrace, "")?;
         self.enter()?;
+        let saved = std::mem::replace(&mut self.no_struct, false);
         let mut stmts = Vec::new();
         while !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Eof) && !self.too_many_errors() {
             let before = self.pos;
@@ -535,6 +567,7 @@ impl Parser {
             }
         }
         self.leave();
+        self.no_struct = saved;
         if !self.at(&TokenKind::RBrace) {
             let span = self.cur().span;
             return self.err(
@@ -555,7 +588,7 @@ impl Parser {
     fn if_stmt(&mut self) -> PResult<Stmt> {
         let start = self.advance().span.start; // `if`
         self.enter()?;
-        let cond = self.expr()?;
+        let cond = self.header_expr()?;
         let then_block = self.block()?;
         let else_branch = if self.at(&TokenKind::Else) {
             self.advance();
@@ -668,7 +701,7 @@ impl Parser {
             }
             if self.at(&TokenKind::LBracket) {
                 self.advance();
-                let index = self.expr()?;
+                let index = self.nested_expr()?;
                 let close = self.expect(TokenKind::RBracket, " to close the index")?;
                 let span = e.span.merge(close.span);
                 e = Expr {
@@ -681,10 +714,25 @@ impl Parser {
             } else {
                 self.advance(); // `.`
                 let tok = self.cur().clone();
+                if let TokenKind::Ident(name) = &tok.kind {
+                    self.advance();
+                    let span = e.span.merge(tok.span);
+                    e = Expr {
+                        kind: ExprKind::Field {
+                            base: Box::new(e),
+                            name: Ident {
+                                name: name.clone(),
+                                span: tok.span,
+                            },
+                        },
+                        span,
+                    };
+                    continue;
+                }
                 let TokenKind::Int(n) = tok.kind else {
                     return self.err(Diagnostic::error(
                         format!(
-                            "expected a tuple field number after `.`, found {}",
+                            "expected a field name or tuple field number after `.`, found {}",
                             tok.kind.describe()
                         ),
                         tok.span,
@@ -740,66 +788,9 @@ impl Parser {
                     span: tok.span,
                 })
             }
-            TokenKind::Ident(name) => {
-                self.advance();
-                if self.at(&TokenKind::LParen) {
-                    self.call(Ident {
-                        name,
-                        span: tok.span,
-                    })
-                } else {
-                    Ok(Expr {
-                        kind: ExprKind::Ident(name),
-                        span: tok.span,
-                    })
-                }
-            }
-            TokenKind::LParen => {
-                self.advance();
-                let first = self.expr()?;
-                if !self.at(&TokenKind::Comma) {
-                    self.expect(TokenKind::RParen, " to close this parenthesis")?;
-                    return Ok(first);
-                }
-                // a tuple: at least two elements
-                let mut elems = vec![first];
-                while self.at(&TokenKind::Comma) {
-                    self.advance();
-                    if self.at(&TokenKind::RParen) {
-                        break; // trailing comma
-                    }
-                    elems.push(self.expr()?);
-                }
-                let close = self.expect(TokenKind::RParen, " to close this tuple")?;
-                let span = tok.span.merge(close.span);
-                if elems.len() < 2 {
-                    return self.err(
-                        Diagnostic::error("a tuple needs at least two elements", span)
-                            .with_note("write `(x)` for a parenthesized value"),
-                    );
-                }
-                Ok(Expr {
-                    kind: ExprKind::Tuple(elems),
-                    span,
-                })
-            }
-            TokenKind::LBracket => {
-                self.advance();
-                let mut elems = Vec::new();
-                while !self.at(&TokenKind::RBracket) {
-                    elems.push(self.expr()?);
-                    if self.at(&TokenKind::Comma) {
-                        self.advance();
-                    } else {
-                        break;
-                    }
-                }
-                let close = self.expect(TokenKind::RBracket, " to close this list")?;
-                Ok(Expr {
-                    kind: ExprKind::List(elems),
-                    span: tok.span.merge(close.span),
-                })
-            }
+            TokenKind::Ident(name) => self.ident_atom(name, tok.span),
+            TokenKind::LParen => self.paren_atom(tok.span),
+            TokenKind::LBracket => self.list_atom(tok.span),
             TokenKind::Minus | TokenKind::Bang => {
                 self.advance();
                 let op = if tok.kind == TokenKind::Minus {
@@ -828,12 +819,139 @@ impl Parser {
         }
     }
 
+    fn ident_atom(&mut self, name: String, span: Span) -> PResult<Expr> {
+        self.advance();
+        if self.at(&TokenKind::LParen) {
+            self.call(Ident { name, span })
+        } else if self.at(&TokenKind::LBrace)
+            && !self.no_struct
+            && name.starts_with(|c: char| c.is_uppercase())
+        {
+            self.struct_lit(Ident { name, span })
+        } else {
+            Ok(Expr {
+                kind: ExprKind::Ident(name),
+                span,
+            })
+        }
+    }
+
+    fn paren_atom(&mut self, open: Span) -> PResult<Expr> {
+        self.advance();
+        let first = self.nested_expr()?;
+        if !self.at(&TokenKind::Comma) {
+            self.expect(TokenKind::RParen, " to close this parenthesis")?;
+            return Ok(first);
+        }
+        // a tuple: at least two elements
+        let mut elems = vec![first];
+        while self.at(&TokenKind::Comma) {
+            self.advance();
+            if self.at(&TokenKind::RParen) {
+                break; // trailing comma
+            }
+            elems.push(self.nested_expr()?);
+        }
+        let close = self.expect(TokenKind::RParen, " to close this tuple")?;
+        let span = open.merge(close.span);
+        if elems.len() < 2 {
+            return self.err(
+                Diagnostic::error("a tuple needs at least two elements", span)
+                    .with_note("write `(x)` for a parenthesized value"),
+            );
+        }
+        Ok(Expr {
+            kind: ExprKind::Tuple(elems),
+            span,
+        })
+    }
+
+    fn list_atom(&mut self, open: Span) -> PResult<Expr> {
+        self.advance();
+        let mut elems = Vec::new();
+        while !self.at(&TokenKind::RBracket) {
+            elems.push(self.nested_expr()?);
+            if self.at(&TokenKind::Comma) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        let close = self.expect(TokenKind::RBracket, " to close this list")?;
+        Ok(Expr {
+            kind: ExprKind::List(elems),
+            span: open.merge(close.span),
+        })
+    }
+
+    /// An expression inside brackets, where struct literals are allowed again.
+    fn nested_expr(&mut self) -> PResult<Expr> {
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        let r = self.expr();
+        self.no_struct = saved;
+        r
+    }
+
+    /// The condition/iterator of `if`, `while`, `for`: `Name {` is the body.
+    fn header_expr(&mut self) -> PResult<Expr> {
+        let saved = std::mem::replace(&mut self.no_struct, true);
+        let r = self.expr();
+        self.no_struct = saved;
+        r
+    }
+
+    fn struct_decl(&mut self) -> PResult<StructDecl> {
+        let start = self.advance().span.start; // `struct`
+        let name = self.ident("as the struct name")?;
+        self.expect(TokenKind::LBrace, " after the struct name")?;
+        let mut fields = Vec::new();
+        while !self.at(&TokenKind::RBrace) {
+            let fname = self.ident("as a field name")?;
+            self.expect(TokenKind::Colon, " after the field name")?;
+            let ty = self.type_ref()?;
+            fields.push(Param { name: fname, ty });
+            if self.at(&TokenKind::Comma) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.expect(TokenKind::RBrace, " to close the struct")?;
+        Ok(StructDecl {
+            name,
+            fields,
+            span: Span::new(start, self.prev_end()),
+        })
+    }
+
+    fn struct_lit(&mut self, name: Ident) -> PResult<Expr> {
+        self.expect(TokenKind::LBrace, "")?;
+        let mut fields = Vec::new();
+        while !self.at(&TokenKind::RBrace) {
+            let fname = self.ident("as a field name")?;
+            self.expect(TokenKind::Colon, " after the field name")?;
+            let value = self.nested_expr()?;
+            fields.push((fname, value));
+            if self.at(&TokenKind::Comma) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        let close = self.expect(TokenKind::RBrace, " to close the struct literal")?;
+        let span = name.span.merge(close.span);
+        Ok(Expr {
+            kind: ExprKind::StructLit { name, fields },
+            span,
+        })
+    }
+
     fn call(&mut self, callee: Ident) -> PResult<Expr> {
         self.expect(TokenKind::LParen, "")?;
         let mut args = Vec::new();
         if !self.at(&TokenKind::RParen) {
             loop {
-                args.push(self.expr()?);
+                args.push(self.nested_expr()?);
                 if self.at(&TokenKind::Comma) {
                     self.advance();
                     if self.at(&TokenKind::RParen) {
@@ -882,6 +1000,14 @@ mod tests {
             }
             ExprKind::Index { base, index } => format!("{}[{}]", sexp(base), sexp(index)),
             ExprKind::TupleField { base, field } => format!("{}.{field}", sexp(base)),
+            ExprKind::Field { base, name } => format!("{}.{}", sexp(base), name.name),
+            ExprKind::StructLit { name, fields } => {
+                let fs: Vec<String> = fields
+                    .iter()
+                    .map(|(n, e)| format!("{}: {}", n.name, sexp(e)))
+                    .collect();
+                format!("{} {{{}}}", name.name, fs.join(", "))
+            }
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Str(s) => format!("{s:?}"),
             ExprKind::Ident(n) => n.clone(),
@@ -993,8 +1119,8 @@ mod tests {
     fn reserved_words_get_a_clear_error() {
         let e = errs("match x { }");
         assert!(e[0].contains("`match` is reserved"), "{e:?}");
-        let e = errs("let x = struct;");
-        assert!(e[0].contains("`struct` is reserved"), "{e:?}");
+        let e = errs("let x = trait;");
+        assert!(e[0].contains("`trait` is reserved"), "{e:?}");
     }
 
     #[test]
@@ -1237,7 +1363,6 @@ mod tests {
         assert!(errs("();")[0].contains("expected expression, found `)`"));
         assert!(errs("[1, 2;")[0].contains("expected `]`"));
         assert!(errs("xs[1;")[0].contains("expected `]`"));
-        assert!(errs("t.x;")[0].contains("tuple field number"));
         assert!(errs("t.;")[0].contains("tuple field number"));
         assert!(errs("let a: List<Int = x;")[0].contains("expected `>`"));
         assert!(errs("let a: (Int, = x;")[0].contains("expected identifier as a type name"));
@@ -1311,5 +1436,68 @@ mod tests {
         assert!(errs("for x in { }")[0].contains("expected expression"));
         let deep = "for x in xs { ".repeat(5000);
         assert!(errs(&deep)[0].contains("nested too deeply"));
+    }
+
+    #[test]
+    fn struct_declarations_literals_and_fields() {
+        let p = ok("struct P { x: Int, y: List<Int>, } struct Q { a: P }");
+        assert_eq!(p.structs.len(), 2);
+        assert_eq!(p.structs[0].fields.len(), 2);
+        assert_eq!(p.structs[0].name.name, "P");
+        assert_eq!(expr_of("P { x: 1, y: [2] }"), "P {x: 1, y: [2]}");
+        assert_eq!(expr_of("P { x: 1, }"), "P {x: 1}");
+        assert_eq!(expr_of("p.x"), "p.x");
+        assert_eq!(expr_of("p.a.x + t.0"), "(+ p.a.x t.0)");
+        assert_eq!(expr_of("f(P { x: 1 }).x"), "f(P {x: 1}).x");
+        assert_eq!(expr_of("xs[0].x"), "xs[0].x");
+        // lowercase names are never struct literals
+        assert!(matches!(ok("if x { }").stmts[0].kind, StmtKind::If { .. }));
+    }
+
+    #[test]
+    fn struct_literal_vs_block_in_headers() {
+        // `Name {` opens the body in `if`/`while`/`for` headers...
+        let p = ok("if flag == Red { print(1); } while Done { } for x in Items { }");
+        assert_eq!(p.stmts.len(), 3);
+        // ...but parentheses bring struct literals back
+        let p = ok("if (P { x: 1 }).x == 1 { print(1); }");
+        assert_eq!(p.stmts.len(), 1);
+        let p = ok("if f(P { x: 1 }) { let q = P { x: 2 }; }");
+        assert_eq!(p.stmts.len(), 1);
+    }
+
+    #[test]
+    fn field_assignment_statements() {
+        let p = ok("p.x = 1; p.y += 2; x = 3; p.x == 1;");
+        let StmtKind::Assign {
+            field, index, op, ..
+        } = &p.stmts[0].kind
+        else {
+            panic!()
+        };
+        assert!(field.as_ref().is_some_and(|f| f.name == "x") && index.is_none() && op.is_none());
+        let StmtKind::Assign { field, op, .. } = &p.stmts[1].kind else {
+            panic!()
+        };
+        assert!(field.is_some() && op.is_some());
+        let StmtKind::Assign { field, .. } = &p.stmts[2].kind else {
+            panic!()
+        };
+        assert!(field.is_none());
+        assert!(matches!(p.stmts[3].kind, StmtKind::Expr(_)));
+        assert!(errs("a.b.c = 1;")[0].contains("invalid assignment target"));
+        assert!(errs("f().x = 1;")[0].contains("invalid assignment target"));
+    }
+
+    #[test]
+    fn struct_syntax_errors() {
+        assert!(errs("struct { x: Int }")[0].contains("struct name"));
+        assert!(errs("struct P { x Int }")[0].contains("expected `:`"));
+        assert!(errs("struct P { x: Int")[0].contains("expected `}`"));
+        assert!(errs("struct P { 1: Int }")[0].contains("field name"));
+        assert!(errs("{ struct P { x: Int } }")[0].contains("top level"));
+        assert!(errs("let p = P { x 1 };")[0].contains("expected `:`"));
+        assert!(errs("let p = P { x: 1;")[0].contains("expected `}`"));
+        assert!(errs("p.;")[0].contains("field name or tuple field number"));
     }
 }

@@ -1,0 +1,2 @@
+// error: structs can only be declared at the top level
+{ struct P { x: Int } }

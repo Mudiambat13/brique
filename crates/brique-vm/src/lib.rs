@@ -15,7 +15,7 @@ use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
 
-use brique_bytecode::{Const, Function, Op, VerifiedModule};
+use brique_bytecode::{Const, Function, Module, Op, StructDef, VerifiedModule};
 
 /// Resource limits applied to every run.
 #[derive(Debug, Clone, Copy)]
@@ -95,12 +95,26 @@ enum Value {
     /// copies first (`Rc::make_mut`).
     List(Rc<Vec<Value>>),
     Tuple(Rc<[Value]>),
+    /// A user struct: definition index and field values in declaration order.
+    /// Copy-on-write like lists, so structs behave as values.
+    Struct(Rc<StructVal>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructVal {
+    def: u32,
+    fields: Vec<Value>,
 }
 
 /// Write `v` the way `print` shows it. Top-level strings are raw; strings
 /// inside lists and tuples are quoted. Recursion depth is bounded by the
 /// static nesting depth of the value's type.
-fn write_value<W: Write>(out: &mut W, v: &Value, nested: bool) -> std::io::Result<()> {
+fn write_value<W: Write>(
+    out: &mut W,
+    defs: &[StructDef],
+    v: &Value,
+    nested: bool,
+) -> std::io::Result<()> {
     match v {
         Value::Int(n) => write!(out, "{n}"),
         Value::Float(f) => write!(out, "{f:?}"),
@@ -114,9 +128,26 @@ fn write_value<W: Write>(out: &mut W, v: &Value, nested: bool) -> std::io::Resul
                 if i > 0 {
                     out.write_all(b", ")?;
                 }
-                write_value(out, x, true)?;
+                write_value(out, defs, x, true)?;
             }
             out.write_all(b"]")
+        }
+        Value::Struct(sv) => {
+            // `defs[sv.def]` exists: the verifier checks every MAKE_STRUCT.
+            let def = defs.get(sv.def as usize);
+            write!(out, "{}", def.map_or("?", |d| d.name.as_str()))?;
+            out.write_all(b" { ")?;
+            for (i, x) in sv.fields.iter().enumerate() {
+                if i > 0 {
+                    out.write_all(b", ")?;
+                }
+                let name = def
+                    .and_then(|d| d.fields.get(i))
+                    .map_or("?", |f| f.as_str());
+                write!(out, "{name}: ")?;
+                write_value(out, defs, x, true)?;
+            }
+            out.write_all(b" }")
         }
         Value::Tuple(items) => {
             out.write_all(b"(")?;
@@ -124,7 +155,7 @@ fn write_value<W: Write>(out: &mut W, v: &Value, nested: bool) -> std::io::Resul
                 if i > 0 {
                     out.write_all(b", ")?;
                 }
-                write_value(out, x, true)?;
+                write_value(out, defs, x, true)?;
             }
             out.write_all(b")")
         }
@@ -151,7 +182,7 @@ pub fn run<W: Write>(
     loop {
         let depth = frames.len();
         let top = frames.last_mut().expect("frames is never empty here");
-        match top.exec(&m.constants, out, limits, &mut steps)? {
+        match top.exec(m, out, limits, &mut steps)? {
             Exit::Halt => return Ok(()),
             Exit::Call(index) => {
                 let at = top.pc - Op::Call(0).len();
@@ -223,7 +254,7 @@ impl Frame<'_> {
 
     fn exec<W: Write>(
         &mut self,
-        constants: &[Const],
+        module: &Module,
         out: &mut W,
         limits: Limits,
         steps: &mut u64,
@@ -253,7 +284,7 @@ impl Frame<'_> {
                 Op::PushInt(v) => self.stack.push(Value::Int(v)),
                 Op::PushBool(v) => self.stack.push(Value::Bool(v)),
                 Op::PushString(i) => {
-                    let Some(Const::Str(s)) = constants.get(i as usize) else {
+                    let Some(Const::Str(s)) = module.constants.get(i as usize) else {
                         return Err(self.fail(at, RuntimeErrorKind::TypeMismatch, "bad constant"));
                     };
                     self.stack.push(Value::Str(Rc::from(s.as_str())));
@@ -338,7 +369,8 @@ impl Frame<'_> {
                 }
                 Op::Print => {
                     let v = self.pop(at)?;
-                    let res = write_value(out, &v, false).and_then(|()| out.write_all(b"\n"));
+                    let res = write_value(out, &module.structs, &v, false)
+                        .and_then(|()| out.write_all(b"\n"));
                     if let Err(e) = res {
                         return Err(self.fail(
                             at,
@@ -433,13 +465,35 @@ impl Frame<'_> {
                     self.stack.push(v.clone());
                 }
                 Op::TupleGet(k) => {
-                    let Value::Tuple(t) = self.pop(at)? else {
-                        return Err(self.mismatch(at, "expected a Tuple operand"));
+                    // also reads struct fields, which are numbered the same way
+                    let v = match self.pop(at)? {
+                        Value::Tuple(t) => t.get(k as usize).cloned(),
+                        Value::Struct(s) => s.fields.get(k as usize).cloned(),
+                        _ => return Err(self.mismatch(at, "expected a Tuple or struct operand")),
                     };
-                    let Some(v) = t.get(k as usize) else {
-                        return Err(self.mismatch(at, "tuple field out of range"));
+                    let Some(v) = v else {
+                        return Err(self.mismatch(at, "field index out of range"));
                     };
-                    self.stack.push(v.clone());
+                    self.stack.push(v);
+                }
+                Op::MakeStruct(def, n) => {
+                    let n = n as usize;
+                    let Some(split) = self.stack.len().checked_sub(n) else {
+                        return Err(self.mismatch(at, "operand stack underflow"));
+                    };
+                    let fields: Vec<Value> = self.stack.drain(split..).collect();
+                    self.stack
+                        .push(Value::Struct(Rc::new(StructVal { def, fields })));
+                }
+                Op::FieldSet(slot, k) => {
+                    let v = self.pop(at)?;
+                    let Value::Struct(s) = &mut self.locals[slot as usize] else {
+                        return Err(self.mismatch(at, "expected a struct local"));
+                    };
+                    let Some(field) = Rc::make_mut(s).fields.get_mut(k as usize) else {
+                        return Err(self.mismatch(at, "field index out of range"));
+                    };
+                    *field = v;
                 }
                 Op::ListLen => {
                     let list = self.pop_list(at)?;
@@ -595,6 +649,7 @@ mod tests {
         }
         let m = Module {
             constants: consts,
+            structs: vec![],
             functions: vec![Function {
                 name: "main".into(),
                 arity: 0,
@@ -752,6 +807,7 @@ mod tests {
         b.patch_jump(j, end);
         let m = verify(Module {
             constants: vec![],
+            structs: vec![],
             functions: vec![Function {
                 name: "main".into(),
                 arity: 0,
@@ -774,6 +830,7 @@ mod tests {
         b.patch_jump(j, top);
         let m = verify(Module {
             constants: vec![],
+            structs: vec![],
             functions: vec![Function {
                 name: "main".into(),
                 arity: 0,
@@ -856,6 +913,7 @@ mod tests {
         };
         verify(Module {
             constants: vec![],
+            structs: vec![],
             functions: vec![
                 mk("main", 0, 0, enc(main)),
                 mk("f", arity, locals, enc(callee)),
@@ -967,6 +1025,7 @@ mod tests {
         };
         let m = verify(Module {
             constants: vec![],
+            structs: vec![],
             functions: vec![mk("main", 0, 0, main), mk("g", 1, 1, callee)],
         })
         .unwrap();
@@ -1198,6 +1257,7 @@ mod tests {
         b.emit(Op::Jump(top as u32));
         let m = Module {
             constants: vec![],
+            structs: vec![],
             functions: vec![Function {
                 name: "main".into(),
                 arity: 0,

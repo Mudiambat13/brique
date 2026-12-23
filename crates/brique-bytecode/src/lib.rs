@@ -47,9 +47,21 @@ impl Function {
     }
 }
 
+/// A user-declared struct: its name and field names (1..=255 fields). The VM
+/// needs the names only to print values; field access is by position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructDef {
+    pub name: String,
+    pub fields: Vec<String>,
+}
+
+/// Most fields a struct (or members a tuple) may have.
+pub const MAX_FIELDS: usize = 255;
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Module {
     pub constants: Vec<Const>,
+    pub structs: Vec<StructDef>,
     /// Function 0 is the entry point (`main`, arity 0).
     pub functions: Vec<Function>,
 }

@@ -1,0 +1,84 @@
+// Structs: declaration, literals, field access/assignment, value semantics.
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+struct Person {
+    name: String,
+    age: Int,
+    home: Point,
+    tags: List<String>,
+}
+
+fn origin() -> Point {
+    return Point { x: 0, y: 0 };
+}
+
+fn shifted(p: Point, dx: Int) -> Point {
+    var q = p;
+    q.x += dx;
+    return q;
+}
+
+fn norm1(p: Point) -> Int {
+    return p.x + p.y;
+}
+
+let p = Point { x: 3, y: 4 };
+print(p);
+print(p.x * p.y);
+print(norm1(p));
+print(origin());
+
+// fields may be given in any order
+let q = Point { y: 9, x: 8 };
+print(q);
+
+// value semantics: copies are independent
+var a = Point { x: 1, y: 2 };
+let b = a;
+a.x = 100;
+a.y *= 3;
+print(a);
+print(b);
+print(shifted(b, 10));
+print(b);
+
+// nested structs, lists and strings inside structs
+var ann = Person { name: "Ann \"A\"", age: 30, home: Point { x: 1, y: 2 }, tags: [] };
+print(ann);
+ann.age += 1;
+ann.name = "Anne";
+ann.home = Point { x: 5, y: 6 };
+print(ann.name);
+print(ann.age);
+print(ann.home.y);
+print(ann.tags);
+print(ann);
+
+// structural equality
+print(Point { x: 1, y: 2 } == Point { x: 1, y: 2 });
+print(Point { x: 1, y: 2 } != Point { x: 2, y: 2 });
+print(a == b);
+
+// structs in lists and tuples; for loops
+let pts = [Point { x: 1, y: 1 }, Point { x: 2, y: 4 }];
+var total = 0;
+for pt in pts {
+    total += pt.x * pt.y;
+}
+print(total);
+print(pts[1].y);
+let pair = (Point { x: 7, y: 8 }, "tag");
+print(pair);
+print(pair.0.x);
+
+// a struct literal is not confused with a block in headers
+let on = true;
+if on == true {
+    print("ok");
+}
+if (Point { x: 1, y: 1 }).x == 1 {
+    print("paren literal");
+}

@@ -2,10 +2,12 @@
 //!
 //! ```text
 //! magic        4 bytes   "BQBC"
-//! version      u16 LE    FORMAT_VERSION (4 since list and tuple ops were added)
+//! version      u16 LE    FORMAT_VERSION (5 since structs were added)
 //! reserved     u16 LE    must be 0 (flags / target info, none defined yet)
 //! const_count  u32 LE
 //!   const*     tag u8 (1 = string) · len u32 · UTF-8 bytes
+//! struct_count u32 LE
+//!   struct*    name (len u32 · UTF-8) · field_count u32 · field name*
 //! func_count   u32 LE
 //!   func*      name (len u32 · UTF-8) · arity u32 · local_count u32
 //!              code_len u32 · code bytes
@@ -15,10 +17,10 @@
 
 use std::fmt;
 
-use crate::{Const, Function, LineEntry, Module};
+use crate::{Const, Function, LineEntry, Module, StructDef};
 
 pub const MAGIC: [u8; 4] = *b"BQBC";
-pub const FORMAT_VERSION: u16 = 4;
+pub const FORMAT_VERSION: u16 = 5;
 
 const TAG_STR: u8 = 1;
 
@@ -130,6 +132,17 @@ impl Module {
             }
         }
 
+        out.extend_from_slice(&len32(self.structs.len(), "struct table")?.to_le_bytes());
+        for d in &self.structs {
+            out.extend_from_slice(&len32(d.name.len(), "struct name")?.to_le_bytes());
+            out.extend_from_slice(d.name.as_bytes());
+            out.extend_from_slice(&len32(d.fields.len(), "struct fields")?.to_le_bytes());
+            for f in &d.fields {
+                out.extend_from_slice(&len32(f.len(), "field name")?.to_le_bytes());
+                out.extend_from_slice(f.as_bytes());
+            }
+        }
+
         out.extend_from_slice(&len32(self.functions.len(), "function table")?.to_le_bytes());
         for f in &self.functions {
             out.extend_from_slice(&len32(f.name.len(), "function name")?.to_le_bytes());
@@ -172,6 +185,18 @@ impl Module {
             }
         }
 
+        let nstruct = r.count(8)?;
+        let mut structs = Vec::with_capacity(nstruct);
+        for _ in 0..nstruct {
+            let name = r.string()?;
+            let nfields = r.count(4)?;
+            let mut fields = Vec::with_capacity(nfields);
+            for _ in 0..nfields {
+                fields.push(r.string()?);
+            }
+            structs.push(StructDef { name, fields });
+        }
+
         let nfunc = r.count(20)?;
         let mut functions = Vec::with_capacity(nfunc);
         for _ in 0..nfunc {
@@ -201,6 +226,7 @@ impl Module {
         }
         Ok(Module {
             constants,
+            structs,
             functions,
         })
     }
@@ -213,6 +239,10 @@ mod tests {
     fn sample() -> Module {
         Module {
             constants: vec![Const::Str("héllo".into()), Const::Str(String::new())],
+            structs: vec![crate::StructDef {
+                name: "Pointé".into(),
+                fields: vec!["x".into(), "y".into()],
+            }],
             functions: vec![Function {
                 name: "main".into(),
                 arity: 0,

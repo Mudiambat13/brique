@@ -1,0 +1,4 @@
+// error: struct `P` has no field `q`
+struct P { x: Int }
+let p = P { x: 1 };
+print(p.q);

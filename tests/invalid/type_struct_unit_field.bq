@@ -1,0 +1,2 @@
+// error: a field cannot have type `Unit`
+struct P { x: Unit }
