@@ -80,6 +80,14 @@ pub enum StmtKind {
     Loop {
         body: Block,
     },
+    /// `for var in iter { }` over a list, or `for var in iter..end { }` over
+    /// the integers `iter <= i < end`.
+    For {
+        var: Ident,
+        iter: Expr,
+        end: Option<Expr>,
+        body: Block,
+    },
     Break,
     Continue,
     /// `return;` or `return expr;`

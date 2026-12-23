@@ -219,7 +219,7 @@ impl Checker {
                     f.name.span,
                 )
                 .with_note(format!(
-                    "every path must end in `return` of type `{}`; a `while` loop is assumed to be able to end, use `loop` for an endless one",
+                    "every path must end in `return` of type `{}`; `while` and `for` loops are assumed to be able to end, use `loop` for an endless one",
                     sig.ret
                 )),
             );
@@ -263,6 +263,188 @@ impl Checker {
         let out = self.stmts(stmts);
         self.scopes.pop();
         out
+    }
+
+    fn hidden_slot(&mut self) -> u32 {
+        let slot = self.next_slot;
+        self.next_slot += 1;
+        slot
+    }
+
+    /// `for` is lowered to `while` over hidden locals, so later stages need no
+    /// new instructions:
+    ///
+    /// ```text
+    /// { let $src = <list or end>; var $i = <0 or start>;
+    ///   while $i < len($src) / $end { let x = $src[$i] / $i; $i = $i + 1; body } }
+    /// ```
+    ///
+    /// The index is bumped before the body so `continue` needs no special case.
+    /// A list is iterated as a snapshot: changing the variable it came from
+    /// inside the loop does not affect the iteration.
+    fn for_stmt(
+        &mut self,
+        var: &ast::Ident,
+        iter: &ast::Expr,
+        end: Option<&ast::Expr>,
+        body: &ast::Block,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let iter = self.expr(iter);
+        let end = end.map(|e| self.expr(e));
+        let (src, start, elem_ty, bound) = match (iter?, end) {
+            (a, Some(b)) => {
+                let b = b?;
+                if a.ty != Type::Int || b.ty != Type::Int {
+                    self.error(
+                        Diagnostic::error(
+                            format!(
+                                "mismatched types: a range needs `Int` bounds, found `{}..{}`",
+                                a.ty, b.ty
+                            ),
+                            a.span.merge(b.span),
+                        )
+                        .with_note("ranges `a..b` cover a <= i < b and work on `Int` only"),
+                    );
+                    return None;
+                }
+                (b, a, Type::Int, true)
+            }
+            (a, None) => {
+                let Type::List(elem) = &a.ty else {
+                    self.error(
+                        Diagnostic::error(
+                            format!("cannot iterate over a value of type `{}`", a.ty),
+                            a.span,
+                        )
+                        .with_note("`for` works on lists and on integer ranges like `0..10`"),
+                    );
+                    return None;
+                };
+                let elem = (**elem).clone();
+                let zero = hir::Expr {
+                    kind: hir::ExprKind::Int(0),
+                    ty: Type::Int,
+                    span: a.span,
+                };
+                (a, zero, elem, false)
+            }
+        };
+        let (src_slot, idx_slot, var_slot) =
+            (self.hidden_slot(), self.hidden_slot(), self.hidden_slot());
+        let local = |slot: u32, ty: Type, span: Span| hir::Expr {
+            kind: hir::ExprKind::Local(slot),
+            ty,
+            span,
+        };
+        let src_ty = src.ty.clone();
+        let idx = local(idx_slot, Type::Int, span);
+        let limit = if bound {
+            local(src_slot, Type::Int, span)
+        } else {
+            hir::Expr {
+                kind: hir::ExprKind::Len(Box::new(local(src_slot, src_ty, span))),
+                ty: Type::Int,
+                span,
+            }
+        };
+        let cond = hir::Expr {
+            kind: hir::ExprKind::Binary {
+                op: BinaryOp::Lt,
+                lhs: Box::new(idx.clone()),
+                rhs: Box::new(limit),
+            },
+            ty: Type::Bool,
+            span,
+        };
+        let value = if bound {
+            idx.clone()
+        } else {
+            hir::Expr {
+                kind: hir::ExprKind::Index {
+                    base: Box::new(local(src_slot, src.ty.clone(), span)),
+                    index: Box::new(idx.clone()),
+                },
+                ty: elem_ty.clone(),
+                span,
+            }
+        };
+        let one = hir::Expr {
+            kind: hir::ExprKind::Int(1),
+            ty: Type::Int,
+            span,
+        };
+        let bump = hir::Expr {
+            kind: hir::ExprKind::Binary {
+                op: BinaryOp::Add,
+                lhs: Box::new(idx),
+                rhs: Box::new(one),
+            },
+            ty: Type::Int,
+            span,
+        };
+        let mut loop_body = vec![
+            hir::Stmt {
+                kind: hir::StmtKind::Let {
+                    slot: var_slot,
+                    init: value,
+                },
+                span,
+            },
+            hir::Stmt {
+                kind: hir::StmtKind::Assign {
+                    slot: idx_slot,
+                    value: bump,
+                },
+                span,
+            },
+        ];
+        // The loop variable lives in its own scope; the body may shadow it.
+        self.scopes.push(HashMap::new());
+        self.scopes.last_mut().expect("just pushed").insert(
+            var.name.clone(),
+            Var {
+                slot: var_slot,
+                ty: Some(elem_ty),
+                mutable: false,
+            },
+        );
+        self.loop_depth += 1;
+        let user_body = self.scoped(&body.stmts);
+        self.loop_depth -= 1;
+        self.scopes.pop();
+        loop_body.extend(user_body);
+        let init_src = hir::Stmt {
+            kind: hir::StmtKind::Let {
+                slot: src_slot,
+                init: src,
+            },
+            span,
+        };
+        let init_idx = hir::Stmt {
+            kind: hir::StmtKind::Let {
+                slot: idx_slot,
+                init: start,
+            },
+            span,
+        };
+        let run = hir::Stmt {
+            kind: hir::StmtKind::While {
+                cond,
+                body: loop_body,
+            },
+            span,
+        };
+        // Source order: in `a..b`, `a` is evaluated before `b`.
+        let setup = if bound {
+            vec![init_idx, init_src, run]
+        } else {
+            vec![init_src, init_idx, run]
+        };
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Block(setup),
+            span,
+        })
     }
 
     fn resolve_type(&mut self, t: &ast::TypeRef) -> Option<Type> {
@@ -442,6 +624,12 @@ impl Checker {
                     span: s.span,
                 })
             }
+            AS::For {
+                var,
+                iter,
+                end,
+                body,
+            } => self.for_stmt(var, iter, end.as_ref(), body, s.span),
             AS::Loop { body } => {
                 self.loop_depth += 1;
                 let body = self.scoped(&body.stmts);

@@ -1,0 +1,2 @@
+// error: a range needs `Int` bounds
+for x in 0..2.5 { print(x); }

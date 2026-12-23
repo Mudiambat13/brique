@@ -6,7 +6,7 @@ use brique_diagnostics::{Diagnostic, Span};
 /// Words reserved by the language design but not implemented in this version.
 /// Reserving them now keeps programs written today valid tomorrow.
 pub const RESERVED: &[&str] = &[
-    "const", "struct", "trait", "impl", "enum", "match", "for", "in", "import", "async", "await",
+    "const", "struct", "trait", "impl", "enum", "match", "import", "async", "await",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +19,9 @@ pub enum TokenKind {
     If,
     Else,
     While,
+    For,
+    In,
+    DotDot,
     Loop,
     Break,
     Continue,
@@ -76,6 +79,9 @@ impl TokenKind {
             TokenKind::Return => "`return`".into(),
             TokenKind::Arrow => "`->`".into(),
             TokenKind::While => "`while`".into(),
+            TokenKind::For => "`for`".into(),
+            TokenKind::In => "`in`".into(),
+            TokenKind::DotDot => "`..`".into(),
             TokenKind::Loop => "`loop`".into(),
             TokenKind::Break => "`break`".into(),
             TokenKind::Continue => "`continue`".into(),
@@ -245,6 +251,8 @@ impl Lexer<'_> {
             "fn" => TokenKind::Fn,
             "return" => TokenKind::Return,
             "while" => TokenKind::While,
+            "for" => TokenKind::For,
+            "in" => TokenKind::In,
             "loop" => TokenKind::Loop,
             "break" => TokenKind::Break,
             "continue" => TokenKind::Continue,
@@ -405,7 +413,7 @@ impl Lexer<'_> {
             '}' => Some(TokenKind::RBrace),
             '[' => Some(TokenKind::LBracket),
             ']' => Some(TokenKind::RBracket),
-            '.' => Some(TokenKind::Dot),
+            '.' => two(self, '.', TokenKind::DotDot, Some(TokenKind::Dot)),
             ':' => Some(TokenKind::Colon),
             ';' => Some(TokenKind::Semi),
             ',' => Some(TokenKind::Comma),
@@ -519,9 +527,9 @@ mod tests {
 
     #[test]
     fn reserved_words() {
-        let k = kinds("struct for");
+        let k = kinds("struct impl");
         assert_eq!(k[0], TokenKind::Reserved("struct".into()));
-        assert_eq!(k[1], TokenKind::Reserved("for".into()));
+        assert_eq!(k[1], TokenKind::Reserved("impl".into()));
     }
 
     #[test]
@@ -695,5 +703,28 @@ mod tests {
                 assert_eq!(t.last().map(|t| &t.kind), Some(&TokenKind::Eof));
             }
         }
+    }
+
+    #[test]
+    fn for_in_and_ranges() {
+        assert_eq!(
+            kinds("for i in 0..10 1..x t.0 1.5"),
+            vec![
+                TokenKind::For,
+                TokenKind::Ident("i".into()),
+                TokenKind::In,
+                TokenKind::Int(0),
+                TokenKind::DotDot,
+                TokenKind::Int(10),
+                TokenKind::Int(1),
+                TokenKind::DotDot,
+                TokenKind::Ident("x".into()),
+                TokenKind::Ident("t".into()),
+                TokenKind::Dot,
+                TokenKind::Int(0),
+                TokenKind::Float(1.5),
+                TokenKind::Eof
+            ]
+        );
     }
 }

@@ -143,6 +143,7 @@ impl Parser {
                 | TokenKind::Var
                 | TokenKind::If
                 | TokenKind::While
+                | TokenKind::For
                 | TokenKind::Loop
                 | TokenKind::Break
                 | TokenKind::Continue
@@ -179,6 +180,7 @@ impl Parser {
             TokenKind::If => self.if_stmt(),
             TokenKind::While => self.while_stmt(),
             TokenKind::Loop => self.loop_stmt(),
+            TokenKind::For => self.for_stmt(),
             TokenKind::Break | TokenKind::Continue => self.jump_stmt(),
             TokenKind::Return => self.return_stmt(),
             TokenKind::Fn => {
@@ -312,6 +314,31 @@ impl Parser {
         Ok(Stmt {
             span: Span::new(start, self.prev_end()),
             kind: StmtKind::While { cond, body },
+        })
+    }
+
+    fn for_stmt(&mut self) -> PResult<Stmt> {
+        let start = self.advance().span.start; // `for`
+        self.enter()?;
+        let var = self.ident("as the loop variable after `for`")?;
+        self.expect(TokenKind::In, "after the loop variable")?;
+        let iter = self.expr()?;
+        let end = if self.at(&TokenKind::DotDot) {
+            self.advance();
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        let body = self.block()?;
+        self.leave();
+        Ok(Stmt {
+            span: Span::new(start, self.prev_end()),
+            kind: StmtKind::For {
+                var,
+                iter,
+                end,
+                body,
+            },
         })
     }
 
@@ -964,8 +991,8 @@ mod tests {
 
     #[test]
     fn reserved_words_get_a_clear_error() {
-        let e = errs("for x in y { }");
-        assert!(e[0].contains("`for` is reserved"), "{e:?}");
+        let e = errs("match x { }");
+        assert!(e[0].contains("`match` is reserved"), "{e:?}");
         let e = errs("let x = struct;");
         assert!(e[0].contains("`struct` is reserved"), "{e:?}");
     }
@@ -1266,5 +1293,23 @@ mod tests {
                 let _ = parse(&src[..end]);
             }
         }
+    }
+
+    #[test]
+    fn for_statements() {
+        let p = ok("for x in xs { } for i in 0..n + 1 { print(i); }");
+        let StmtKind::For { var, end, .. } = &p.stmts[0].kind else {
+            panic!()
+        };
+        assert!(var.name == "x" && end.is_none());
+        let StmtKind::For { end, .. } = &p.stmts[1].kind else {
+            panic!()
+        };
+        assert!(end.is_some());
+        assert!(errs("for in xs { }")[0].contains("loop variable"));
+        assert!(errs("for x xs { }")[0].contains("expected `in`"));
+        assert!(errs("for x in { }")[0].contains("expected expression"));
+        let deep = "for x in xs { ".repeat(5000);
+        assert!(errs(&deep)[0].contains("nested too deeply"));
     }
 }

@@ -1,0 +1,2 @@
+// error: cannot iterate over a value of type `Int`
+for x in 5 { print(x); }
