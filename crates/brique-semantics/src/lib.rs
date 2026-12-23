@@ -41,8 +41,11 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         fns: HashMap::new(),
         decl_sigs: Vec::new(),
         main_names: HashSet::new(),
+        structs: HashMap::new(),
+        struct_list: Vec::new(),
         diags: Vec::new(),
     };
+    c.collect_structs(&program.structs);
     c.collect_signatures(&program.funcs, MAX_PARAMS);
 
     // Entry code first, so its top-level names are known when a function body
@@ -63,6 +66,14 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
             body,
             local_count,
             functions,
+            structs: c
+                .struct_list
+                .iter()
+                .map(|n| hir::StructDef {
+                    name: n.clone(),
+                    fields: c.structs[n].fields.iter().map(|(f, _)| f.clone()).collect(),
+                })
+                .collect(),
         })
     } else {
         // Functions are checked after `main`; report in source order.
@@ -105,10 +116,141 @@ struct Checker {
     decl_sigs: Vec<Option<Sig>>,
     /// Names declared at the top level of `main`.
     main_names: HashSet<String>,
+    structs: HashMap<String, StructInfo>,
+    /// Struct names by definition index.
+    struct_list: Vec<String>,
     diags: Vec<Diagnostic>,
 }
 
+struct StructInfo {
+    index: u32,
+    fields: Vec<(String, Type)>,
+    /// `false` if the declaration had errors; uses stay silent then.
+    ok: bool,
+}
+
+/// Most structs a program may declare, and the deepest nesting of types a
+/// struct field may have. Together they bound the recursion of the VM's
+/// drop/compare/print code on hostile programs.
+const MAX_STRUCTS: usize = 1000;
+const MAX_TYPE_DEPTH: usize = 64;
+
 impl Checker {
+    fn collect_structs(&mut self, decls: &[ast::StructDecl]) {
+        // Pass 1: register every name so fields may refer to any struct.
+        let mut registered = Vec::new();
+        for d in decls {
+            let name = &d.name.name;
+            let reserved =
+                Type::from_name(name).is_some() || name == "List" || Type::is_planned(name);
+            let ok = if reserved {
+                self.error(Diagnostic::error(
+                    format!("`{name}` is a built-in type name and cannot be used for a struct"),
+                    d.name.span,
+                ));
+                false
+            } else if self.structs.contains_key(name) {
+                self.error(Diagnostic::error(
+                    format!("struct `{name}` is already defined"),
+                    d.name.span,
+                ));
+                false
+            } else if self.struct_list.len() >= MAX_STRUCTS {
+                self.error(Diagnostic::error(
+                    format!("too many structs (limit is {MAX_STRUCTS})"),
+                    d.name.span,
+                ));
+                false
+            } else {
+                self.structs.insert(
+                    name.clone(),
+                    StructInfo {
+                        index: self.struct_list.len() as u32,
+                        fields: Vec::new(),
+                        ok: false,
+                    },
+                );
+                self.struct_list.push(name.clone());
+                true
+            };
+            registered.push(ok);
+        }
+        // Pass 2: resolve field types.
+        for (d, _) in decls.iter().zip(&registered).filter(|(_, r)| **r) {
+            let mut fields: Vec<(String, Type)> = Vec::new();
+            let mut ok = true;
+            if d.fields.is_empty() || d.fields.len() > 255 {
+                self.error(Diagnostic::error(
+                    format!(
+                        "struct `{}` must have between 1 and 255 fields",
+                        d.name.name
+                    ),
+                    d.name.span,
+                ));
+                ok = false;
+            }
+            for f in &d.fields {
+                if fields.iter().any(|(n, _)| *n == f.name.name) {
+                    self.error(Diagnostic::error(
+                        format!("field `{}` is declared more than once", f.name.name),
+                        f.name.span,
+                    ));
+                    ok = false;
+                    continue;
+                }
+                match self.resolve_type(&f.ty) {
+                    Some(t) if t.is_value() => fields.push((f.name.name.clone(), t)),
+                    Some(_) => {
+                        self.error(Diagnostic::error(
+                            "a field cannot have type `Unit`",
+                            f.ty.span,
+                        ));
+                        ok = false;
+                    }
+                    None => ok = false,
+                }
+            }
+            let info = self.structs.get_mut(&d.name.name).expect("registered");
+            info.fields = fields;
+            info.ok = ok;
+        }
+        // Pass 3: no struct may contain itself (a value of it could never be
+        // built, and unbounded nesting would be unbounded recursion at run
+        // time), and nesting stays shallow.
+        let mut memo: HashMap<String, Option<usize>> = HashMap::new();
+        for (d, _) in decls.iter().zip(&registered).filter(|(_, r)| **r) {
+            let name = &d.name.name;
+            if !self.structs[name].ok {
+                continue;
+            }
+            let mut visiting = HashSet::new();
+            match struct_depth(name, &self.structs, &mut memo, &mut visiting) {
+                None => {
+                    self.error(
+                        Diagnostic::error(
+                            format!("struct `{name}` cannot contain itself"),
+                            d.name.span,
+                        )
+                        .with_note(
+                            "directly or through other structs, lists and tuples; recursive types are not supported yet",
+                        ),
+                    );
+                    self.structs.get_mut(name).expect("registered").ok = false;
+                }
+                Some(depth) if depth > MAX_TYPE_DEPTH => {
+                    self.error(Diagnostic::error(
+                        format!(
+                            "struct `{name}` nests types too deeply (limit is {MAX_TYPE_DEPTH})"
+                        ),
+                        d.name.span,
+                    ));
+                    self.structs.get_mut(name).expect("registered").ok = false;
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
     fn collect_signatures(&mut self, funcs: &[ast::FnDecl], max_params: usize) {
         for (i, f) in funcs.iter().enumerate() {
             let name = &f.name.name;
@@ -500,6 +642,16 @@ impl Checker {
             }
             return Some(Type::List(Box::new(inner)));
         }
+        if self.structs.contains_key(&t.name) {
+            if !t.args.is_empty() {
+                self.error(Diagnostic::error(
+                    format!("type `{}` takes no type arguments", t.name),
+                    t.span,
+                ));
+                return None;
+            }
+            return Some(Type::Struct(t.name.clone()));
+        }
         if let Some(ty) = Type::from_name(&t.name) {
             if !t.args.is_empty() {
                 self.error(Diagnostic::error(
@@ -517,7 +669,9 @@ impl Checker {
                 t.name
             ));
         } else {
-            d = d.with_note("available types: Int, Float, Bool, String, Unit, List<T>, (T1, T2)");
+            d = d.with_note(
+                "available types: Int, Float, Bool, String, Unit, List<T>, (T1, T2) and declared structs",
+            );
         }
         self.error(d);
         None
@@ -599,9 +753,16 @@ impl Checker {
             AS::Assign {
                 target,
                 index,
+                field,
                 op,
                 value,
-            } => self.assign_stmt(target, index.as_ref(), *op, value, s.span),
+            } => {
+                if let Some(field) = field {
+                    self.assign_field_stmt(target, field, *op, value, s.span)
+                } else {
+                    self.assign_stmt(target, index.as_ref(), *op, value, s.span)
+                }
+            }
             AS::While { cond, body } => {
                 let cond = self.expr(cond);
                 if let Some(c) = &cond {
@@ -837,6 +998,138 @@ impl Checker {
         Some(hir::Stmt {
             kind: hir::StmtKind::Assign {
                 slot: var.slot,
+                value,
+            },
+            span,
+        })
+    }
+
+    /// `p.f = v;` and `p.f += v;`
+    fn assign_field_stmt(
+        &mut self,
+        target: &ast::Ident,
+        field: &ast::Ident,
+        op: Option<BinaryOp>,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let field_expected = match self.lookup(&target.name).and_then(|v| v.ty) {
+            Some(Type::Struct(sname)) => self
+                .structs
+                .get(&sname)
+                .and_then(|i| i.fields.iter().find(|(n, _)| *n == field.name))
+                .map(|(_, t)| t.clone()),
+            _ => None,
+        };
+        let value = self.expr_with(value, field_expected.as_ref());
+        let Some(var) = self.lookup(&target.name) else {
+            self.unknown_variable(&target.name, target.span);
+            return None;
+        };
+        if !var.mutable {
+            self.error(
+                Diagnostic::error(
+                    format!(
+                        "cannot assign to a field of immutable variable `{}`",
+                        target.name
+                    ),
+                    target.span,
+                )
+                .with_note("declare it with `var` instead of `let` to allow changes"),
+            );
+            return None;
+        }
+        let var_ty = var.ty.clone()?;
+        let Type::Struct(sname) = &var_ty else {
+            self.error(
+                Diagnostic::error(
+                    format!(
+                        "cannot assign to field `{}` of `{}`: it has type `{var_ty}`, not a struct",
+                        field.name, target.name
+                    ),
+                    target.span,
+                )
+                .with_note("`p.f = value` works on struct variables"),
+            );
+            return None;
+        };
+        let info = self.structs.get(sname)?;
+        if !info.ok {
+            return None;
+        }
+        let Some((idx, (_, fty))) = info
+            .fields
+            .iter()
+            .enumerate()
+            .find(|(_, (n, _))| *n == field.name)
+        else {
+            self.error(Diagnostic::error(
+                format!("struct `{sname}` has no field `{}`", field.name),
+                field.span,
+            ));
+            return None;
+        };
+        let (idx, fty) = (idx as u32, fty.clone());
+        let value = value?;
+        let value = match op {
+            None => {
+                if value.ty != fty {
+                    self.error(Diagnostic::error(
+                        format!(
+                            "mismatched types: field `{}` has type `{fty}`, found `{}`",
+                            field.name, value.ty
+                        ),
+                        value.span,
+                    ));
+                    return None;
+                }
+                value
+            }
+            Some(op) => {
+                let result = binary_type(op, &fty, &value.ty);
+                if result.as_ref() != Some(&fty) {
+                    self.error(
+                        Diagnostic::error(
+                            format!(
+                                "operator `{}=` cannot be applied to field `{}` of type `{fty}` and `{}`",
+                                op.symbol(),
+                                field.name,
+                                value.ty
+                            ),
+                            span,
+                        )
+                        .with_note(binary_hint(op)),
+                    );
+                    return None;
+                }
+                let cur = hir::Expr {
+                    kind: hir::ExprKind::TupleField {
+                        base: Box::new(hir::Expr {
+                            kind: hir::ExprKind::Local(var.slot),
+                            ty: var_ty.clone(),
+                            span: target.span,
+                        }),
+                        field: idx,
+                    },
+                    ty: fty.clone(),
+                    span: target.span,
+                };
+                let vspan = value.span;
+                hir::Expr {
+                    kind: hir::ExprKind::Binary {
+                        op,
+                        lhs: Box::new(cur),
+                        rhs: Box::new(value),
+                    },
+                    ty: fty,
+                    span: target.span.merge(vspan),
+                }
+            }
+        };
+        Some(hir::Stmt {
+            kind: hir::StmtKind::SetField {
+                slot: var.slot,
+                field: idx,
                 value,
             },
             span,
@@ -1161,6 +1454,130 @@ impl Checker {
                 let ty = Type::Tuple(elems.iter().map(|x| x.ty.clone()).collect());
                 (hir::ExprKind::Tuple(elems), ty)
             }
+            AE::StructLit { name, fields } => {
+                let Some(info) = self.structs.get(&name.name) else {
+                    for (_, e) in fields {
+                        self.expr(e);
+                    }
+                    self.error(
+                        Diagnostic::error(format!("unknown struct `{}`", name.name), name.span)
+                            .with_note("structs are declared with `struct Name { field: Type }`"),
+                    );
+                    return None;
+                };
+                let (def, ok) = (info.index, info.ok);
+                let decl: Vec<(String, Type)> = info.fields.clone();
+                let mut slots: Vec<Option<hir::Expr>> = vec![None; decl.len()];
+                let mut good = ok;
+                for (fname, fexpr) in fields {
+                    let Some(pos) = decl.iter().position(|(n, _)| *n == fname.name) else {
+                        self.expr(fexpr);
+                        if ok {
+                            self.error(Diagnostic::error(
+                                format!("struct `{}` has no field `{}`", name.name, fname.name),
+                                fname.span,
+                            ));
+                        }
+                        good = false;
+                        continue;
+                    };
+                    let Some(v) = self.expr_with(fexpr, Some(&decl[pos].1)) else {
+                        good = false;
+                        continue;
+                    };
+                    if slots[pos].is_some() {
+                        self.error(Diagnostic::error(
+                            format!("field `{}` is given more than once", fname.name),
+                            fname.span,
+                        ));
+                        good = false;
+                    } else if v.ty != decl[pos].1 {
+                        self.error(Diagnostic::error(
+                            format!(
+                                "mismatched types: field `{}` has type `{}`, found `{}`",
+                                fname.name, decl[pos].1, v.ty
+                            ),
+                            v.span,
+                        ));
+                        good = false;
+                    } else {
+                        slots[pos] = Some(v);
+                    }
+                }
+                if good {
+                    let missing: Vec<&str> = decl
+                        .iter()
+                        .zip(&slots)
+                        .filter(|(_, s)| s.is_none())
+                        .map(|((n, _), _)| n.as_str())
+                        .collect();
+                    if !missing.is_empty() {
+                        self.error(Diagnostic::error(
+                            format!(
+                                "missing field{} in `{}`: {}",
+                                if missing.len() == 1 { "" } else { "s" },
+                                name.name,
+                                missing.join(", ")
+                            ),
+                            span,
+                        ));
+                        good = false;
+                    }
+                }
+                if !good {
+                    return None;
+                }
+                let exprs = slots.into_iter().flatten().collect();
+                (
+                    hir::ExprKind::StructNew { def, fields: exprs },
+                    Type::Struct(name.name.clone()),
+                )
+            }
+            AE::Field { base, name } => {
+                let base = self.expr(base)?;
+                let Type::Struct(sname) = &base.ty else {
+                    let note = if matches!(base.ty, Type::Tuple(_)) {
+                        "tuple members are numbered: `.0`, `.1`, ..."
+                    } else {
+                        "`.name` works on struct values"
+                    };
+                    self.error(
+                        Diagnostic::error(
+                            format!(
+                                "cannot read field `{}` of a value of type `{}`",
+                                name.name, base.ty
+                            ),
+                            span,
+                        )
+                        .with_note(note),
+                    );
+                    return None;
+                };
+                let info = self.structs.get(sname)?;
+                if !info.ok {
+                    return None;
+                }
+                let Some((idx, (_, ty))) = info
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (n, _))| *n == name.name)
+                else {
+                    self.error(Diagnostic::error(
+                        format!("struct `{sname}` has no field `{}`", name.name),
+                        name.span,
+                    ));
+                    return None;
+                };
+                let (idx, ty) = (idx as u32, ty.clone());
+                (
+                    hir::ExprKind::TupleField {
+                        base: Box::new(base),
+                        field: idx,
+                    },
+                    ty,
+                )
+            }
             AE::Index { base, index } => {
                 let base = self.expr(base);
                 let index = self.expr(index);
@@ -1452,6 +1869,57 @@ impl Checker {
             ty: sig.ret,
             span,
         })
+    }
+}
+
+/// Nesting depth of struct `name` (1 for a struct of plain fields), or
+/// `None` if it contains itself through any chain of structs, lists, tuples.
+fn struct_depth(
+    name: &str,
+    structs: &HashMap<String, StructInfo>,
+    memo: &mut HashMap<String, Option<usize>>,
+    visiting: &mut HashSet<String>,
+) -> Option<usize> {
+    if let Some(d) = memo.get(name) {
+        return *d;
+    }
+    if !visiting.insert(name.to_string()) {
+        return None; // back on a struct still being measured: a cycle
+    }
+    let mut depth = Some(1);
+    if let Some(info) = structs.get(name) {
+        for (_, t) in &info.fields {
+            match type_depth(t, structs, memo, visiting) {
+                Some(d) => depth = depth.map(|cur| cur.max(d + 1)),
+                None => {
+                    depth = None;
+                    break;
+                }
+            }
+        }
+    }
+    visiting.remove(name);
+    memo.insert(name.to_string(), depth);
+    depth
+}
+
+fn type_depth(
+    ty: &Type,
+    structs: &HashMap<String, StructInfo>,
+    memo: &mut HashMap<String, Option<usize>>,
+    visiting: &mut HashSet<String>,
+) -> Option<usize> {
+    match ty {
+        Type::List(t) => Some(type_depth(t, structs, memo, visiting)? + 1),
+        Type::Tuple(ts) => {
+            let mut max = 0;
+            for t in ts {
+                max = max.max(type_depth(t, structs, memo, visiting)?);
+            }
+            Some(max + 1)
+        }
+        Type::Struct(n) => struct_depth(n, structs, memo, visiting),
+        _ => Some(0),
     }
 }
 

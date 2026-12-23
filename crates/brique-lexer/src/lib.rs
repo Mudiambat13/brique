@@ -6,7 +6,7 @@ use brique_diagnostics::{Diagnostic, Span};
 /// Words reserved by the language design but not implemented in this version.
 /// Reserving them now keeps programs written today valid tomorrow.
 pub const RESERVED: &[&str] = &[
-    "const", "struct", "trait", "impl", "enum", "match", "import", "async", "await",
+    "const", "trait", "impl", "enum", "match", "import", "async", "await",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -21,6 +21,7 @@ pub enum TokenKind {
     While,
     For,
     In,
+    Struct,
     DotDot,
     Loop,
     Break,
@@ -80,6 +81,7 @@ impl TokenKind {
             TokenKind::Arrow => "`->`".into(),
             TokenKind::While => "`while`".into(),
             TokenKind::For => "`for`".into(),
+            TokenKind::Struct => "`struct`".into(),
             TokenKind::In => "`in`".into(),
             TokenKind::DotDot => "`..`".into(),
             TokenKind::Loop => "`loop`".into(),
@@ -252,6 +254,7 @@ impl Lexer<'_> {
             "return" => TokenKind::Return,
             "while" => TokenKind::While,
             "for" => TokenKind::For,
+            "struct" => TokenKind::Struct,
             "in" => TokenKind::In,
             "loop" => TokenKind::Loop,
             "break" => TokenKind::Break,
@@ -527,8 +530,8 @@ mod tests {
 
     #[test]
     fn reserved_words() {
-        let k = kinds("struct impl");
-        assert_eq!(k[0], TokenKind::Reserved("struct".into()));
+        let k = kinds("trait impl");
+        assert_eq!(k[0], TokenKind::Reserved("trait".into()));
         assert_eq!(k[1], TokenKind::Reserved("impl".into()));
     }
 

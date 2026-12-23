@@ -1,0 +1,24 @@
+Point { x: 3, y: 4 }
+12
+7
+Point { x: 0, y: 0 }
+Point { x: 8, y: 9 }
+Point { x: 100, y: 6 }
+Point { x: 1, y: 2 }
+Point { x: 11, y: 2 }
+Point { x: 1, y: 2 }
+Person { name: "Ann \"A\"", age: 30, home: Point { x: 1, y: 2 }, tags: [] }
+Anne
+31
+6
+[]
+Person { name: "Anne", age: 31, home: Point { x: 5, y: 6 }, tags: [] }
+true
+true
+false
+9
+4
+(Point { x: 7, y: 8 }, "tag")
+7
+ok
+paren literal

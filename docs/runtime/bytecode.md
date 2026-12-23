@@ -1,4 +1,4 @@
-# Bytecode and VM (format version 4)
+# Bytecode and VM (format version 5)
 
 ## `.bbc` container
 
@@ -52,7 +52,16 @@ remaining input are rejected.
 | LIST_LEN | 85 | | list → Int |
 | LIST_PUSH | 86 | u32 slot | v → (appends to the list in that local, in place) |
 | LIST_SET | 87 | u32 slot | i v → (replaces an element of the list in that local) |
+| MAKE_STRUCT | 88 | u32 def, u8 n | v₁ … vₙ → struct (`n` = field count of struct `def`) |
+| FIELD_SET | 89 | u32 slot, u8 k | v → (sets field `k` of the struct in that local, in place) |
 | HALT | FF | | |
+
+Structs are declared in a struct table (name and field names) stored between the
+constant pool and the function table; the VM uses the names only for printing.
+Fields are read with `TUPLE_GET k` (it accepts tuples and structs). Struct values
+are reference-counted and copy-on-write like lists. The verifier checks that every
+`MAKE_STRUCT` names an existing definition with a matching field count and that
+every definition has 1–255 fields.
 
 Lists are reference-counted and copy-on-write: copying a list value (`LOAD_LOCAL`,
 `DUP`, argument passing) is O(1) and the first write to a shared list copies it,

@@ -16,6 +16,14 @@ pub struct Program {
     /// bytecode function table, where `main` is 0, so function `i` of this
     /// vector has index `i + 1`.
     pub functions: Vec<Function>,
+    /// Struct definitions; `StructNew { def }` indexes this vector.
+    pub structs: Vec<StructDef>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructDef {
+    pub name: String,
+    pub fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +57,12 @@ pub enum StmtKind {
     /// `push(xs, v)`: appends to the list held in a mutable local.
     Push {
         slot: u32,
+        value: Expr,
+    },
+    /// `p.f = v`: replaces field `field` of the struct held in a mutable local.
+    SetField {
+        slot: u32,
+        field: u32,
         value: Expr,
     },
     /// `xs[i] = v`: replaces one element of the list held in a mutable local
@@ -99,6 +113,11 @@ pub enum ExprKind {
     Local(u32),
     /// `[a, b]`; the expression's type is `List<T>`.
     List(Vec<Expr>),
+    /// `Name { .. }`: one expression per field, in declaration order.
+    StructNew {
+        def: u32,
+        fields: Vec<Expr>,
+    },
     /// `(a, b)`; two to 255 members.
     Tuple(Vec<Expr>),
     /// `base[index]` on a list; bounds-checked at run time.
@@ -106,7 +125,8 @@ pub enum ExprKind {
         base: Box<Expr>,
         index: Box<Expr>,
     },
-    /// `base.N` on a tuple; `field` is statically in range.
+    /// `base.N` on a tuple, or `base.name` on a struct (by position);
+    /// `field` is statically in range.
     TupleField {
         base: Box<Expr>,
         field: u32,

@@ -709,4 +709,63 @@ if answer == 42 {
                 .contains("may finish without returning")
         );
     }
+
+    #[test]
+    fn structs_end_to_end() {
+        let src = r#"
+            struct V { a: Int, b: String }
+            fn mk(n: Int) -> V { return V { b: "s", a: n }; }
+            var v = mk(1);
+            let w = v;
+            v.a += 41;
+            print(v);
+            print(w);
+            print(v.a == w.a);
+        "#;
+        assert_eq!(
+            run_src(src).unwrap(),
+            "V { a: 42, b: \"s\" }\nV { a: 1, b: \"s\" }\nfalse\n"
+        );
+    }
+
+    #[test]
+    fn struct_declaration_limits_are_compile_errors() {
+        // a long chain of structs is fine up to the depth limit...
+        let chain = |n: usize| {
+            let mut s = String::from("struct S0 { v: Int }\n");
+            for i in 1..n {
+                s += &format!("struct S{i} {{ v: S{} }}\n", i - 1);
+            }
+            s
+        };
+        assert!(run_src(&chain(60)).is_ok());
+        // ...and rejected beyond it, instead of risking deep recursion at run time
+        assert!(run_src(&chain(70))
+            .unwrap_err()
+            .contains("nests types too deeply"));
+        let many: String = (0..1001)
+            .map(|i| format!("struct T{i} {{ v: Int }}\n"))
+            .collect();
+        assert!(run_src(&many).unwrap_err().contains("too many structs"));
+        let wide: String = (0..256).map(|i| format!("f{i}: Int, ")).collect();
+        assert!(run_src(&format!("struct W {{ {wide} }}"))
+            .unwrap_err()
+            .contains("between 1 and 255"));
+        let full: String = (0..255).map(|i| format!("f{i}: Int, ")).collect();
+        let vals: String = (0..255).map(|i| format!("f{i}: {i}, ")).collect();
+        let src = format!("struct W {{ {full} }} let w = W {{ {vals} }}; print(w.f254);");
+        assert_eq!(run_src(&src).unwrap(), "254\n");
+    }
+
+    #[test]
+    fn struct_round_trips_through_bbc() {
+        let file = SourceFile::new("t.bq", "struct P { x: Int } print(P { x: 5 });");
+        let m = compile_verified(&file).unwrap();
+        let bytes = m.module().encode().unwrap();
+        let again =
+            brique_bytecode::verify(brique_bytecode::Module::decode(&bytes).unwrap()).unwrap();
+        let mut out = Vec::new();
+        run(&again, &mut out, Limits::default()).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "P { x: 5 }\n");
+    }
 }

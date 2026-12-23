@@ -1,0 +1,2 @@
+// error: unknown struct `Q`
+let q = Q { x: 1 };

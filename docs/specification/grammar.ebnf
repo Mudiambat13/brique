@@ -1,6 +1,8 @@
 (* BRIQUE 0.4.0-dev grammar. Notation: ISO-style EBNF; {x} zero or more, [x] optional. *)
 
-program        = { function | statement } ;
+program        = { function | struct_decl | statement } ;
+
+struct_decl    = "struct" , identifier , "{" , [ param , { "," , param } , [ "," ] ] , "}" ;
 
 function       = "fn" , identifier , "(" , [ param , { "," , param } , [ "," ] ] , ")" ,
                  [ "->" , type ] , block ;     (* top level only *)
@@ -10,7 +12,7 @@ statement      = let_stmt | assign_stmt | if_stmt | while_stmt | loop_stmt | for
                | "break" , ";" | "continue" , ";"
                | "return" , [ expression ] , ";" | block | expr_stmt ;
 let_stmt       = ( "let" | "var" ) , identifier , [ ":" , type ] , "=" , expression , ";" ;
-assign_stmt    = identifier , [ "[" , expression , "]" ] ,
+assign_stmt    = identifier , [ "[" , expression , "]" | "." , identifier ] ,
                  ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) , expression , ";" ;
 while_stmt     = "while" , expression , block ;
 loop_stmt      = "loop" , block ;
@@ -27,12 +29,14 @@ type           = identifier , [ "<" , type , { "," , type } , ">" ]   (* List<T>
 expression     = binary ;                (* precedence table below *)
 binary         = unary , { binary_op , unary } ;
 unary          = ( "-" | "!" ) , unary | postfix ;
-postfix        = primary , { "[" , expression , "]" | "." , integer } ;
+postfix        = primary , { "[" , expression , "]" | "." , integer | "." , identifier } ;
 primary        = integer | float | string | "true" | "false"
                | identifier
                | identifier , "(" , [ expression , { "," , expression } , [ "," ] ] , ")"
                | "(" , expression , ")"
                | "(" , expression , "," , expression , { "," , expression } , [ "," ] , ")"
+               | identifier , "{" , [ identifier , ":" , expression , { "," , identifier , ":" , expression } , [ "," ] ] , "}"
+                                         (* struct literal; name starts uppercase; not directly in if/while/for headers *)
                | "[" , [ expression , { "," , expression } , [ "," ] ] , "]" ;
 
 (* Binary operators, loosest to tightest; all left-associative:
@@ -53,4 +57,4 @@ escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
 comment        = "//" , { any - newline } | "/*" , { any } , "*/" ;
 
 (* Reserved, not yet usable:
-   const struct trait impl enum match import async await            *)
+   const trait impl enum match import async await            *)

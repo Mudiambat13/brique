@@ -19,6 +19,7 @@ UTF-8. A leading byte-order mark is ignored. Line endings may be `\n` or
 | `Unit` | no value (the type of statements; cannot be bound or printed) |
 | `List<T>` | growable sequence of `T` (`T` is any type except `Unit`) |
 | `(T1, T2, ...)` | tuple of 2 to 255 members of any types except `Unit` |
+| `Name` | a struct declared with `struct Name { ... }` |
 
 There are **no implicit conversions**. `Int` and `String` never mix; `1 + "a"`
 is a compile error.
@@ -56,6 +57,32 @@ print(len(ys));                  // number of elements
 * `print` shows lists as `[1, 2]` and tuples as `(1, "a")`; strings nested in
   a collection are quoted and escaped, a top-level string is printed raw.
 * `len` accepts lists only in this version (not strings).
+
+### Structs
+
+```
+struct Point { x: Int, y: Int }          // top level only; 1 to 255 fields
+
+let p = Point { x: 1, y: 2 };            // every field exactly once, any order
+print(p.x);                              // field access
+var q = p;                               // a copy: structs are values
+q.x = 10;                                // assign a field of a `var` struct
+q.y += 1;                                // compound assignment works on fields
+print(p == q);                           // structural ==, !=
+```
+
+* Struct names start the literal `Name { ... }`; to keep `if x == Name { ... }`
+  unambiguous, a literal is not recognised directly inside the header of
+  `if`, `while` or `for` — wrap it in parentheses there.
+* Field initializers are evaluated in *declaration* order, not the order
+  written in the literal.
+* `p.f = v` needs `p` to be a plain `var` struct variable; `a.b.c = v` (nested
+  field assignment) is not supported yet.
+* Structs cannot contain themselves, directly or through other structs, lists
+  or tuples (no recursive types yet), and a field type may nest at most 64
+  levels; a program may declare at most 1000 structs. Struct names cannot reuse
+  built-in type names.
+* `print` shows `Point { x: 1, y: 2 }`; strings inside are quoted.
 
 ### Float semantics
 
@@ -163,6 +190,7 @@ Operators and typing:
 | `== !=` | two equal types (any type except `Unit`) | `Bool` |
 | `xs[i]` | `List<T>`, `Int` | `T` |
 | `t.N` | tuple | type of member `N` |
+| `p.name` | struct | type of the field |
 | `&& \|\|` | `Bool`,`Bool` | `Bool`, short-circuit |
 | unary `-` | `Int` or `Float` | same type |
 | `!` | `Bool` | `Bool` |

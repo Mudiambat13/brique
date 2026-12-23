@@ -56,6 +56,8 @@ pub mod opcode {
     pub const LIST_LEN: u8 = 0x85;
     pub const LIST_PUSH: u8 = 0x86;
     pub const LIST_SET: u8 = 0x87;
+    pub const MAKE_STRUCT: u8 = 0x88;
+    pub const FIELD_SET: u8 = 0x89;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -142,6 +144,12 @@ pub enum Op {
     /// Pops a value and an index (value on top) and replaces that element of
     /// the list stored in local `n` (in place; out of range is a runtime error).
     ListSet(u32),
+    /// Pops `n` field values (the last field on top) and pushes a value of
+    /// struct definition `def`; `n` must equal the definition's field count.
+    MakeStruct(u32, u8),
+    /// Pops a value and stores it into field `k` of the struct held in local
+    /// `slot` (in place).
+    FieldSet(u32, u8),
     Halt,
 }
 
@@ -187,6 +195,7 @@ impl Op {
             | Op::ListSet(_)
             | Op::Call(_) => 5,
             Op::MakeTuple(_) | Op::TupleGet(_) => 2,
+            Op::MakeStruct(..) | Op::FieldSet(..) => 6,
             _ => 1,
         }
     }
@@ -227,6 +236,16 @@ impl Op {
             Op::TupleGet(n) => {
                 out.push(TUPLE_GET);
                 out.push(n);
+            }
+            Op::MakeStruct(def, n) => {
+                out.push(MAKE_STRUCT);
+                out.extend_from_slice(&def.to_le_bytes());
+                out.push(n);
+            }
+            Op::FieldSet(slot, k) => {
+                out.push(FIELD_SET);
+                out.extend_from_slice(&slot.to_le_bytes());
+                out.push(k);
             }
             Op::NewList => simple(out, NEW_LIST),
             Op::ListAppend => simple(out, LIST_APPEND),
@@ -297,6 +316,14 @@ impl Op {
             LIST_SET => Op::ListSet(u32_at(code, pc + 1)?),
             MAKE_TUPLE => Op::MakeTuple(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
             TUPLE_GET => Op::TupleGet(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
+            MAKE_STRUCT => Op::MakeStruct(
+                u32_at(code, pc + 1)?,
+                *code.get(pc + 5).ok_or(DecodeOpError::Truncated)?,
+            ),
+            FIELD_SET => Op::FieldSet(
+                u32_at(code, pc + 1)?,
+                *code.get(pc + 5).ok_or(DecodeOpError::Truncated)?,
+            ),
             NEW_LIST => Op::NewList,
             LIST_APPEND => Op::ListAppend,
             LIST_GET => Op::ListGet,
@@ -360,7 +387,8 @@ impl Op {
             Op::StoreLocal(_) | Op::Pop | Op::Print | Op::Return | Op::ListPush(_) => (1, 0),
             Op::ListSet(_) => (2, 0),
             Op::ListAppend | Op::ListGet => (2, 1),
-            Op::MakeTuple(n) => (*n as u32, 1),
+            Op::MakeTuple(n) | Op::MakeStruct(_, n) => (*n as u32, 1),
+            Op::FieldSet(..) => (1, 0),
             Op::TupleGet(_) | Op::ListLen => (1, 1),
             Op::Dup => (1, 2),
             Op::Add
@@ -473,6 +501,8 @@ mod tests {
             Op::ListLen,
             Op::ListPush(4),
             Op::ListSet(5),
+            Op::MakeStruct(7, 3),
+            Op::FieldSet(2, 1),
             Op::LoadLocal(3),
             Op::StoreLocal(9),
             Op::Dup,

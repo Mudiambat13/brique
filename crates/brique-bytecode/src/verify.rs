@@ -69,6 +69,15 @@ pub fn verify(module: Module) -> Result<VerifiedModule, VerifyError> {
     if entry.arity != 0 {
         return Err(module_err("the entry function must take no parameters"));
     }
+    for d in &module.structs {
+        if d.fields.is_empty() || d.fields.len() > crate::MAX_FIELDS {
+            return Err(module_err(format!(
+                "struct `{}` must have between 1 and {} fields",
+                d.name,
+                crate::MAX_FIELDS
+            )));
+        }
+    }
     for f in &module.functions {
         verify_function(&module, f).map_err(|(offset, message)| VerifyError {
             function: Some(f.name.clone()),
@@ -124,6 +133,19 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                 if i >= f.local_count =>
             {
                 return Err((Some(pc), format!("local index {i} out of range")));
+            }
+            Op::MakeStruct(def, n) => match module.structs.get(def as usize) {
+                Some(d) if d.fields.len() == n as usize && n > 0 => {}
+                Some(_) => {
+                    return Err((
+                        Some(pc),
+                        format!("struct {def}: field count does not match"),
+                    ));
+                }
+                None => return Err((Some(pc), format!("struct index {def} out of range"))),
+            },
+            Op::FieldSet(slot, _) if slot >= f.local_count => {
+                return Err((Some(pc), format!("local index {slot} out of range")));
             }
             Op::MakeTuple(n) if n < 2 => {
                 return Err((
@@ -214,6 +236,7 @@ mod tests {
     fn module_with(code: Vec<u8>, locals: u32, consts: Vec<Const>) -> Module {
         Module {
             constants: consts,
+            structs: vec![],
             functions: vec![Function {
                 name: "main".into(),
                 arity: 0,
@@ -323,6 +346,41 @@ mod tests {
     }
 
     #[test]
+    fn struct_ops_are_checked_against_the_struct_table() {
+        use crate::StructDef;
+        let def = |n: usize| StructDef {
+            name: "P".into(),
+            fields: (0..n).map(|i| format!("f{i}")).collect(),
+        };
+        let with = |ops: &[Op], structs: Vec<StructDef>| {
+            let mut m = module_with(build(ops), 1, vec![]);
+            m.structs = structs;
+            m
+        };
+        let good = [
+            Op::PushInt(1),
+            Op::PushInt(2),
+            Op::MakeStruct(0, 2),
+            Op::StoreLocal(0),
+            Op::PushInt(5),
+            Op::FieldSet(0, 1),
+            Op::LoadLocal(0),
+            Op::TupleGet(0),
+            Op::Pop,
+            Op::Halt,
+        ];
+        assert!(verify(with(&good, vec![def(2)])).is_ok());
+        let bad = [Op::PushInt(1), Op::MakeStruct(0, 1), Op::Halt];
+        assert!(err(with(&bad, vec![def(2)])).contains("field count"));
+        assert!(err(with(&bad, vec![])).contains("struct index 0 out of range"));
+        let bad = [Op::PushInt(1), Op::FieldSet(4, 0), Op::Halt];
+        assert!(err(with(&bad, vec![def(1)])).contains("local index 4"));
+        let ok = [Op::Halt];
+        assert!(err(with(&ok, vec![def(0)])).contains("between 1 and 255"));
+        assert!(err(with(&ok, vec![def(256)])).contains("between 1 and 255"));
+    }
+
+    #[test]
     fn rejects_jump_into_operand_bytes_and_out_of_range() {
         // PUSH_INT occupies offsets 0..9; offset 3 is inside its operand.
         let code = build(&[Op::PushInt(0), Op::Jump(3), Op::Halt]);
@@ -403,6 +461,7 @@ mod tests {
         };
         Module {
             constants: vec![],
+            structs: vec![],
             functions: vec![
                 Function {
                     name: "main".into(),

@@ -1,0 +1,4 @@
+// error: cannot assign to a field of immutable variable `p`
+struct P { x: Int }
+let p = P { x: 1 };
+p.x = 2;
