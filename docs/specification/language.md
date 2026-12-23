@@ -19,7 +19,7 @@ UTF-8. A leading byte-order mark is ignored. Line endings may be `\n` or
 | `Unit` | no value (the type of statements; cannot be bound or printed) |
 | `List<T>` | growable sequence of `T` (`T` is any type except `Unit`) |
 | `(T1, T2, ...)` | tuple of 2 to 255 members of any types except `Unit` |
-| `Name` | a struct declared with `struct Name { ... }` |
+| `Name` | a struct declared with `struct Name { ... }` or an enum declared with `enum Name { ... }` |
 
 There are **no implicit conversions**. `Int` and `String` never mix; `1 + "a"`
 is a compile error.
@@ -83,6 +83,38 @@ print(p == q);                           // structural ==, !=
   levels; a program may declare at most 1000 structs. Struct names cannot reuse
   built-in type names.
 * `print` shows `Point { x: 1, y: 2 }`; strings inside are quoted.
+
+### Enums and `match`
+
+```
+enum Shape { Circle(Float), Rect(Float, Float), Empty }   // 1 to 255 variants
+
+let s = Shape::Rect(2.0, 3.0);          // unit variants: Shape::Empty (no parentheses)
+match s {
+    Shape::Circle(r) => { print(r); }   // r is bound to the payload
+    Shape::Rect(w, h) | Shape::Empty => { }   // alternatives cannot bind names
+}                                        // exhaustive: every variant is covered
+```
+
+* A variant carries 0 to 255 values. `print` shows `Shape::Rect(2.0, 3.0)`;
+  `==`/`!=` compare enums structurally.
+* `match value { pattern => { ... } ... }` is a **statement**; arm bodies are
+  blocks (assign to a `var` or `return` to get a value out). The scrutinee is
+  evaluated once, and the first arm whose pattern matches runs.
+* Patterns: `_` (anything), a name (binds the value; immutable), integer,
+  boolean and string literals (integers may be negative; floats are not
+  allowed), tuples `(p1, p2)`, enum variants `E::V` / `E::V(p1, ...)` (patterns
+  nest), and `p1 | p2` alternatives (which must not bind names). Struct patterns
+  do not exist yet; bind the struct to a name and use `.field`.
+* A `match` must be **exhaustive**: every possible value has to be covered, or
+  the program is rejected (`Int`, `String` need a `_`/name arm; `Bool` needs
+  both values; enums need every variant). A function whose arms all `return`
+  therefore needs no return after the `match`. An arm that can never run is
+  not reported yet. For very large matches the checker gives up with an error
+  instead of spending unbounded time.
+* Enums cannot contain themselves (see Structs), so there are no recursive data
+  types yet.
+* `break`/`continue` inside an arm apply to the enclosing loop.
 
 ### Float semantics
 

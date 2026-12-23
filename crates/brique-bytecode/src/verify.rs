@@ -78,6 +78,15 @@ pub fn verify(module: Module) -> Result<VerifiedModule, VerifyError> {
             )));
         }
     }
+    for d in &module.enums {
+        if d.variants.is_empty() || d.variants.len() > crate::MAX_FIELDS {
+            return Err(module_err(format!(
+                "enum `{}` must have between 1 and {} variants",
+                d.name,
+                crate::MAX_FIELDS
+            )));
+        }
+    }
     for f in &module.functions {
         verify_function(&module, f).map_err(|(offset, message)| VerifyError {
             function: Some(f.name.clone()),
@@ -144,6 +153,24 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                 }
                 None => return Err((Some(pc), format!("struct index {def} out of range"))),
             },
+            Op::MakeVariant(def, variant, n) => {
+                let v = module
+                    .enums
+                    .get(def as usize)
+                    .and_then(|d| d.variants.get(variant as usize));
+                match v {
+                    Some(v) if v.arity == n => {}
+                    Some(_) => {
+                        return Err((Some(pc), format!("enum {def}: payload size does not match")));
+                    }
+                    None => {
+                        return Err((
+                            Some(pc),
+                            format!("enum {def} variant {variant} out of range"),
+                        ));
+                    }
+                }
+            }
             Op::FieldSet(slot, _) if slot >= f.local_count => {
                 return Err((Some(pc), format!("local index {slot} out of range")));
             }
@@ -237,6 +264,7 @@ mod tests {
         Module {
             constants: consts,
             structs: vec![],
+            enums: vec![],
             functions: vec![Function {
                 name: "main".into(),
                 arity: 0,
@@ -381,6 +409,51 @@ mod tests {
     }
 
     #[test]
+    fn variant_ops_are_checked_against_the_enum_table() {
+        use crate::{EnumDef, VariantDef};
+        let table = vec![EnumDef {
+            name: "E".into(),
+            variants: vec![
+                VariantDef {
+                    name: "A".into(),
+                    arity: 0,
+                },
+                VariantDef {
+                    name: "B".into(),
+                    arity: 1,
+                },
+            ],
+        }];
+        let with = |ops: &[Op], enums: Vec<EnumDef>| {
+            let mut m = module_with(build(ops), 0, vec![]);
+            m.enums = enums;
+            m
+        };
+        let good = [
+            Op::PushInt(1),
+            Op::MakeVariant(0, 1, 1),
+            Op::IsVariant(1),
+            Op::Pop,
+            Op::MakeVariant(0, 0, 0),
+            Op::TupleGet(0),
+            Op::Pop,
+            Op::Halt,
+        ];
+        assert!(verify(with(&good, table.clone())).is_ok());
+        let bad = [Op::MakeVariant(0, 1, 0), Op::Halt];
+        assert!(err(with(&bad, table.clone())).contains("payload size"));
+        let bad = [Op::MakeVariant(0, 2, 0), Op::Halt];
+        assert!(err(with(&bad, table.clone())).contains("variant 2 out of range"));
+        let bad = [Op::MakeVariant(3, 0, 0), Op::Halt];
+        assert!(err(with(&bad, table)).contains("out of range"));
+        let empty = vec![EnumDef {
+            name: "E".into(),
+            variants: vec![],
+        }];
+        assert!(err(with(&[Op::Halt], empty)).contains("between 1 and 255 variants"));
+    }
+
+    #[test]
     fn rejects_jump_into_operand_bytes_and_out_of_range() {
         // PUSH_INT occupies offsets 0..9; offset 3 is inside its operand.
         let code = build(&[Op::PushInt(0), Op::Jump(3), Op::Halt]);
@@ -462,6 +535,7 @@ mod tests {
         Module {
             constants: vec![],
             structs: vec![],
+            enums: vec![],
             functions: vec![
                 Function {
                     name: "main".into(),

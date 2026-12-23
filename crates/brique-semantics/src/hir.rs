@@ -18,6 +18,15 @@ pub struct Program {
     pub functions: Vec<Function>,
     /// Struct definitions; `StructNew { def }` indexes this vector.
     pub structs: Vec<StructDef>,
+    /// Enum definitions; `EnumNew { def }` indexes this vector.
+    pub enums: Vec<EnumDef>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumDef {
+    pub name: String,
+    /// Variant names with their payload sizes.
+    pub variants: Vec<(String, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -117,6 +126,17 @@ pub enum ExprKind {
     StructNew {
         def: u32,
         fields: Vec<Expr>,
+    },
+    /// `Enum::Variant(..)`: payload expressions in order.
+    EnumNew {
+        def: u32,
+        variant: u32,
+        fields: Vec<Expr>,
+    },
+    /// Is the enum value `base` the variant `variant`? (type `Bool`)
+    IsVariant {
+        base: Box<Expr>,
+        variant: u32,
     },
     /// `(a, b)`; two to 255 members.
     Tuple(Vec<Expr>),

@@ -29,10 +29,13 @@ pub fn parse(source: &str) -> (Program, Vec<Diagnostic>) {
     let mut stmts = Vec::new();
     let mut funcs = Vec::new();
     let mut structs = Vec::new();
+    let mut enums = Vec::new();
     while !p.at(&TokenKind::Eof) && !p.too_many_errors() {
         let before = p.pos;
         let res = if p.at(&TokenKind::Fn) {
             p.fn_decl().map(|f| funcs.push(f))
+        } else if p.at(&TokenKind::Enum) {
+            p.enum_decl().map(|d| enums.push(d))
         } else if p.at(&TokenKind::Struct) {
             p.struct_decl().map(|d| structs.push(d))
         } else {
@@ -54,6 +57,7 @@ pub fn parse(source: &str) -> (Program, Vec<Diagnostic>) {
         Program {
             funcs,
             structs,
+            enums,
             stmts,
         },
         p.diags,
@@ -163,6 +167,8 @@ impl Parser {
                 | TokenKind::Continue
                 | TokenKind::Fn
                 | TokenKind::Struct
+                | TokenKind::Enum
+                | TokenKind::Match
                 | TokenKind::Return => return,
                 _ => {
                     self.advance();
@@ -189,6 +195,25 @@ impl Parser {
 
     // ---- statements -------------------------------------------------------
 
+    /// `fn`/`struct`/`enum` inside a block. Kept out of `stmt` so its stack
+    /// frame (which recurses once per nesting level) stays small.
+    #[inline(never)]
+    fn top_level_only(&mut self) -> PResult<Stmt> {
+        let span = self.cur().span;
+        let (what, kw) = match self.cur().kind {
+            TokenKind::Fn => ("functions", "fn"),
+            TokenKind::Struct => ("structs", "struct"),
+            _ => ("enums", "enum"),
+        };
+        self.err(
+            Diagnostic::error(
+                format!("{what} can only be declared at the top level"),
+                span,
+            )
+            .with_note(format!("move this `{kw}` out of the enclosing block")),
+        )
+    }
+
     fn stmt(&mut self) -> PResult<Stmt> {
         match &self.cur().kind {
             TokenKind::Let | TokenKind::Var => self.let_stmt(),
@@ -196,22 +221,10 @@ impl Parser {
             TokenKind::While => self.while_stmt(),
             TokenKind::Loop => self.loop_stmt(),
             TokenKind::For => self.for_stmt(),
+            TokenKind::Match => self.match_stmt(),
             TokenKind::Break | TokenKind::Continue => self.jump_stmt(),
             TokenKind::Return => self.return_stmt(),
-            TokenKind::Fn => {
-                let span = self.cur().span;
-                self.err(
-                    Diagnostic::error("functions can only be declared at the top level", span)
-                        .with_note("move this `fn` out of the enclosing block"),
-                )
-            }
-            TokenKind::Struct => {
-                let span = self.cur().span;
-                self.err(
-                    Diagnostic::error("structs can only be declared at the top level", span)
-                        .with_note("move this `struct` out of the enclosing block"),
-                )
-            }
+            TokenKind::Fn | TokenKind::Struct | TokenKind::Enum => self.top_level_only(),
             TokenKind::LBrace => {
                 let b = self.block()?;
                 Ok(Stmt {
@@ -821,7 +834,9 @@ impl Parser {
 
     fn ident_atom(&mut self, name: String, span: Span) -> PResult<Expr> {
         self.advance();
-        if self.at(&TokenKind::LParen) {
+        if self.at(&TokenKind::ColonColon) {
+            self.variant_expr(Ident { name, span })
+        } else if self.at(&TokenKind::LParen) {
             self.call(Ident { name, span })
         } else if self.at(&TokenKind::LBrace)
             && !self.no_struct
@@ -898,6 +913,242 @@ impl Parser {
         let r = self.expr();
         self.no_struct = saved;
         r
+    }
+
+    fn variant_expr(&mut self, enum_name: Ident) -> PResult<Expr> {
+        self.advance(); // `::`
+        let variant = self.ident("as the variant name after `::`")?;
+        let mut args = Vec::new();
+        let mut end = variant.span;
+        if self.at(&TokenKind::LParen) {
+            self.advance();
+            while !self.at(&TokenKind::RParen) {
+                args.push(self.nested_expr()?);
+                if self.at(&TokenKind::Comma) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            end = self
+                .expect(TokenKind::RParen, " to close the variant payload")?
+                .span;
+        }
+        Ok(Expr {
+            span: enum_name.span.merge(end),
+            kind: ExprKind::Variant {
+                path: Box::new(VariantPath { enum_name, variant }),
+                args,
+            },
+        })
+    }
+
+    fn enum_decl(&mut self) -> PResult<EnumDecl> {
+        let start = self.advance().span.start; // `enum`
+        let name = self.ident("as the enum name")?;
+        self.expect(TokenKind::LBrace, " after the enum name")?;
+        let mut variants = Vec::new();
+        while !self.at(&TokenKind::RBrace) {
+            let vname = self.ident("as a variant name")?;
+            let mut payload = Vec::new();
+            if self.at(&TokenKind::LParen) {
+                self.advance();
+                while !self.at(&TokenKind::RParen) {
+                    payload.push(self.type_ref()?);
+                    if self.at(&TokenKind::Comma) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RParen, " to close the variant payload")?;
+            }
+            variants.push(VariantDecl {
+                name: vname,
+                payload,
+            });
+            if self.at(&TokenKind::Comma) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.expect(TokenKind::RBrace, " to close the enum")?;
+        Ok(EnumDecl {
+            name,
+            variants,
+            span: Span::new(start, self.prev_end()),
+        })
+    }
+
+    fn match_stmt(&mut self) -> PResult<Stmt> {
+        let start = self.advance().span.start; // `match`
+        self.enter()?;
+        let scrutinee = self.header_expr()?;
+        self.expect(TokenKind::LBrace, " to start the match arms")?;
+        let mut arms = Vec::new();
+        while !self.at(&TokenKind::RBrace) {
+            if self.at(&TokenKind::Eof) {
+                let span = self.cur().span;
+                return self.err(Diagnostic::error(
+                    "expected `}` to close this match, found end of file",
+                    span,
+                ));
+            }
+            let arm_start = self.cur().span.start;
+            let mut pats = vec![self.pattern()?];
+            while self.at(&TokenKind::Pipe) {
+                self.advance();
+                pats.push(self.pattern()?);
+            }
+            self.expect(TokenKind::FatArrow, " after the pattern")?;
+            if !self.at(&TokenKind::LBrace) {
+                let span = self.cur().span;
+                return self.err(
+                    Diagnostic::error(
+                        format!(
+                            "expected `{{` to start the match arm body, found {}",
+                            self.cur().kind.describe()
+                        ),
+                        span,
+                    )
+                    .with_note("match arms are blocks: `pattern => { ... }`"),
+                );
+            }
+            let body = self.block()?;
+            if self.at(&TokenKind::Comma) {
+                self.advance();
+            }
+            arms.push(MatchArm {
+                pats,
+                span: Span::new(arm_start, self.prev_end()),
+                body,
+            });
+        }
+        self.advance(); // `}`
+        self.leave();
+        Ok(Stmt {
+            span: Span::new(start, self.prev_end()),
+            kind: StmtKind::Match { scrutinee, arms },
+        })
+    }
+
+    fn pattern(&mut self) -> PResult<Pattern> {
+        self.enter()?;
+        let r = self.pattern_inner();
+        self.leave();
+        r
+    }
+
+    fn pattern_inner(&mut self) -> PResult<Pattern> {
+        let tok = self.cur().clone();
+        let simple = |kind: PatKind, span: Span| Ok(Pattern { kind, span });
+        match tok.kind {
+            TokenKind::Ident(name) => {
+                self.advance();
+                if self.at(&TokenKind::ColonColon) {
+                    self.advance();
+                    let variant = self.ident("as the variant name after `::`")?;
+                    let mut args = Vec::new();
+                    let mut end = variant.span;
+                    if self.at(&TokenKind::LParen) {
+                        self.advance();
+                        while !self.at(&TokenKind::RParen) {
+                            args.push(self.pattern()?);
+                            if self.at(&TokenKind::Comma) {
+                                self.advance();
+                            } else {
+                                break;
+                            }
+                        }
+                        end = self
+                            .expect(TokenKind::RParen, " to close the variant pattern")?
+                            .span;
+                    }
+                    let span = tok.span.merge(end);
+                    return simple(
+                        PatKind::Variant {
+                            path: Box::new(VariantPath {
+                                enum_name: Ident {
+                                    name,
+                                    span: tok.span,
+                                },
+                                variant,
+                            }),
+                            args,
+                        },
+                        span,
+                    );
+                }
+                if name == "_" {
+                    simple(PatKind::Wild, tok.span)
+                } else {
+                    simple(PatKind::Bind(name), tok.span)
+                }
+            }
+            TokenKind::Int(n) => {
+                self.advance();
+                simple(PatKind::Int(n), tok.span)
+            }
+            TokenKind::Minus => {
+                self.advance();
+                let next = self.cur().clone();
+                let TokenKind::Int(n) = next.kind else {
+                    return self.err(Diagnostic::error(
+                        "expected an integer literal after `-` in a pattern",
+                        next.span,
+                    ));
+                };
+                self.advance();
+                simple(PatKind::Int(n.wrapping_neg()), tok.span.merge(next.span))
+            }
+            TokenKind::True | TokenKind::False => {
+                self.advance();
+                simple(PatKind::Bool(tok.kind == TokenKind::True), tok.span)
+            }
+            TokenKind::Str(s) => {
+                self.advance();
+                simple(PatKind::Str(s), tok.span)
+            }
+            TokenKind::Float(_) => self.err(
+                Diagnostic::error(
+                    "floating-point literals cannot be used as patterns",
+                    tok.span,
+                )
+                .with_note("compare floats with `==` in an `if` instead"),
+            ),
+            TokenKind::LParen => {
+                self.advance();
+                let mut elems = Vec::new();
+                let mut trailing = false;
+                while !self.at(&TokenKind::RParen) {
+                    elems.push(self.pattern()?);
+                    trailing = false;
+                    if self.at(&TokenKind::Comma) {
+                        self.advance();
+                        trailing = true;
+                    } else {
+                        break;
+                    }
+                }
+                let close = self.expect(TokenKind::RParen, " to close this pattern")?;
+                let span = tok.span.merge(close.span);
+                if elems.len() == 1 && !trailing {
+                    return Ok(elems.remove(0)); // plain grouping
+                }
+                if elems.len() < 2 {
+                    return self.err(Diagnostic::error(
+                        "a tuple pattern needs at least two elements",
+                        span,
+                    ));
+                }
+                simple(PatKind::Tuple(elems), span)
+            }
+            other => self.err(Diagnostic::error(
+                format!("expected a pattern, found {}", other.describe()),
+                tok.span,
+            )),
+        }
     }
 
     fn struct_decl(&mut self) -> PResult<StructDecl> {
@@ -1001,6 +1252,15 @@ mod tests {
             ExprKind::Index { base, index } => format!("{}[{}]", sexp(base), sexp(index)),
             ExprKind::TupleField { base, field } => format!("{}.{field}", sexp(base)),
             ExprKind::Field { base, name } => format!("{}.{}", sexp(base), name.name),
+            ExprKind::Variant { path, args } => {
+                let xs: Vec<String> = args.iter().map(sexp).collect();
+                format!(
+                    "{}::{}({})",
+                    path.enum_name.name,
+                    path.variant.name,
+                    xs.join(", ")
+                )
+            }
             ExprKind::StructLit { name, fields } => {
                 let fs: Vec<String> = fields
                     .iter()
@@ -1117,8 +1377,8 @@ mod tests {
 
     #[test]
     fn reserved_words_get_a_clear_error() {
-        let e = errs("match x { }");
-        assert!(e[0].contains("`match` is reserved"), "{e:?}");
+        let e = errs("import x;");
+        assert!(e[0].contains("`import` is reserved"), "{e:?}");
         let e = errs("let x = trait;");
         assert!(e[0].contains("`trait` is reserved"), "{e:?}");
     }
@@ -1499,5 +1759,77 @@ mod tests {
         assert!(errs("let p = P { x 1 };")[0].contains("expected `:`"));
         assert!(errs("let p = P { x: 1;")[0].contains("expected `}`"));
         assert!(errs("p.;")[0].contains("field name or tuple field number"));
+    }
+
+    #[test]
+    fn enum_declarations_and_variant_expressions() {
+        let p = ok("enum Shape { Circle(Float), Rect(Float, Float), Empty, }");
+        assert_eq!(p.enums.len(), 1);
+        let v = &p.enums[0].variants;
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0].payload.len(), 1);
+        assert_eq!(v[1].payload.len(), 2);
+        assert!(v[2].payload.is_empty());
+        assert_eq!(expr_of("Shape::Empty"), "Shape::Empty()");
+        assert_eq!(expr_of("Shape::Rect(1.0, 2.0)"), "Shape::Rect(1.0, 2.0)");
+        assert_eq!(expr_of("Shape::Circle(f(x))"), "Shape::Circle(f(x))");
+        assert!(errs("enum { A }")[0].contains("enum name"));
+        assert!(errs("enum E { A(Int }")[0].contains("expected `)`"));
+        assert!(errs("{ enum E { A } }")[0].contains("top level"));
+        assert!(errs("let x = E::;")[0].contains("variant name"));
+    }
+
+    fn arms_of(src: &str) -> Vec<MatchArm> {
+        match ok(src).stmts.remove(0).kind {
+            StmtKind::Match { arms, .. } => arms,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn match_statements_and_patterns() {
+        let arms = arms_of(
+            "match s { Shape::Circle(r) => { } Shape::Rect(w, _) | Shape::Empty => { }, \
+             (1, -2) => { } \"a\" => { } true => { } _ => { } x => { } }",
+        );
+        assert_eq!(arms.len(), 7);
+        assert!(matches!(&arms[0].pats[0].kind, PatKind::Variant { args, .. } if args.len() == 1));
+        assert_eq!(arms[1].pats.len(), 2);
+        assert!(matches!(&arms[2].pats[0].kind, PatKind::Tuple(t) if t.len() == 2));
+        assert!(
+            matches!(&arms[2].pats[0].kind, PatKind::Tuple(t) if t[1].kind == PatKind::Int(-2))
+        );
+        assert!(matches!(&arms[3].pats[0].kind, PatKind::Str(s) if s == "a"));
+        assert!(matches!(&arms[4].pats[0].kind, PatKind::Bool(true)));
+        assert!(matches!(&arms[5].pats[0].kind, PatKind::Wild));
+        assert!(matches!(&arms[6].pats[0].kind, PatKind::Bind(n) if n == "x"));
+        // the scrutinee is not parsed as a struct literal
+        assert_eq!(arms_of("match Red { _ => { } }").len(), 1);
+        assert_eq!(arms_of("match (P { x: 1 }).x { _ => { } }").len(), 1);
+        assert_eq!(arms_of("match x { }").len(), 0);
+        // grouping parentheses
+        assert!(matches!(
+            &arms_of("match x { (a) => { } }")[0].pats[0].kind,
+            PatKind::Bind(_)
+        ));
+    }
+
+    #[test]
+    fn match_syntax_errors() {
+        assert!(errs("match x { 1 => print(1); }")[0].contains("to start the match arm body"));
+        assert!(errs("match x { 1.5 => { } }")[0].contains("floating-point"));
+        assert!(errs("match x { 1 { } }")[0].contains("expected `=>`"));
+        assert!(errs("match x { (1,) => { } }")[0].contains("at least two"));
+        assert!(errs("match x { => { } }")[0].contains("expected a pattern"));
+        assert!(errs("match x { 1 => { }")[0].contains("end of file"));
+        assert!(errs("match x { - a => { } }")[0].contains("integer literal after `-`"));
+        let deep = format!(
+            "match x {{ {}1{} => {{ }} }}",
+            "(".repeat(5000),
+            ", 2)".repeat(5000)
+        );
+        assert!(errs(&deep)[0].contains("nested too deeply"));
+        let deep = "match x { _ => { match x { _ => { ".repeat(3000);
+        assert!(errs(&deep)[0].contains("nested too deeply"));
     }
 }

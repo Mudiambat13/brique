@@ -1,0 +1,2 @@
+// error: unknown enum `Q`
+let e = Q::A;

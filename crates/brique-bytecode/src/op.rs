@@ -58,6 +58,8 @@ pub mod opcode {
     pub const LIST_SET: u8 = 0x87;
     pub const MAKE_STRUCT: u8 = 0x88;
     pub const FIELD_SET: u8 = 0x89;
+    pub const MAKE_VARIANT: u8 = 0x8A;
+    pub const IS_VARIANT: u8 = 0x8B;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -150,6 +152,11 @@ pub enum Op {
     /// Pops a value and stores it into field `k` of the struct held in local
     /// `slot` (in place).
     FieldSet(u32, u8),
+    /// Pops `n` payload values (last on top) and pushes variant `variant` of
+    /// enum `def`; `n` must equal that variant's arity.
+    MakeVariant(u32, u8, u8),
+    /// Pops an enum value and pushes whether it is variant `n`.
+    IsVariant(u8),
     Halt,
 }
 
@@ -196,6 +203,8 @@ impl Op {
             | Op::Call(_) => 5,
             Op::MakeTuple(_) | Op::TupleGet(_) => 2,
             Op::MakeStruct(..) | Op::FieldSet(..) => 6,
+            Op::MakeVariant(..) => 7,
+            Op::IsVariant(_) => 2,
             _ => 1,
         }
     }
@@ -246,6 +255,16 @@ impl Op {
                 out.push(FIELD_SET);
                 out.extend_from_slice(&slot.to_le_bytes());
                 out.push(k);
+            }
+            Op::MakeVariant(def, variant, n) => {
+                out.push(MAKE_VARIANT);
+                out.extend_from_slice(&def.to_le_bytes());
+                out.push(variant);
+                out.push(n);
+            }
+            Op::IsVariant(v) => {
+                out.push(IS_VARIANT);
+                out.push(v);
             }
             Op::NewList => simple(out, NEW_LIST),
             Op::ListAppend => simple(out, LIST_APPEND),
@@ -324,6 +343,12 @@ impl Op {
                 u32_at(code, pc + 1)?,
                 *code.get(pc + 5).ok_or(DecodeOpError::Truncated)?,
             ),
+            MAKE_VARIANT => Op::MakeVariant(
+                u32_at(code, pc + 1)?,
+                *code.get(pc + 5).ok_or(DecodeOpError::Truncated)?,
+                *code.get(pc + 6).ok_or(DecodeOpError::Truncated)?,
+            ),
+            IS_VARIANT => Op::IsVariant(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
             NEW_LIST => Op::NewList,
             LIST_APPEND => Op::ListAppend,
             LIST_GET => Op::ListGet,
@@ -389,6 +414,8 @@ impl Op {
             Op::ListAppend | Op::ListGet => (2, 1),
             Op::MakeTuple(n) | Op::MakeStruct(_, n) => (*n as u32, 1),
             Op::FieldSet(..) => (1, 0),
+            Op::MakeVariant(_, _, n) => (*n as u32, 1),
+            Op::IsVariant(_) => (1, 1),
             Op::TupleGet(_) | Op::ListLen => (1, 1),
             Op::Dup => (1, 2),
             Op::Add
@@ -502,6 +529,8 @@ mod tests {
             Op::ListPush(4),
             Op::ListSet(5),
             Op::MakeStruct(7, 3),
+            Op::MakeVariant(9, 2, 4),
+            Op::IsVariant(1),
             Op::FieldSet(2, 1),
             Op::LoadLocal(3),
             Op::StoreLocal(9),

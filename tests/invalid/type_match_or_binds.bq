@@ -1,0 +1,2 @@
+// error: an alternative pattern cannot bind variables
+match (1, 2) { (a, 1) | (a, 2) => { } _ => { } }

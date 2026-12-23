@@ -1,4 +1,4 @@
-# Bytecode and VM (format version 5)
+# Bytecode and VM (format version 6)
 
 ## `.bbc` container
 
@@ -54,7 +54,15 @@ remaining input are rejected.
 | LIST_SET | 87 | u32 slot | i v → (replaces an element of the list in that local) |
 | MAKE_STRUCT | 88 | u32 def, u8 n | v₁ … vₙ → struct (`n` = field count of struct `def`) |
 | FIELD_SET | 89 | u32 slot, u8 k | v → (sets field `k` of the struct in that local, in place) |
+| MAKE_VARIANT | 8A | u32 enum, u8 variant, u8 n | v₁ … vₙ → enum value (`n` = payload size of that variant) |
+| IS_VARIANT | 8B | u8 variant | enum → Bool |
 | HALT | FF | | |
+
+Enums have a table like structs (name, and variants with payload sizes), placed
+between the struct table and the function table. Payload values are read with
+`TUPLE_GET k`. The verifier checks every `MAKE_VARIANT` against the table. `match`
+has no instructions of its own: the checker lowers it to `IS_VARIANT`, `EQ` and
+jumps.
 
 Structs are declared in a struct table (name and field names) stored between the
 constant pool and the function table; the VM uses the names only for printing.

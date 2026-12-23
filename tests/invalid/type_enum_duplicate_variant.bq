@@ -1,0 +1,2 @@
+// error: variant `A` is declared more than once
+enum E { A, A }

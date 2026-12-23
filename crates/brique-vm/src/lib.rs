@@ -15,7 +15,7 @@ use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
 
-use brique_bytecode::{Const, Function, Module, Op, StructDef, VerifiedModule};
+use brique_bytecode::{Const, EnumDef, Function, Module, Op, StructDef, VerifiedModule};
 
 /// Resource limits applied to every run.
 #[derive(Debug, Clone, Copy)]
@@ -98,6 +98,15 @@ enum Value {
     /// A user struct: definition index and field values in declaration order.
     /// Copy-on-write like lists, so structs behave as values.
     Struct(Rc<StructVal>),
+    /// An enum value: definition, variant index and payload.
+    Enum(Rc<EnumVal>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumVal {
+    def: u32,
+    variant: u8,
+    fields: Vec<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,15 +115,16 @@ pub struct StructVal {
     fields: Vec<Value>,
 }
 
+/// The module's type tables, needed to print values.
+struct Defs<'a> {
+    structs: &'a [StructDef],
+    enums: &'a [EnumDef],
+}
+
 /// Write `v` the way `print` shows it. Top-level strings are raw; strings
 /// inside lists and tuples are quoted. Recursion depth is bounded by the
 /// static nesting depth of the value's type.
-fn write_value<W: Write>(
-    out: &mut W,
-    defs: &[StructDef],
-    v: &Value,
-    nested: bool,
-) -> std::io::Result<()> {
+fn write_value<W: Write>(out: &mut W, defs: &Defs, v: &Value, nested: bool) -> std::io::Result<()> {
     match v {
         Value::Int(n) => write!(out, "{n}"),
         Value::Float(f) => write!(out, "{f:?}"),
@@ -132,9 +142,28 @@ fn write_value<W: Write>(
             }
             out.write_all(b"]")
         }
+        Value::Enum(ev) => {
+            let def = defs.enums.get(ev.def as usize);
+            let name = def.map_or("?", |d| d.name.as_str());
+            let variant = def
+                .and_then(|d| d.variants.get(ev.variant as usize))
+                .map_or("?", |v| v.name.as_str());
+            write!(out, "{name}::{variant}")?;
+            if !ev.fields.is_empty() {
+                out.write_all(b"(")?;
+                for (i, x) in ev.fields.iter().enumerate() {
+                    if i > 0 {
+                        out.write_all(b", ")?;
+                    }
+                    write_value(out, defs, x, true)?;
+                }
+                out.write_all(b")")?;
+            }
+            Ok(())
+        }
         Value::Struct(sv) => {
             // `defs[sv.def]` exists: the verifier checks every MAKE_STRUCT.
-            let def = defs.get(sv.def as usize);
+            let def = defs.structs.get(sv.def as usize);
             write!(out, "{}", def.map_or("?", |d| d.name.as_str()))?;
             out.write_all(b" { ")?;
             for (i, x) in sv.fields.iter().enumerate() {
@@ -369,8 +398,16 @@ impl Frame<'_> {
                 }
                 Op::Print => {
                     let v = self.pop(at)?;
-                    let res = write_value(out, &module.structs, &v, false)
-                        .and_then(|()| out.write_all(b"\n"));
+                    let res = write_value(
+                        out,
+                        &Defs {
+                            structs: &module.structs,
+                            enums: &module.enums,
+                        },
+                        &v,
+                        false,
+                    )
+                    .and_then(|()| out.write_all(b"\n"));
                     if let Err(e) = res {
                         return Err(self.fail(
                             at,
@@ -469,6 +506,7 @@ impl Frame<'_> {
                     let v = match self.pop(at)? {
                         Value::Tuple(t) => t.get(k as usize).cloned(),
                         Value::Struct(s) => s.fields.get(k as usize).cloned(),
+                        Value::Enum(e) => e.fields.get(k as usize).cloned(),
                         _ => return Err(self.mismatch(at, "expected a Tuple or struct operand")),
                     };
                     let Some(v) = v else {
@@ -484,6 +522,24 @@ impl Frame<'_> {
                     let fields: Vec<Value> = self.stack.drain(split..).collect();
                     self.stack
                         .push(Value::Struct(Rc::new(StructVal { def, fields })));
+                }
+                Op::MakeVariant(def, variant, n) => {
+                    let n = n as usize;
+                    let Some(split) = self.stack.len().checked_sub(n) else {
+                        return Err(self.mismatch(at, "operand stack underflow"));
+                    };
+                    let fields: Vec<Value> = self.stack.drain(split..).collect();
+                    self.stack.push(Value::Enum(Rc::new(EnumVal {
+                        def,
+                        variant,
+                        fields,
+                    })));
+                }
+                Op::IsVariant(variant) => {
+                    let Value::Enum(e) = self.pop(at)? else {
+                        return Err(self.mismatch(at, "expected an enum operand"));
+                    };
+                    self.stack.push(Value::Bool(e.variant == variant));
                 }
                 Op::FieldSet(slot, k) => {
                     let v = self.pop(at)?;
@@ -650,6 +706,7 @@ mod tests {
         let m = Module {
             constants: consts,
             structs: vec![],
+            enums: vec![],
             functions: vec![Function {
                 name: "main".into(),
                 arity: 0,
@@ -808,6 +865,7 @@ mod tests {
         let m = verify(Module {
             constants: vec![],
             structs: vec![],
+            enums: vec![],
             functions: vec![Function {
                 name: "main".into(),
                 arity: 0,
@@ -831,6 +889,7 @@ mod tests {
         let m = verify(Module {
             constants: vec![],
             structs: vec![],
+            enums: vec![],
             functions: vec![Function {
                 name: "main".into(),
                 arity: 0,
@@ -914,6 +973,7 @@ mod tests {
         verify(Module {
             constants: vec![],
             structs: vec![],
+            enums: vec![],
             functions: vec![
                 mk("main", 0, 0, enc(main)),
                 mk("f", arity, locals, enc(callee)),
@@ -1026,6 +1086,7 @@ mod tests {
         let m = verify(Module {
             constants: vec![],
             structs: vec![],
+            enums: vec![],
             functions: vec![mk("main", 0, 0, main), mk("g", 1, 1, callee)],
         })
         .unwrap();
@@ -1258,6 +1319,7 @@ mod tests {
         let m = Module {
             constants: vec![],
             structs: vec![],
+            enums: vec![],
             functions: vec![Function {
                 name: "main".into(),
                 arity: 0,

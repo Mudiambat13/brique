@@ -8,6 +8,8 @@ pub struct Program {
     pub funcs: Vec<FnDecl>,
     /// Top-level struct declarations, in source order.
     pub structs: Vec<StructDecl>,
+    /// Top-level enum declarations, in source order.
+    pub enums: Vec<EnumDecl>,
     /// Top-level statements: the program's entry code (`main`).
     pub stmts: Vec<Stmt>,
 }
@@ -23,6 +25,59 @@ pub struct StructDecl {
     pub name: Ident,
     pub fields: Vec<Param>,
     pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumDecl {
+    pub name: Ident,
+    pub variants: Vec<VariantDecl>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariantDecl {
+    pub name: Ident,
+    /// Payload types; empty for a unit variant.
+    pub payload: Vec<TypeRef>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchArm {
+    /// Alternatives `p1 | p2`; one entry when there is no `|`.
+    pub pats: Vec<Pattern>,
+    pub body: Block,
+    pub span: Span,
+}
+
+/// `Enum::Variant`, boxed inside nodes to keep them small.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariantPath {
+    pub enum_name: Ident,
+    pub variant: Ident,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pattern {
+    pub kind: PatKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PatKind {
+    /// `_`
+    Wild,
+    /// A name that binds the matched value.
+    Bind(String),
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    /// `(p1, p2, ...)`
+    Tuple(Vec<Pattern>),
+    /// `Enum::Variant` or `Enum::Variant(p1, ...)`
+    Variant {
+        path: Box<VariantPath>,
+        args: Vec<Pattern>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +146,11 @@ pub enum StmtKind {
     Loop {
         body: Block,
     },
+    /// `match scrutinee { pattern => { ... } ... }`
+    Match {
+        scrutinee: Expr,
+        arms: Vec<MatchArm>,
+    },
     /// `for var in iter { }` over a list, or `for var in iter..end { }` over
     /// the integers `iter <= i < end`.
     For {
@@ -141,6 +201,11 @@ pub enum ExprKind {
     Index {
         base: Box<Expr>,
         index: Box<Expr>,
+    },
+    /// `Enum::Variant` or `Enum::Variant(a, b)`
+    Variant {
+        path: Box<VariantPath>,
+        args: Vec<Expr>,
     },
     /// `Name { field: value, ... }`
     StructLit {

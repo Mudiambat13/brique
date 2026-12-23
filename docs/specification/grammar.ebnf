@@ -1,6 +1,9 @@
 (* BRIQUE 0.4.0-dev grammar. Notation: ISO-style EBNF; {x} zero or more, [x] optional. *)
 
-program        = { function | struct_decl | statement } ;
+program        = { function | struct_decl | enum_decl | statement } ;
+
+enum_decl      = "enum" , identifier , "{" , [ variant , { "," , variant } , [ "," ] ] , "}" ;
+variant        = identifier , [ "(" , type , { "," , type } , [ "," ] , ")" ] ;
 
 struct_decl    = "struct" , identifier , "{" , [ param , { "," , param } , [ "," ] ] , "}" ;
 
@@ -9,6 +12,7 @@ function       = "fn" , identifier , "(" , [ param , { "," , param } , [ "," ] ]
 param          = identifier , ":" , type ;
 
 statement      = let_stmt | assign_stmt | if_stmt | while_stmt | loop_stmt | for_stmt
+               | match_stmt
                | "break" , ";" | "continue" , ";"
                | "return" , [ expression ] , ";" | block | expr_stmt ;
 let_stmt       = ( "let" | "var" ) , identifier , [ ":" , type ] , "=" , expression , ";" ;
@@ -16,6 +20,12 @@ assign_stmt    = identifier , [ "[" , expression , "]" | "." , identifier ] ,
                  ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) , expression , ";" ;
 while_stmt     = "while" , expression , block ;
 loop_stmt      = "loop" , block ;
+match_stmt     = "match" , expression , "{" , { arm } , "}" ;     (* >= 1 arm *)
+arm            = pattern , { "|" , pattern } , "=>" , block , [ "," ] ;
+pattern        = "_" | identifier | [ "-" ] integer | "true" | "false" | string
+               | "(" , pattern , "," , pattern , { "," , pattern } , [ "," ] , ")"
+               | identifier , "::" , identifier , [ "(" , [ pattern , { "," , pattern } ] , ")" ]
+               | "(" , pattern , ")" ;
 for_stmt       = "for" , identifier , "in" , expression , [ ".." , expression ] , block ;
 expr_stmt      = expression , ";" ;
 if_stmt        = "if" , expression , block ,
@@ -35,6 +45,7 @@ primary        = integer | float | string | "true" | "false"
                | identifier , "(" , [ expression , { "," , expression } , [ "," ] ] , ")"
                | "(" , expression , ")"
                | "(" , expression , "," , expression , { "," , expression } , [ "," ] , ")"
+               | identifier , "::" , identifier , [ "(" , [ expression , { "," , expression } ] , ")" ]
                | identifier , "{" , [ identifier , ":" , expression , { "," , identifier , ":" , expression } , [ "," ] ] , "}"
                                          (* struct literal; name starts uppercase; not directly in if/while/for headers *)
                | "[" , [ expression , { "," , expression } , [ "," ] ] , "]" ;
@@ -57,4 +68,4 @@ escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
 comment        = "//" , { any - newline } | "/*" , { any } , "*/" ;
 
 (* Reserved, not yet usable:
-   const trait impl enum match import async await            *)
+   const trait impl import async await            *)
