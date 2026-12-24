@@ -29,6 +29,7 @@ pattern        = "_" | identifier | [ "-" ] integer | "true" | "false" | string
                | "(" , pattern , "," , pattern , { "," , pattern } , [ "," ] , ")"
                | identifier , "::" , identifier , [ "(" , [ pattern , { "," , pattern } ] , ")" ]
                | "(" , pattern , ")" ;
+match_expr    = "match" , expression , "{" , { pattern , { "|" , pattern } , "=>" , expression , "," } , "}" ;
 for_stmt       = "for" , identifier , "in" , expression , [ ".." , expression ] , block ;
 expr_stmt      = expression , ";" ;
 if_stmt        = "if" , expression , block ,

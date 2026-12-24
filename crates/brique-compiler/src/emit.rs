@@ -372,6 +372,27 @@ impl Emitter<'_> {
                     self.op(Op::ListAppend);
                 }
             }
+            ExprKind::Block { stmts, result } => {
+                self.stmts(stmts);
+                self.expr(result);
+            }
+            ExprKind::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.expr(cond);
+                let to_else = self.op(Op::JumpIfFalse(0));
+                let base = self.depth;
+                self.expr(then);
+                let to_end = self.op(Op::Jump(0));
+                let else_at = self.code.here();
+                self.code.patch_jump(to_else, else_at);
+                self.depth = base;
+                self.expr(otherwise);
+                let end = self.code.here();
+                self.code.patch_jump(to_end, end);
+            }
             ExprKind::MapLit(pairs) => {
                 self.op(Op::NewMap);
                 for (k, v) in pairs {

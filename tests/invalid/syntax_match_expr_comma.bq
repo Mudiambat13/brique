@@ -1,0 +1,2 @@
+// error: expected `,` or `}` after the match arm
+let x = match 1 { 1 => 10 _ => 20 };

@@ -190,6 +190,22 @@ static WILD: CPat = CPat::Wild;
 
 /// Is there a value that no row of `rows` matches? (Maranget's usefulness of
 /// the all-wildcard vector.) `Err` means the work budget ran out.
+struct Checked {
+    conds: hir::Expr,
+    body: Vec<hir::Stmt>,
+    value: Option<hir::Expr>,
+}
+
+enum ArmBody<'a> {
+    Block(&'a ast::Block),
+    Expr(&'a ast::Expr),
+}
+
+struct ArmView<'a> {
+    pats: &'a [ast::Pattern],
+    body: ArmBody<'a>,
+}
+
 fn wildcard_is_useful(
     rows: &[Vec<&CPat>],
     tys: &[Type],
@@ -828,12 +844,13 @@ impl Checker {
     /// `match` is lowered to an `if`/`else if`/`else` chain over a hidden copy
     /// of the scrutinee; exhaustiveness (checked here) lets the last arm be a
     /// plain `else`.
-    fn match_stmt(
+    fn match_core(
         &mut self,
         scrutinee: &ast::Expr,
-        arms: &[ast::MatchArm],
+        arms: &[ArmView<'_>],
         span: Span,
-    ) -> Option<hir::Stmt> {
+        expected: Option<&Type>,
+    ) -> Option<(hir::Stmt, Vec<Checked>, Option<Type>)> {
         let scrut = self.expr(scrutinee);
         if arms.is_empty() {
             self.error(
@@ -858,10 +875,7 @@ impl Checker {
             span: scrut.span,
         };
 
-        struct Checked {
-            conds: hir::Expr,
-            body: Vec<hir::Stmt>,
-        }
+        let mut result_ty: Option<Type> = expected.cloned();
         let mut good = true;
         let mut checked: Vec<Checked> = Vec::new();
         let mut rows: Vec<CPat> = Vec::new();
@@ -870,7 +884,7 @@ impl Checker {
             let mut alt_conds: Vec<hir::Expr> = Vec::new();
             let mut lets: Vec<hir::Stmt> = Vec::new();
             let mut arm_good = true;
-            for alt in &arm.pats {
+            for alt in arm.pats {
                 let mut binds = Vec::new();
                 let Some(cp) = self.check_pattern(alt, &ty, &mut binds) else {
                     arm_good = false;
@@ -899,7 +913,46 @@ impl Checker {
                 alt_conds.push(and_all(conds, alt.span));
                 rows.push(cp);
             }
-            let body = self.scoped(&arm.body.stmts);
+            let (body, value) = match arm.body {
+                ArmBody::Block(b) => (self.scoped(&b.stmts), None),
+                ArmBody::Expr(e) => {
+                    let v = self.expr_with(e, result_ty.as_ref());
+                    let v = match v {
+                        Some(v) if !v.ty.is_value() => {
+                            self.error(Diagnostic::error(
+                                "a `match` arm cannot produce a value of type `Unit`",
+                                v.span,
+                            ));
+                            None
+                        }
+                        Some(v) => match &result_ty {
+                            None => {
+                                result_ty = Some(v.ty.clone());
+                                Some(v)
+                            }
+                            Some(t) if *t != v.ty => {
+                                self.error(
+                                    Diagnostic::error(
+                                        format!(
+                                            "mismatched types: expected `{t}`, found `{}`",
+                                            v.ty
+                                        ),
+                                        v.span,
+                                    )
+                                    .with_note("all arms of a `match` must have the same type"),
+                                );
+                                None
+                            }
+                            Some(_) => Some(v),
+                        },
+                        None => None,
+                    };
+                    if v.is_none() {
+                        arm_good = false;
+                    }
+                    (Vec::new(), v)
+                }
+            };
             self.scopes.pop();
             if !arm_good {
                 good = false;
@@ -924,6 +977,7 @@ impl Checker {
             checked.push(Checked {
                 conds: cond,
                 body: lets,
+                value,
             });
         }
         if !good {
@@ -952,6 +1006,30 @@ impl Checker {
             }
             Ok(false) => {}
         }
+        let scrut_let = hir::Stmt {
+            kind: hir::StmtKind::Let {
+                slot: hidden,
+                init: scrut,
+            },
+            span,
+        };
+        Some((scrut_let, checked, result_ty))
+    }
+
+    fn match_stmt(
+        &mut self,
+        scrutinee: &ast::Expr,
+        arms: &[ast::MatchArm],
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let views: Vec<ArmView<'_>> = arms
+            .iter()
+            .map(|a| ArmView {
+                pats: &a.pats,
+                body: ArmBody::Block(&a.body),
+            })
+            .collect();
+        let (scrut_let, checked, _) = self.match_core(scrutinee, &views, span, None)?;
         let mut chain: Vec<hir::Stmt> = Vec::new();
         let n = checked.len();
         for (i, arm) in checked.into_iter().enumerate().rev() {
@@ -968,16 +1046,69 @@ impl Checker {
                 }];
             }
         }
-        let mut block = vec![hir::Stmt {
-            kind: hir::StmtKind::Let {
-                slot: hidden,
-                init: scrut,
-            },
-            span,
-        }];
+        let mut block = vec![scrut_let];
         block.extend(chain);
         Some(hir::Stmt {
             kind: hir::StmtKind::Block(block),
+            span,
+        })
+    }
+
+    /// `match` as a value: nested `If` expressions; arm bindings become
+    /// `Block` expressions.
+    fn match_expr(
+        &mut self,
+        scrutinee: &ast::Expr,
+        arms: &[ast::ExprArm],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let views: Vec<ArmView<'_>> = arms
+            .iter()
+            .map(|a| ArmView {
+                pats: &a.pats,
+                body: ArmBody::Expr(&a.body),
+            })
+            .collect();
+        let (scrut_let, checked, ty) = self.match_core(scrutinee, &views, span, expected)?;
+        let ty = ty?;
+        let mut acc: Option<hir::Expr> = None;
+        let n = checked.len();
+        for (i, arm) in checked.into_iter().enumerate().rev() {
+            let value = arm.value.expect("a good expression arm has a value");
+            let vspan = value.span;
+            let value = if arm.body.is_empty() {
+                value
+            } else {
+                hir::Expr {
+                    kind: hir::ExprKind::Block {
+                        stmts: arm.body,
+                        result: Box::new(value),
+                    },
+                    ty: ty.clone(),
+                    span: vspan,
+                }
+            };
+            acc = Some(if i == n - 1 {
+                value
+            } else {
+                hir::Expr {
+                    kind: hir::ExprKind::If {
+                        cond: Box::new(arm.conds),
+                        then: Box::new(value),
+                        otherwise: Box::new(acc.take()?),
+                    },
+                    ty: ty.clone(),
+                    span,
+                }
+            });
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::Block {
+                stmts: vec![scrut_let],
+                result: Box::new(acc?),
+            },
+            ty,
             span,
         })
     }
@@ -2598,6 +2729,9 @@ impl Checker {
                     return None;
                 };
                 (hir::ExprKind::List(elems), Type::List(Box::new(elem_ty)))
+            }
+            AE::Match { scrutinee, arms } => {
+                return self.match_expr(scrutinee, arms, expected, span)
             }
             AE::MapLit(pairs) => return self.map_lit(pairs, expected, span),
             AE::SetLit(items) => return self.set_lit(items, expected, span),

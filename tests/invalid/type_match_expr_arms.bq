@@ -1,0 +1,2 @@
+// error: mismatched types: expected `Int`, found `String`
+let x = match 1 { 1 => 10, _ => "no" };

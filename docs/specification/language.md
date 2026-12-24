@@ -83,6 +83,17 @@ print(len(s));
 A literal `{...}` is not recognised directly in `if`/`while`/`for` headers;
 wrap it in parentheses. Compound assignment to `m[k]` is not supported.
 
+### `match` as an expression
+
+Written where a value is expected, `match` has one expression per arm, arms
+are separated by commas, and all arms must have the same (non-`Unit`) type.
+It must be exhaustive, like the statement form. At the start of a statement
+`match` is always the statement form (arms are blocks).
+
+```
+let kind = match n { 0 => "zero", 1 | 2 => "small", _ => "big" };
+```
+
 ### Structs
 
 ```

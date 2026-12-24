@@ -173,6 +173,17 @@ pub enum ExprKind {
     Keys(Box<Expr>),
     /// `values(m)`: a list in ascending key order.
     Values(Box<Expr>),
+    /// `if cond { then } else { otherwise }` as a value (used by `match`).
+    If {
+        cond: Box<Expr>,
+        then: Box<Expr>,
+        otherwise: Box<Expr>,
+    },
+    /// Runs `stmts` (only `Let`s and nothing that jumps), then evaluates `result`.
+    Block {
+        stmts: Vec<Stmt>,
+        result: Box<Expr>,
+    },
     /// `(a, b)`; two to 255 members.
     Tuple(Vec<Expr>),
     /// `base[index]` on a list; bounds-checked at run time.
