@@ -1,0 +1,5 @@
+// error: expected a `P`, found a pattern for `Q`
+struct P { x: Int, y: Int }
+let p = P { x: 1, y: 2 };
+struct Q { x: Int }
+match p { Q { x } => { } }

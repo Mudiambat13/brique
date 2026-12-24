@@ -1219,6 +1219,46 @@ impl Parser {
         r
     }
 
+    /// `Name { f: p, g, .. }` (the name is already consumed).
+    #[inline(never)]
+    fn struct_pattern(&mut self, name: String, name_span: Span) -> PResult<Pattern> {
+        self.advance(); // `{`
+        let mut fields = Vec::new();
+        let mut rest = false;
+        while !self.at(&TokenKind::RBrace) {
+            if self.at(&TokenKind::DotDot) {
+                self.advance();
+                rest = true;
+                break;
+            }
+            let f = self.ident("as a field name in the struct pattern")?;
+            let sub = if self.at(&TokenKind::Colon) {
+                self.advance();
+                Some(self.pattern()?)
+            } else {
+                None
+            };
+            fields.push((f, sub));
+            if self.at(&TokenKind::Comma) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        let close = self.expect(TokenKind::RBrace, " to close the struct pattern")?;
+        Ok(Pattern {
+            kind: PatKind::Struct(Box::new(StructPat {
+                name: Ident {
+                    name,
+                    span: name_span,
+                },
+                fields,
+                rest,
+            })),
+            span: name_span.merge(close.span),
+        })
+    }
+
     fn pattern_inner(&mut self) -> PResult<Pattern> {
         let tok = self.cur().clone();
         let simple = |kind: PatKind, span: Span| Ok(Pattern { kind, span });
@@ -1258,6 +1298,9 @@ impl Parser {
                         },
                         span,
                     );
+                }
+                if self.at(&TokenKind::LBrace) && name.starts_with(|c: char| c.is_uppercase()) {
+                    return self.struct_pattern(name, tok.span);
                 }
                 if name == "_" {
                     simple(PatKind::Wild, tok.span)
@@ -2083,5 +2126,21 @@ mod tests {
             " }".repeat(5000)
         );
         assert!(errs(&deep)[0].contains("nested too deeply"));
+    }
+
+    #[test]
+    fn struct_patterns() {
+        let arms = arms_of("match p { P { x: 0, y } => { } P { .. } => { } P { } => { } }");
+        let kinds: Vec<(usize, bool)> = arms
+            .iter()
+            .map(|a| match &a.pats[0].kind {
+                PatKind::Struct(sp) => (sp.fields.len(), sp.rest),
+                _ => panic!("not a struct pattern"),
+            })
+            .collect();
+        assert_eq!(kinds, [(2, false), (0, true), (0, false)]);
+        assert!(errs("match p { P { x: } => { } }")[0].contains("expected a pattern"));
+        assert!(errs("match p { P { x => { } }")[0].contains("expected `}`"));
+        assert!(errs("match p { P { 1 } => { } }")[0].contains("field name"));
     }
 }

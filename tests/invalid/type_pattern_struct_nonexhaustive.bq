@@ -1,0 +1,4 @@
+// error: non-exhaustive `match`
+struct P { x: Int, y: Int }
+let p = P { x: 1, y: 2 };
+match p { P { x: 0, .. } => { } }

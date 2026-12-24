@@ -29,6 +29,8 @@ pattern        = "_" | identifier | [ "-" ] integer | "true" | "false" | string
                | "(" , pattern , "," , pattern , { "," , pattern } , [ "," ] , ")"
                | identifier , "::" , identifier , [ "(" , [ pattern , { "," , pattern } ] , ")" ]
                | "(" , pattern , ")" ;
+struct_pattern = identifier , "{" , [ field_pat , { "," , field_pat } , [ "," ] ] , [ ".." ] , "}" ;
+field_pat     = identifier , [ ":" , pattern ] ;
 match_expr    = "match" , expression , "{" , { pattern , { "|" , pattern } , "=>" , expression , "," } , "}" ;
 for_stmt       = "for" , identifier , "in" , expression , [ ".." , expression ] , block ;
 expr_stmt      = expression , ";" ;

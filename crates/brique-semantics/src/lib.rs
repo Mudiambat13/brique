@@ -223,6 +223,10 @@ fn wildcard_is_useful(
     let signature: Option<Vec<Vec<Type>>> = match ty {
         Type::Bool => Some(vec![vec![], vec![]]),
         Type::Tuple(ts) => Some(vec![ts.clone()]),
+        Type::Struct(n) => env
+            .structs
+            .get(n)
+            .map(|i| vec![i.fields.iter().map(|(_, t)| t.clone()).collect()]),
         Type::Enum(n) => env
             .enums
             .get(n)
@@ -239,7 +243,8 @@ fn wildcard_is_useful(
     };
     if let Some(sig) = signature {
         let present: HashSet<usize> = rows.iter().filter_map(|r| ctor_id(r[0])).collect();
-        let complete = matches!(ty, Type::Tuple(_)) || (0..sig.len()).all(|c| present.contains(&c));
+        let complete = matches!(ty, Type::Tuple(_) | Type::Struct(_))
+            || (0..sig.len()).all(|c| present.contains(&c));
         if complete {
             for (c, payload) in sig.iter().enumerate() {
                 let mut spec: Vec<Vec<&CPat>> = Vec::new();
@@ -718,6 +723,7 @@ impl Checker {
                 }
                 good.then_some(CPat::Tuple(subs))
             }
+            P::Struct(sp) => self.check_struct_pattern(sp, ty, p.span, binds),
             P::Variant { path, args } => {
                 let (ename, vname) = (&path.enum_name, &path.variant);
                 let Some(info) = self.enums.get(&ename.name) else {
@@ -816,10 +822,17 @@ impl Checker {
             CPat::Bool(b) => conds.push(lit_eq(hir::ExprKind::Bool(*b))),
             CPat::Str(s) => conds.push(lit_eq(hir::ExprKind::Str(s.clone()))),
             CPat::Tuple(subs) => {
-                if let Type::Tuple(ts) = &path.ty {
-                    for (i, (sp, t)) in subs.iter().zip(ts).enumerate() {
-                        self.lower_pattern(sp, &member(i, t), conds, lets);
-                    }
+                let members: Vec<Type> = match &path.ty {
+                    Type::Tuple(ts) => ts.clone(),
+                    Type::Struct(n) => self.structs[n]
+                        .fields
+                        .iter()
+                        .map(|(_, t)| t.clone())
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for (i, (sp, t)) in subs.iter().zip(&members).enumerate() {
+                    self.lower_pattern(sp, &member(i, t), conds, lets);
                 }
             }
             CPat::Variant { variant, args } => {
@@ -839,6 +852,90 @@ impl Checker {
                 }
             }
         }
+    }
+
+    /// A struct pattern is checked as a tuple pattern over the fields in
+    /// declaration order (`_` for fields it does not mention).
+    fn check_struct_pattern(
+        &mut self,
+        sp: &ast::StructPat,
+        ty: &Type,
+        span: Span,
+        binds: &mut Vec<(String, u32, Type, Span)>,
+    ) -> Option<CPat> {
+        let Type::Struct(tname) = ty else {
+            self.error(Diagnostic::error(
+                format!(
+                    "mismatched types: expected a value of type `{ty}`, found a struct pattern"
+                ),
+                span,
+            ));
+            return None;
+        };
+        if *tname != sp.name.name {
+            self.error(Diagnostic::error(
+                format!(
+                    "mismatched types: expected a `{tname}`, found a pattern for `{}`",
+                    sp.name.name
+                ),
+                span,
+            ));
+            return None;
+        }
+        let fields = self.structs[tname].fields.clone();
+        let mut subs: Vec<Option<CPat>> = fields.iter().map(|_| None).collect();
+        let mut good = true;
+        for (fname, sub) in &sp.fields {
+            let Some(i) = fields.iter().position(|(n, _)| *n == fname.name) else {
+                self.error(Diagnostic::error(
+                    format!("struct `{tname}` has no field `{}`", fname.name),
+                    fname.span,
+                ));
+                good = false;
+                continue;
+            };
+            if subs[i].is_some() {
+                self.error(Diagnostic::error(
+                    format!("field `{}` is matched twice", fname.name),
+                    fname.span,
+                ));
+                good = false;
+                continue;
+            }
+            let pat = match sub {
+                Some(p) => p.clone(),
+                None => ast::Pattern {
+                    kind: ast::PatKind::Bind(fname.name.clone()),
+                    span: fname.span,
+                },
+            };
+            match self.check_pattern(&pat, &fields[i].1, binds) {
+                Some(c) => subs[i] = Some(c),
+                None => good = false,
+            }
+        }
+        if !good {
+            return None;
+        }
+        let missing: Vec<&str> = fields
+            .iter()
+            .zip(&subs)
+            .filter(|(_, s)| s.is_none())
+            .map(|((n, _), _)| n.as_str())
+            .collect();
+        if !missing.is_empty() && !sp.rest {
+            self.error(
+                Diagnostic::error(
+                    format!("this pattern does not mention field `{}`", missing[0]),
+                    span,
+                )
+                .with_note("list every field, or end the pattern with `..` to ignore the rest"),
+            );
+            return None;
+        }
+        Some(CPat::Tuple(
+            subs.into_iter().map(|s| s.unwrap_or(CPat::Wild)).collect(),
+        ))
     }
 
     /// `match` is lowered to an `if`/`else if`/`else` chain over a hidden copy

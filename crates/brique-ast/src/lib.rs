@@ -70,6 +70,16 @@ pub struct Pattern {
     pub span: Span,
 }
 
+/// A struct pattern; `fields` holds `(name, Some(pattern))` for `f: p` and
+/// `(name, None)` for the shorthand `f` (which binds a variable `f`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructPat {
+    pub name: Ident,
+    pub fields: Vec<(Ident, Option<Pattern>)>,
+    /// `..` was written: unmentioned fields are ignored.
+    pub rest: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum PatKind {
     /// `_`
@@ -81,6 +91,8 @@ pub enum PatKind {
     Str(String),
     /// `(p1, p2, ...)`
     Tuple(Vec<Pattern>),
+    /// `Name { f: p, g, .. }`
+    Struct(Box<StructPat>),
     /// `Enum::Variant` or `Enum::Variant(p1, ...)`
     Variant {
         path: Box<VariantPath>,

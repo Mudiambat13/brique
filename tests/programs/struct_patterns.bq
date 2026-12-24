@@ -1,0 +1,34 @@
+// Struct patterns: `Name { field: pattern, shorthand, .. }`.
+struct Point { x: Int, y: Int }
+struct Line { from: Point, to: Point, label: String }
+enum Item { At(Point), Nothing }
+
+fn quadrant(p: Point) -> String {
+    return match p {
+        Point { x: 0, y: 0 } => "origin",
+        Point { x: 0, .. } => "y axis",
+        Point { y: 0, .. } => "x axis",
+        Point { x, y } => "quadrant of " + (if_pos(x) + if_pos(y)),
+    };
+}
+
+fn if_pos(n: Int) -> String {
+    return match n { 0 => "0", _ => "n" };
+}
+
+let pts = [Point { x: 0, y: 0 }, Point { x: 0, y: 5 }, Point { x: 3, y: 0 }, Point { x: 1, y: 2 }];
+for p in pts {
+    print(quadrant(p));
+}
+
+let l = Line { from: Point { x: 1, y: 2 }, to: Point { x: 4, y: 6 }, label: "diag" };
+match l {
+    Line { from: Point { x: x1, y: y1 }, to: Point { x: x2, y: y2 }, label } => {
+        print(label);
+        print((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+    }
+}
+let it = Item::At(Point { x: 7, y: 8 });
+print(match it { Item::At(Point { x, .. }) => x, Item::Nothing => -1 });
+let t = (Point { x: 1, y: 1 }, true);
+print(match t { (Point { x: 1, y }, true) => y, _ => 0 });
