@@ -1,0 +1,75 @@
+// Recursive types: a linked list and a binary search tree as enums, and a
+// struct that holds children in a list.
+enum Chain { Nil, Cons(Int, Chain) }
+enum Tree { Leaf, Node(Tree, Int, Tree) }
+struct Dir { name: String, children: List<Dir> }
+
+fn sum(c: Chain) -> Int {
+    return match c {
+        Chain::Nil => 0,
+        Chain::Cons(x, rest) => x + sum(rest),
+    };
+}
+
+fn insert_node(t: Tree, v: Int) -> Tree {
+    return match t {
+        Tree::Leaf => Tree::Node(Tree::Leaf, v, Tree::Leaf),
+        Tree::Node(l, x, r) => if_lt(v, x, l, r, t),
+    };
+}
+
+fn if_lt(v: Int, x: Int, l: Tree, r: Tree, t: Tree) -> Tree {
+    if v < x {
+        return Tree::Node(insert_node(l, v), x, r);
+    }
+    if v > x {
+        return Tree::Node(l, x, insert_node(r, v));
+    }
+    return t;
+}
+
+fn walk(t: Tree) -> List<Int> {
+    var out: List<Int> = [];
+    match t {
+        Tree::Leaf => { }
+        Tree::Node(l, x, r) => {
+            for a in walk(l) { push(out, a); }
+            push(out, x);
+            for b in walk(r) { push(out, b); }
+        }
+    }
+    return out;
+}
+
+fn count(d: Dir) -> Int {
+    var n = 1;
+    for c in d.children {
+        n += count(c);
+    }
+    return n;
+}
+
+let c = Chain::Cons(1, Chain::Cons(2, Chain::Cons(3, Chain::Nil)));
+print(c);
+print(sum(c));
+print(c == Chain::Cons(1, Chain::Cons(2, Chain::Cons(3, Chain::Nil))));
+print(c == Chain::Cons(1, Chain::Nil));
+
+var t = Tree::Leaf;
+for v in [5, 2, 8, 1, 9, 3, 5] {
+    t = insert_node(t, v);
+}
+print(walk(t));
+
+let root = Dir { name: "root", children: [Dir { name: "a", children: [] }, Dir { name: "b", children: [Dir { name: "c", children: [] }] }] };
+print(count(root));
+print(root.children[1]);
+
+// A long chain: freeing and walking it must not overflow the host stack.
+var long = Chain::Nil;
+var i = 0;
+while i < 200000 {
+    long = Chain::Cons(i, long);
+    i += 1;
+}
+print(long == long);

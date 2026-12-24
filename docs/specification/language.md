@@ -125,11 +125,11 @@ print(p == q);                           // structural ==, !=
   `if`, `while` or `for` — wrap it in parentheses there.
 * Field initializers are evaluated in *declaration* order, not the order
   written in the literal.
-* `p.f = v` needs `p` to be a plain `var` struct variable; `a.b.c = v` (nested
-  field assignment) is not supported yet.
-* Structs cannot contain themselves, directly or through other structs, lists
-  or tuples (no recursive types yet), and a field type may nest at most 64
-  levels; a program may declare at most 1000 structs. Struct names cannot reuse
+* `p.f = v` needs the root `p` to be a `var`; nested places like `a.b.c = v`
+  work too.
+* Structs may be recursive (directly or through other types) as long as the
+  type still has finite values, for example by holding itself in a `List`; a
+  field type may nest at most 64 levels; a program may declare at most 1000 structs. Struct names cannot reuse
   built-in type names.
 * `print` shows `Point { x: 1, y: 2 }`; strings inside are quoted.
 
@@ -158,11 +158,15 @@ match s {
 * A `match` must be **exhaustive**: every possible value has to be covered, or
   the program is rejected (`Int`, `String` need a `_`/name arm; `Bool` needs
   both values; enums need every variant). A function whose arms all `return`
-  therefore needs no return after the `match`. An arm that can never run is
-  not reported yet. For very large matches the checker gives up with an error
+  therefore needs no return after the `match`. An arm that can never run
+  after a catch-all gets a warning. For very large matches the checker gives up with an error
   instead of spending unbounded time.
-* Enums cannot contain themselves (see Structs), so there are no recursive data
-  types yet.
+* Enums may be recursive: `enum Chain { Nil, Cons(Int, Chain) }`. Some variant
+  must be able to stop the recursion, otherwise the type has no finite values
+  and is rejected. Printing shows at most 200 levels of nesting (deeper parts
+  print as `...`). Very deep values can be built, matched and compared without
+  overflowing the host stack, but deep recursion in the *program* is still
+  limited by the call depth.
 * `break`/`continue` inside an arm apply to the enclosing loop.
 
 ### Float semantics

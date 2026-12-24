@@ -472,6 +472,7 @@ impl Checker {
                     .map(|(d, _)| (d.name.name.clone(), d.name.span, false)),
             )
             .collect();
+        let spans: Vec<(String, Span)> = names.iter().map(|(n, s, _)| (n.clone(), *s)).collect();
         for (name, span, is_struct) in names {
             let usable = if is_struct {
                 self.structs[&name].ok
@@ -488,17 +489,11 @@ impl Checker {
             let mut visiting = HashSet::new();
             let depth = named_depth(&name, &env, &mut memo, &mut visiting);
             let problem = match depth {
-                None => Some(
-                    Diagnostic::error(format!("type `{name}` cannot contain itself"), span)
-                        .with_note(
-                            "directly or through other structs, enums, lists and tuples; recursive types are not supported yet",
-                        ),
-                ),
                 Some(d) if d > MAX_TYPE_DEPTH => Some(Diagnostic::error(
                     format!("type `{name}` nests types too deeply (limit is {MAX_TYPE_DEPTH})"),
                     span,
                 )),
-                Some(_) => None,
+                _ => None,
             };
             if let Some(d) = problem {
                 self.error(d);
@@ -506,6 +501,67 @@ impl Checker {
                     self.structs.get_mut(&name).expect("registered").ok = false;
                 } else {
                     self.enums.get_mut(&name).expect("registered").ok = false;
+                }
+            }
+        }
+        self.check_inhabited(&spans);
+    }
+
+    /// Recursive types are allowed, but every type needs at least one finite
+    /// value: a struct needs all fields inhabited, an enum needs one variant
+    /// whose payload is. Lists, maps and sets can always be empty. Computed
+    /// as a least fixed point.
+    fn check_inhabited(&mut self, spans: &[(String, Span)]) {
+        fn has_values(t: &Type, done: &HashSet<String>) -> bool {
+            match t {
+                Type::Tuple(ts) => ts.iter().all(|t| has_values(t, done)),
+                Type::Struct(n) | Type::Enum(n) => done.contains(n),
+                _ => true,
+            }
+        }
+        let mut done: HashSet<String> = HashSet::new();
+        loop {
+            let mut changed = false;
+            for (n, info) in &self.structs {
+                if info.ok
+                    && !done.contains(n)
+                    && info.fields.iter().all(|(_, t)| has_values(t, &done))
+                {
+                    done.insert(n.clone());
+                    changed = true;
+                }
+            }
+            for (n, info) in &self.enums {
+                if info.ok
+                    && !done.contains(n)
+                    && info
+                        .variants
+                        .iter()
+                        .any(|(_, p)| p.iter().all(|t| has_values(t, &done)))
+                {
+                    done.insert(n.clone());
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for (name, span) in spans {
+            let usable = self.structs.get(name).is_some_and(|i| i.ok)
+                || self.enums.get(name).is_some_and(|i| i.ok);
+            if usable && !done.contains(name) {
+                self.error(
+                    Diagnostic::error(format!("type `{name}` has no finite values"), *span)
+                        .with_note(
+                            "it contains itself with no way to stop; add an enum variant without the recursive part (like `Nil`), or hold it in a `List`",
+                        ),
+                );
+                if let Some(i) = self.structs.get_mut(name) {
+                    i.ok = false;
+                }
+                if let Some(i) = self.enums.get_mut(name) {
+                    i.ok = false;
                 }
             }
         }
@@ -3444,7 +3500,9 @@ fn named_depth(
         return *d;
     }
     if !visiting.insert(name.to_string()) {
-        return None; // back on a type still being measured: a cycle
+        // Back on a type still being measured: a recursive type. The edge
+        // adds no nesting of its own, so it counts as a leaf.
+        return Some(1);
     }
     let members: Vec<&Type> = if let Some(info) = env.structs.get(name) {
         info.fields.iter().map(|(_, t)| t).collect()
@@ -4056,5 +4114,15 @@ mod tests {
             w("match (1, true) { (_, _) => { } (0, _) => { } (_, true) => { } }"),
             1
         );
+    }
+
+    #[test]
+    fn recursive_types_need_a_base_case() {
+        ok("enum L { Nil, Cons(Int, L) } let x = L::Cons(1, L::Nil);");
+        ok("struct D { kids: List<D> } let d = D { kids: [] };");
+        ok("enum A { Stop, B(Bb) } enum Bb { C(A) }");
+        assert!(errors("struct S { s: S }")[0].contains("has no finite values"));
+        assert!(errors("enum E { A(E) }")[0].contains("has no finite values"));
+        assert!(errors("struct T { p: (Int, T) }")[0].contains("has no finite values"));
     }
 }

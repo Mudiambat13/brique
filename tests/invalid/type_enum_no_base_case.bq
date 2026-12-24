@@ -1,0 +1,2 @@
+// error: type `E` has no finite values
+enum E { A(E), B(Int, E) }

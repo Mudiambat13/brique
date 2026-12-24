@@ -1,0 +1,2 @@
+// error: type `T` has no finite values
+struct T { pair: (Int, T) }
