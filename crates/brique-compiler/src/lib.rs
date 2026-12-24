@@ -18,6 +18,12 @@ pub fn check(file: &SourceFile) -> Result<hir::Program, Vec<Diagnostic>> {
     brique_semantics::check(&ast)
 }
 
+/// Warnings the front end produces for a program that otherwise compiles
+/// (empty when the program has errors).
+pub fn warnings(file: &SourceFile) -> Vec<Diagnostic> {
+    check(file).map(|h| h.warnings).unwrap_or_default()
+}
+
 /// Full front end plus bytecode generation.
 pub fn compile(file: &SourceFile) -> Result<Module, Vec<Diagnostic>> {
     let hir = check(file)?;

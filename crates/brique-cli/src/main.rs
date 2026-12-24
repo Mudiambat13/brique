@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use brique_bytecode::{verify, Module};
-use brique_compiler::{check, compile, compile_verified};
+use brique_compiler::{check, compile, compile_verified, warnings};
 use brique_diagnostics::{Diagnostic, SourceFile};
 use brique_vm::{run, Limits};
 
@@ -113,6 +113,12 @@ fn report(file: &SourceFile, diags: &[Diagnostic]) {
     );
 }
 
+fn show_warnings(file: &SourceFile, warnings: &[Diagnostic]) {
+    for d in warnings.iter().take(MAX_PRINTED_DIAGNOSTICS) {
+        eprintln!("{}", file.render(d));
+    }
+}
+
 fn is_bytecode(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "bbc")
 }
@@ -126,7 +132,8 @@ fn cmd_check(path: &Path) -> u8 {
         }
     };
     match check(&file) {
-        Ok(_) => {
+        Ok(h) => {
+            show_warnings(&file, &h.warnings);
             println!("{}: no errors", path.display());
             EXIT_OK
         }
@@ -197,7 +204,10 @@ fn cmd_run(path: &Path, limits: Limits) -> u8 {
             }
         };
         match compile_verified(&file) {
-            Ok(m) => m,
+            Ok(m) => {
+                show_warnings(&file, &warnings(&file));
+                m
+            }
             Err(d) => {
                 report(&file, &d);
                 return EXIT_COMPILE;
@@ -259,7 +269,10 @@ fn cmd_compile(args: &[String]) -> u8 {
         }
     };
     let module = match compile(&file) {
-        Ok(m) => m,
+        Ok(m) => {
+            show_warnings(&file, &warnings(&file));
+            m
+        }
         Err(d) => {
             report(&file, &d);
             return EXIT_COMPILE;

@@ -48,6 +48,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         enums: HashMap::new(),
         enum_list: Vec::new(),
         diags: Vec::new(),
+        warnings: Vec::new(),
     };
     c.collect_types(&program.structs, &program.enums);
     c.collect_signatures(&program.funcs, MAX_PARAMS);
@@ -66,7 +67,9 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
     }
 
     if c.diags.is_empty() {
+        c.warnings.sort_by_key(|d| d.span.start);
         Ok(hir::Program {
+            warnings: std::mem::take(&mut c.warnings),
             body,
             local_count,
             functions,
@@ -139,6 +142,7 @@ struct Checker {
     /// Enum names by definition index.
     enum_list: Vec<String>,
     diags: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
 }
 
 struct StructInfo {
@@ -202,6 +206,7 @@ enum ArmBody<'a> {
 }
 
 struct ArmView<'a> {
+    span: Span,
     pats: &'a [ast::Pattern],
     body: ArmBody<'a>,
 }
@@ -976,6 +981,7 @@ impl Checker {
         let mut good = true;
         let mut checked: Vec<Checked> = Vec::new();
         let mut rows: Vec<CPat> = Vec::new();
+        let mut arm_ends: Vec<(usize, Span)> = Vec::new();
         for arm in arms {
             self.scopes.push(HashMap::new());
             let mut alt_conds: Vec<hir::Expr> = Vec::new();
@@ -1051,6 +1057,7 @@ impl Checker {
                 }
             };
             self.scopes.pop();
+            arm_ends.push((rows.len(), arm.span));
             if !arm_good {
                 good = false;
                 continue;
@@ -1103,6 +1110,25 @@ impl Checker {
             }
             Ok(false) => {}
         }
+        // Arms after the point where the earlier ones already cover every
+        // value can never run. (Only this case is detected; partial overlaps
+        // such as a repeated literal are not.)
+        let mut warn_budget = EXHAUSTIVENESS_BUDGET;
+        for w in arm_ends.windows(2) {
+            let ((prev_end, _), (_, span)) = (w[0], w[1]);
+            let table: Vec<Vec<&CPat>> = rows[..prev_end].iter().map(|r| vec![r]).collect();
+            match wildcard_is_useful(&table, std::slice::from_ref(&ty), &env, &mut warn_budget) {
+                Ok(false) => {
+                    self.warnings.push(
+                        Diagnostic::warning("unreachable `match` arm", span)
+                            .with_note("the arms before it already cover every value"),
+                    );
+                    break; // every later arm is unreachable for the same reason
+                }
+                Ok(true) => {}
+                Err(()) => break,
+            }
+        }
         let scrut_let = hir::Stmt {
             kind: hir::StmtKind::Let {
                 slot: hidden,
@@ -1122,6 +1148,7 @@ impl Checker {
         let views: Vec<ArmView<'_>> = arms
             .iter()
             .map(|a| ArmView {
+                span: a.span,
                 pats: &a.pats,
                 body: ArmBody::Block(&a.body),
             })
@@ -1163,6 +1190,7 @@ impl Checker {
         let views: Vec<ArmView<'_>> = arms
             .iter()
             .map(|a| ArmView {
+                span: a.span,
                 pats: &a.pats,
                 body: ArmBody::Expr(&a.body),
             })
@@ -4009,5 +4037,24 @@ mod tests {
         assert!(errors("let m = {1: 2}; print(values({1, 2}));")[0].contains("expects a map"));
         assert!(errors("let x = insert(1, 2);")[0].contains("produces no value"));
         assert!(errors("let m = {1: 2, 2: \"a\"};")[0].contains("expected `Int`, found `String`"));
+    }
+
+    #[test]
+    fn unreachable_match_arms_warn() {
+        let w = |src: &str| ok(src).warnings.len();
+        assert_eq!(w("match 1 { _ => { } 2 => { } }"), 1);
+        assert_eq!(
+            w("let x = match true { true => 1, false => 2, _ => 3 };"),
+            1
+        );
+        assert_eq!(w("match 1 { 1 => { } _ => { } }"), 0);
+        assert_eq!(
+            w("match (1, true) { (_, true) => { } (_, false) => { } }"),
+            0
+        );
+        assert_eq!(
+            w("match (1, true) { (_, _) => { } (0, _) => { } (_, true) => { } }"),
+            1
+        );
     }
 }
