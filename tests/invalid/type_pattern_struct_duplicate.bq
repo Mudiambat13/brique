@@ -1,0 +1,4 @@
+// error: field `x` is matched twice
+struct P { x: Int, y: Int }
+let p = P { x: 1, y: 2 };
+match p { P { x, x, .. } => { } }

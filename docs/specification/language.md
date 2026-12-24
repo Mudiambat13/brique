@@ -94,6 +94,13 @@ It must be exhaustive, like the statement form. At the start of a statement
 let kind = match n { 0 => "zero", 1 | 2 => "small", _ => "big" };
 ```
 
+### Struct patterns
+
+A struct pattern names the struct and matches its fields: `Point { x: 0, y }`.
+`f` alone binds a variable named `f`; `..` ignores the remaining fields.
+Without `..` every field must be listed. Struct patterns nest inside tuple,
+variant and other struct patterns, and take part in the exhaustiveness check.
+
 ### Structs
 
 ```
