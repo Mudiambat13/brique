@@ -1415,6 +1415,9 @@ impl Checker {
                     self.assign_stmt(target, index.as_ref(), *op, value, s.span)
                 }
             }
+            AS::AssignPath { target, op, value } => {
+                self.assign_path_stmt(target, *op, value, s.span)
+            }
             AS::While { cond, body } => {
                 let cond = self.expr(cond);
                 if let Some(c) = &cond {
@@ -1656,6 +1659,161 @@ impl Checker {
                 slot: var.slot,
                 value,
             },
+            span,
+        })
+    }
+
+    /// `a.b.c = v;`, `xs[i][j] += v;` and similar nested places, lowered to
+    /// plain statements: copy the container one level up into a temporary,
+    /// assign into it, then assign the temporary back (recursively).
+    /// Index expressions are evaluated once, before anything else.
+    /// Values are copy-on-write, so the temporary costs one copy of the
+    /// container being changed.
+    fn assign_path_stmt(
+        &mut self,
+        target: &ast::Expr,
+        op: Option<BinaryOp>,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        fn name_of(e: &ast::Expr) -> String {
+            match &e.kind {
+                AE::Ident(n) => n.clone(),
+                AE::Field { base, name } => format!("{}.{}", name_of(base), name.name),
+                AE::Index { base, .. } => format!("{}[..]", name_of(base)),
+                _ => "?".to_string(),
+            }
+        }
+        // Replace every index inside `e` by a hidden variable (once).
+        fn hoist(e: &ast::Expr, lets: &mut Vec<ast::Stmt>) -> ast::Expr {
+            let kind = match &e.kind {
+                AE::Field { base, name } => AE::Field {
+                    base: Box::new(hoist(base, lets)),
+                    name: name.clone(),
+                },
+                AE::Index { base, index } => {
+                    let base = Box::new(hoist(base, lets));
+                    let already = matches!(&index.kind, AE::Ident(n) if n.starts_with('$'));
+                    let index = if already {
+                        index.clone()
+                    } else {
+                        let name = format!("$i{}", lets.len());
+                        lets.push(ast::Stmt {
+                            kind: ast::StmtKind::Let {
+                                name: ast::Ident {
+                                    name: name.clone(),
+                                    span: index.span,
+                                },
+                                mutable: false,
+                                ty: None,
+                                init: (**index).clone(),
+                            },
+                            span: index.span,
+                        });
+                        Box::new(ast::Expr {
+                            kind: AE::Ident(name),
+                            span: index.span,
+                        })
+                    };
+                    AE::Index { base, index }
+                }
+                other => other.clone(),
+            };
+            ast::Expr { kind, span: e.span }
+        }
+        // `place = value` (or `place op= value`) as a statement.
+        fn assign_to(
+            place: &ast::Expr,
+            op: Option<BinaryOp>,
+            value: ast::Expr,
+            span: Span,
+        ) -> ast::Stmt {
+            let ident = |e: &ast::Expr| match &e.kind {
+                AE::Ident(n) => Some(ast::Ident {
+                    name: n.clone(),
+                    span: e.span,
+                }),
+                _ => None,
+            };
+            let kind = match &place.kind {
+                AE::Field { base, name } if ident(base).is_some() => ast::StmtKind::Assign {
+                    target: ident(base).expect("checked"),
+                    index: None,
+                    field: Some(name.clone()),
+                    op,
+                    value,
+                },
+                AE::Index { base, index } if ident(base).is_some() => ast::StmtKind::Assign {
+                    target: ident(base).expect("checked"),
+                    index: Some((**index).clone()),
+                    field: None,
+                    op,
+                    value,
+                },
+                _ => ast::StmtKind::AssignPath {
+                    target: place.clone(),
+                    op,
+                    value,
+                },
+            };
+            ast::Stmt { kind, span }
+        }
+        let (base, with_base): (&ast::Expr, Box<dyn Fn(ast::Expr) -> ast::Expr>) =
+            match &target.kind {
+                AE::Field { base, name } => {
+                    let name = name.clone();
+                    let sp = target.span;
+                    (
+                        base,
+                        Box::new(move |b| ast::Expr {
+                            kind: AE::Field {
+                                base: Box::new(b),
+                                name: name.clone(),
+                            },
+                            span: sp,
+                        }),
+                    )
+                }
+                AE::Index { base, index } => {
+                    let index = index.clone();
+                    let sp = target.span;
+                    (
+                        base,
+                        Box::new(move |b| ast::Expr {
+                            kind: AE::Index {
+                                base: Box::new(b),
+                                index: index.clone(),
+                            },
+                            span: sp,
+                        }),
+                    )
+                }
+                _ => return None, // the parser only builds field/index chains
+            };
+        let mut stmts = Vec::new();
+        let base = hoist(base, &mut stmts);
+        let tmp_name = name_of(&base);
+        let tmp = ast::Expr {
+            kind: AE::Ident(tmp_name.clone()),
+            span: base.span,
+        };
+        stmts.push(ast::Stmt {
+            kind: ast::StmtKind::Let {
+                name: ast::Ident {
+                    name: tmp_name,
+                    span: base.span,
+                },
+                mutable: true,
+                ty: None,
+                init: base.clone(),
+            },
+            span: base.span,
+        });
+        stmts.push(assign_to(&with_base(tmp.clone()), op, value.clone(), span));
+        stmts.push(assign_to(&base, None, tmp, span));
+        let body = self.scoped(&stmts);
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Block(body),
             span,
         })
     }

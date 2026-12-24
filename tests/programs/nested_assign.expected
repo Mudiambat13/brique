@@ -1,0 +1,4 @@
+Outer { name: "o", inner: Inner { n: 15, tags: ["z"] }, grid: [[1, 22], [30, 4]] }
+Outer { name: "o", inner: Inner { n: 1, tags: ["a"] }, grid: [[1, 2], [3, 4]] }
+{"k": Inner { n: 7, tags: [] }}
+[[0, 9], [8, 0]]

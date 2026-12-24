@@ -175,6 +175,11 @@ truncates toward zero; the remainder takes the sign of the dividend. The
 smallest `Int` has no literal (`9223372036854775808` is too large); write
 `-9223372036854775807 - 1`.
 
+Nested places can be assigned too: `o.inner.n = 1`, `grid[i][j] = v`,
+`m["k"].n += 1`. Index expressions are evaluated once. Because values are
+copy-on-write, changing a nested element copies the container one level up.
+`push`, `insert` and `remove` still need a plain variable name.
+
 ## Declarations and scope
 
 `let name [: Type] = expr;` creates an immutable binding; `var name [: Type] = expr;`

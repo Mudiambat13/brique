@@ -1,0 +1,4 @@
+// error: struct `I` has no field `zzz`
+struct I { n: Int } struct O { i: I }
+var o = O { i: I { n: 1 } };
+o.i.zzz = 2;

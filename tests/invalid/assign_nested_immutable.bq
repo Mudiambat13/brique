@@ -1,0 +1,4 @@
+// error: cannot assign to a field of immutable variable `o`
+struct I { n: Int } struct O { i: I }
+let o = O { i: I { n: 1 } };
+o.i.n = 2;
