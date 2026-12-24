@@ -1,0 +1,2 @@
+import a;
+pub fn pong(n: Int) -> Int { if n == 0 { return 0; } return 1 + a::ping(n - 1); }

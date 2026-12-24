@@ -33,7 +33,7 @@ library, LSP, …) is planned, not implemented.
 * VM resource limits (instruction count, string size)
 
 Not yet implemented (reserved words are rejected with a clear message):
-traits, modules, async, the other numeric types, string interpolation.
+traits, async, the other numeric types, string interpolation.
 
 ## Build and run
 

@@ -5,16 +5,127 @@
 mod emit;
 
 use brique_diagnostics::{Diagnostic, SourceFile};
+use std::collections::HashSet;
+use std::path::Path;
 
 pub use brique_bytecode::{Module, VerifiedModule};
 pub use brique_semantics::hir;
 
+/// Most modules (files) one program may consist of.
+pub const MAX_MODULES: usize = 256;
+
+fn read_text(path: &Path) -> Result<String, String> {
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
+    let text =
+        String::from_utf8(bytes).map_err(|_| format!("`{}` is not valid UTF-8", path.display()))?;
+    // A leading byte-order mark is not part of the program.
+    Ok(text
+        .strip_prefix('\u{feff}')
+        .map(str::to_owned)
+        .unwrap_or(text))
+}
+
+/// Read the entry file and, transitively, every module it imports.
+/// `import a::b;` is looked up as `a/b.bq` in the entry file's directory.
+/// A module whose file does not exist is left out; `check` reports it at the
+/// `import`. Only unreadable files are errors here.
+pub fn load_project(entry: &Path) -> Result<SourceFile, String> {
+    let root = entry.parent().unwrap_or_else(|| Path::new("."));
+    let mut files = vec![(
+        entry.display().to_string(),
+        String::new(),
+        read_text(entry)?,
+    )];
+    let mut seen: HashSet<String> = HashSet::from([String::new()]);
+    let mut next = 0;
+    while next < files.len() {
+        let (_, _, text) = &files[next];
+        let (program, _) = brique_parser::parse(text);
+        for imp in &program.imports {
+            let target = imp.target();
+            if seen.contains(&target) {
+                continue;
+            }
+            let mut path = root.to_path_buf();
+            for seg in &imp.path {
+                path.push(&seg.name);
+            }
+            path.set_extension("bq");
+            if !path.exists() {
+                continue;
+            }
+            if files.len() >= MAX_MODULES {
+                return Err(format!("too many modules (limit is {MAX_MODULES})"));
+            }
+            seen.insert(target.clone());
+            files.push((path.display().to_string(), target, read_text(&path)?));
+        }
+        next += 1;
+    }
+    Ok(SourceFile::from_parts(files))
+}
+
+/// Parse every file of `file` and merge the modules into one program: item
+/// names of module `m` become `m::name`.
+fn parse_all(file: &SourceFile) -> Result<brique_ast::Program, Vec<Diagnostic>> {
+    let mut diags = Vec::new();
+    let mut merged = brique_ast::Program::default();
+    let modules: HashSet<&str> = file.parts().iter().map(|p| p.module.as_str()).collect();
+    for part in file.parts() {
+        let (mut prog, d) = brique_parser::parse_at(&file.text()[part.start..part.end], part.start);
+        diags.extend(d);
+        let prefix = if part.module.is_empty() {
+            String::new()
+        } else {
+            format!("{}::", part.module)
+        };
+        for f in &mut prog.funcs {
+            f.name.name.insert_str(0, &prefix);
+        }
+        for s in &mut prog.structs {
+            s.name.name.insert_str(0, &prefix);
+        }
+        for e in &mut prog.enums {
+            e.name.name.insert_str(0, &prefix);
+        }
+        for imp in &mut prog.imports {
+            imp.module = part.module.clone();
+            if !modules.contains(imp.target().as_str()) {
+                let target = imp.target();
+                let expected = target.replace("::", "/");
+                diags.push(
+                    Diagnostic::error(format!("cannot find module `{target}`"), imp.span)
+                        .with_note(format!(
+                            "expected the file `{expected}.bq` next to the entry file"
+                        )),
+                );
+            }
+        }
+        if !part.module.is_empty() {
+            if let Some(s) = prog.stmts.first() {
+                diags.push(
+                    Diagnostic::error("a module can only contain declarations", s.span)
+                        .with_note("put statements in the entry file; modules hold `fn`, `struct`, `enum` and `import`"),
+                );
+            }
+        }
+        merged.funcs.append(&mut prog.funcs);
+        merged.structs.append(&mut prog.structs);
+        merged.enums.append(&mut prog.enums);
+        merged.imports.append(&mut prog.imports);
+        merged.stmts.append(&mut prog.stmts);
+    }
+    if diags.is_empty() {
+        Ok(merged)
+    } else {
+        Err(diags)
+    }
+}
+
 /// Parse and type-check without generating code.
 pub fn check(file: &SourceFile) -> Result<hir::Program, Vec<Diagnostic>> {
-    let (ast, diags) = brique_parser::parse(file.text());
-    if !diags.is_empty() {
-        return Err(diags);
-    }
+    let ast = parse_all(file)?;
     brique_semantics::check(&ast)
 }
 

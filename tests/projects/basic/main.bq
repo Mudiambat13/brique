@@ -1,0 +1,14 @@
+import geo::shapes;
+import util;
+
+let c = shapes::Shape::Circle(2.0);
+print(shapes::area(c));
+print(util::double(21));
+let p: shapes::Point = shapes::Point { x: 1, y: 2 };
+print(p);
+print(shapes::describe(shapes::Shape::Empty));
+match c {
+    shapes::Shape::Circle(r) => { print(r); }
+    _ => { }
+}
+print(util::twice_area(c));

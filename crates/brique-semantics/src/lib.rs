@@ -49,9 +49,14 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         enum_list: Vec::new(),
         diags: Vec::new(),
         warnings: Vec::new(),
+        cur_mod: String::new(),
+        imports: HashMap::new(),
+        public: HashSet::new(),
     };
+    c.collect_imports(program);
     c.collect_types(&program.structs, &program.enums);
     c.collect_signatures(&program.funcs, MAX_PARAMS);
+    c.cur_mod = String::new();
 
     // Entry code first, so its top-level names are known when a function body
     // refers to one by mistake.
@@ -77,7 +82,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
                 .enum_list
                 .iter()
                 .map(|n| hir::EnumDef {
-                    name: n.clone(),
+                    name: short_name(n).to_string(),
                     variants: c.enums[n]
                         .variants
                         .iter()
@@ -89,7 +94,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
                 .struct_list
                 .iter()
                 .map(|n| hir::StructDef {
-                    name: n.clone(),
+                    name: short_name(n).to_string(),
                     fields: c.structs[n].fields.iter().map(|(f, _)| f.clone()).collect(),
                 })
                 .collect(),
@@ -143,6 +148,11 @@ struct Checker {
     enum_list: Vec<String>,
     diags: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
+    /// Module being checked (`""` for the entry file) and the imports of each module.
+    cur_mod: String,
+    imports: HashMap<String, HashMap<String, String>>,
+    /// Keys of items declared `pub`.
+    public: HashSet<String>,
 }
 
 struct StructInfo {
@@ -296,15 +306,25 @@ struct EnumInfo {
 /// struct field may have. Together they bound the recursion of the VM's
 /// drop/compare/print code on hostile programs.
 const MAX_STRUCTS: usize = 1000;
+
+/// The module part of an item key: `a::b::f` -> `a::b`, `f` -> `""`.
+fn module_of(key: &str) -> &str {
+    key.rsplit_once("::").map_or("", |(m, _)| m)
+}
+
+/// The last segment of an item key.
+fn short_name(key: &str) -> &str {
+    key.rsplit("::").next().unwrap_or(key)
+}
 const MAX_TYPE_DEPTH: usize = 64;
 
 impl Checker {
     /// Register a user type name. Returns `false` (after reporting) if the name
     /// is unusable.
     fn register_type_name(&mut self, kind: &str, name: &ast::Ident) -> bool {
-        let reserved = Type::from_name(&name.name).is_some()
-            || name.name == "List"
-            || Type::is_planned(&name.name);
+        let short = name.name.rsplit("::").next().unwrap_or(&name.name);
+        let reserved =
+            Type::from_name(short).is_some() || short == "List" || Type::is_planned(short);
         if reserved {
             self.error(Diagnostic::error(
                 format!(
@@ -368,6 +388,7 @@ impl Checker {
         }
         // Pass 2: resolve field and payload types.
         for (d, _) in structs.iter().zip(&struct_ok).filter(|(_, r)| **r) {
+            self.cur_mod = module_of(&d.name.name).to_string();
             let mut fields: Vec<(String, Type)> = Vec::new();
             let mut ok = true;
             if d.fields.is_empty() || d.fields.len() > 255 {
@@ -406,6 +427,7 @@ impl Checker {
             info.ok = ok;
         }
         for (d, _) in enums.iter().zip(&enum_ok).filter(|(_, r)| **r) {
+            self.cur_mod = module_of(&d.name.name).to_string();
             let mut variants: Vec<(String, Vec<Type>)> = Vec::new();
             let mut ok = true;
             if d.variants.is_empty() || d.variants.len() > 255 {
@@ -455,6 +477,7 @@ impl Checker {
             info.variants = variants;
             info.ok = ok;
         }
+        self.cur_mod = String::new();
         // Pass 3: no type may contain itself (a value of it could never be
         // built, and unbounded nesting would be unbounded recursion at run
         // time), and nesting stays shallow.
@@ -567,10 +590,73 @@ impl Checker {
         }
     }
 
+    /// Record each module's imports and which items are `pub`.
+    fn collect_imports(&mut self, program: &ast::Program) {
+        for f in &program.funcs {
+            if f.public {
+                self.public.insert(f.name.name.clone());
+            }
+        }
+        for d in &program.structs {
+            if d.public {
+                self.public.insert(d.name.name.clone());
+            }
+        }
+        for d in &program.enums {
+            if d.public {
+                self.public.insert(d.name.name.clone());
+            }
+        }
+        for imp in &program.imports {
+            let (alias, target) = (imp.alias().to_string(), imp.target());
+            let map = self.imports.entry(imp.module.clone()).or_default();
+            match map.entry(alias) {
+                std::collections::hash_map::Entry::Occupied(e) => {
+                    self.diags.push(Diagnostic::error(
+                        format!("a module named `{}` is already imported here", e.key()),
+                        imp.span,
+                    ));
+                }
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(target);
+                }
+            }
+        }
+    }
+
+    /// The registry key for a name written in the current module: unqualified
+    /// names belong to the module itself, `alias::name` to an imported one.
+    /// Reports use of a private item from another module.
+    fn resolve_item(&mut self, name: &str, span: Span) -> String {
+        let key = match name.split_once("::") {
+            Some((alias, rest)) => match self.imports.get(&self.cur_mod).and_then(|m| m.get(alias))
+            {
+                Some(target) => format!("{target}::{rest}"),
+                None => return name.to_string(),
+            },
+            None if self.cur_mod.is_empty() => return name.to_string(),
+            None => format!("{}::{name}", self.cur_mod),
+        };
+        let known = self.fns.contains_key(&key)
+            || self.structs.contains_key(&key)
+            || self.enums.contains_key(&key);
+        if known && module_of(&key) != self.cur_mod && !self.public.contains(&key) {
+            self.error(
+                Diagnostic::error(
+                    format!("`{name}` is private to module `{}`", module_of(&key)),
+                    span,
+                )
+                .with_note("declare it with `pub` to use it from other modules"),
+            );
+        }
+        key
+    }
+
     fn collect_signatures(&mut self, funcs: &[ast::FnDecl], max_params: usize) {
         for (i, f) in funcs.iter().enumerate() {
             let name = &f.name.name;
-            if BUILTINS.contains(&name.as_str()) {
+            self.cur_mod = module_of(name).to_string();
+            if BUILTINS.contains(&short_name(name)) {
                 self.error(
                     Diagnostic::error(
                         format!("`{name}` is built in and cannot be redefined"),
@@ -641,6 +727,7 @@ impl Checker {
         self.scopes = vec![HashMap::new()];
         self.next_slot = 0;
         self.loop_depth = 0;
+        self.cur_mod = module_of(&f.name.name).to_string();
         self.fn_name = f.name.name.clone();
         self.ret = Some(sig.ok.then(|| sig.ret.clone()));
 
@@ -787,7 +874,8 @@ impl Checker {
             P::Struct(sp) => self.check_struct_pattern(sp, ty, p.span, binds),
             P::Variant { path, args } => {
                 let (ename, vname) = (&path.enum_name, &path.variant);
-                let Some(info) = self.enums.get(&ename.name) else {
+                let ekey = self.resolve_item(&ename.name, ename.span);
+                let Some(info) = self.enums.get(&ekey) else {
                     self.error(Diagnostic::error(
                         format!("unknown enum `{}`", ename.name),
                         ename.span,
@@ -797,7 +885,7 @@ impl Checker {
                 if !info.ok {
                     return None;
                 }
-                if *ty != Type::Enum(ename.name.clone()) {
+                if *ty != Type::Enum(ekey.clone()) {
                     return mismatch(self, &format!("a variant of enum `{}`", ename.name));
                 }
                 let Some(vi) = info.variants.iter().position(|(n, _)| *n == vname.name) else {
@@ -1596,7 +1684,8 @@ impl Checker {
         if t.name == "Map" || t.name == "Set" {
             return self.resolve_collection_type(t);
         }
-        if self.enums.contains_key(&t.name) {
+        let tkey = self.resolve_item(&t.name, t.span);
+        if self.enums.contains_key(&tkey) {
             if !t.args.is_empty() {
                 self.error(Diagnostic::error(
                     format!("type `{}` takes no type arguments", t.name),
@@ -1604,9 +1693,9 @@ impl Checker {
                 ));
                 return None;
             }
-            return Some(Type::Enum(t.name.clone()));
+            return Some(Type::Enum(tkey));
         }
-        if self.structs.contains_key(&t.name) {
+        if self.structs.contains_key(&tkey) {
             if !t.args.is_empty() {
                 self.error(Diagnostic::error(
                     format!("type `{}` takes no type arguments", t.name),
@@ -1614,7 +1703,7 @@ impl Checker {
                 ));
                 return None;
             }
-            return Some(Type::Struct(t.name.clone()));
+            return Some(Type::Struct(tkey));
         }
         if let Some(ty) = Type::from_name(&t.name) {
             if !t.args.is_empty() {
@@ -2953,7 +3042,8 @@ impl Checker {
             }
             AE::Variant { path, args } => {
                 let (ename, vname) = (&path.enum_name, &path.variant);
-                let Some(info) = self.enums.get(&ename.name) else {
+                let ekey = self.resolve_item(&ename.name, ename.span);
+                let Some(info) = self.enums.get(&ekey) else {
                     for a in args {
                         self.expr(a);
                     }
@@ -3019,11 +3109,12 @@ impl Checker {
                         variant: vi as u32,
                         fields,
                     },
-                    Type::Enum(ename.name.clone()),
+                    Type::Enum(ekey),
                 )
             }
             AE::StructLit { name, fields } => {
-                let Some(info) = self.structs.get(&name.name) else {
+                let skey = self.resolve_item(&name.name, name.span);
+                let Some(info) = self.structs.get(&skey) else {
                     for (_, e) in fields {
                         self.expr(e);
                     }
@@ -3098,7 +3189,7 @@ impl Checker {
                 let exprs = slots.into_iter().flatten().collect();
                 (
                     hir::ExprKind::StructNew { def, fields: exprs },
-                    Type::Struct(name.name.clone()),
+                    Type::Struct(skey),
                 )
             }
             AE::Field { base, name } => {
@@ -3304,7 +3395,8 @@ impl Checker {
         span: Span,
     ) -> Option<hir::Expr> {
         // Parameter types give `[]` arguments something to infer from.
-        let sig = self.fns.get(&callee.name).cloned();
+        let fkey = self.resolve_item(&callee.name, callee.span);
+        let sig = self.fns.get(&fkey).cloned();
         let mut checked = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
             let expected = sig.as_ref().filter(|s| s.ok).and_then(|s| s.params.get(i));
