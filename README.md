@@ -4,7 +4,8 @@ BRIQUE is a statically typed programming language implemented in Rust. This
 repository is a Cargo monorepo containing the compiler, bytecode format,
 verifier and virtual machine.
 
-**Status: 0.4.0 "Advanced data types"** — `Float`, `List<T>`, tuples, `for`
+**Status: 0.5.0 "Modules and projects"** — modules (`import`, `pub`) and
+`brique.toml` projects on top of the 0.4.0 language: `Float`, `List<T>`, tuples, `for`
 loops, structs, enums, `match` (statement and expression, struct patterns),
 `Map` and `Set`, recursive types, nested assignment and warnings. Only what
 is listed below exists. The
@@ -34,6 +35,13 @@ library, LSP, …) is planned, not implemented.
 
 Not yet implemented (reserved words are rejected with a clear message):
 traits, async, the other numeric types, string interpolation.
+
+## Projects
+
+`brique init my-app` creates `brique.toml` and `src/main.bq`; inside the
+directory, `brique run`, `brique check` and `brique compile` use the manifest's
+`entry`. Modules are imported with `import a::b;` (file `a/b.bq` next to the
+entry file). Dependencies and a lockfile are not implemented yet.
 
 ## Build and run
 

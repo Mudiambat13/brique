@@ -589,3 +589,41 @@ fn multi_file_errors_name_the_right_file() {
     assert!(err.contains("bad.bq:2:12"), "{err}");
     assert!(err.contains("2 |     return \"s\";"), "{err}");
 }
+
+#[test]
+fn init_creates_a_project_that_runs_without_arguments() {
+    let dir = std::env::temp_dir().join(format!("brique-init-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let o = brique().arg("init").arg(&dir).output().unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(dir.join("brique.toml").exists() && dir.join("src/main.bq").exists());
+    for cmd in ["run", "check"] {
+        let o = brique().arg(cmd).current_dir(&dir).output().unwrap();
+        assert!(o.status.success(), "{cmd}: {}", stderr(&o));
+    }
+    let o = brique().arg("run").current_dir(&dir).output().unwrap();
+    assert_eq!(stdout(&o), "Hello from BRIQUE\n");
+    // a second `init` refuses to overwrite
+    let o = brique().arg("init").arg(&dir).output().unwrap();
+    assert_eq!(o.status.code(), Some(4));
+    // a broken manifest is a usage error naming the problem
+    fs::write(
+        dir.join("brique.toml"),
+        "[package]\nname = \"x\"\nbogus = \"1\"\n",
+    )
+    .unwrap();
+    let o = brique().arg("run").current_dir(&dir).output().unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stderr(&o).contains("unknown key `bogus`"), "{}", stderr(&o));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn no_file_and_no_manifest_is_a_usage_error() {
+    let dir = std::env::temp_dir().join(format!("brique-empty-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let o = brique().arg("run").current_dir(&dir).output().unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stderr(&o).contains("no `brique.toml`"));
+    let _ = fs::remove_dir_all(&dir);
+}
