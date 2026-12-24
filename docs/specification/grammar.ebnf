@@ -18,7 +18,8 @@ statement      = let_stmt | assign_stmt | if_stmt | while_stmt | loop_stmt | for
 let_stmt       = ( "let" | "var" ) , identifier , [ ":" , type ] , "=" , expression , ";" ;
 (* literals: map_lit = "{" [ expr ":" expr { "," expr ":" expr } [ "," ] ] "}" ;
    set_lit = "{" expr { "," expr } [ "," ] "}" ;  `{}` is empty; type comes from context *)
-assign_stmt    = identifier , [ "[" , expression , "]" | "." , identifier ] ,
+assign_stmt    = identifier , { "[" , expression , "]" | "." , identifier } ,   (* at most 32 links *)
+                
                  ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) , expression , ";" ;
 while_stmt     = "while" , expression , block ;
 loop_stmt      = "loop" , block ;

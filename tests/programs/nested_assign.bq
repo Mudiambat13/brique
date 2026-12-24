@@ -1,0 +1,24 @@
+// Nested assignment: fields, indices and mixtures, with value semantics.
+struct Inner { n: Int, tags: List<String> }
+struct Outer { name: String, inner: Inner, grid: List<List<Int>> }
+
+var o = Outer { name: "o", inner: Inner { n: 1, tags: ["a"] }, grid: [[1, 2], [3, 4]] };
+let before = o;
+o.inner.n = 10;
+o.inner.n += 5;
+o.inner.tags[0] = "z";
+o.grid[1][0] = 30;
+o.grid[0][1] = o.grid[0][1] + 20;
+print(o);
+print(before);
+
+var m: Map<String, Inner> = {"k": Inner { n: 0, tags: [] }};
+m["k"].n = 7;
+print(m);
+
+fn next(i: Int) -> Int { return i + 1; }
+var g = [[0, 0], [0, 0]];
+var i = 0;
+g[i][next(i)] = 9;
+g[next(i)][i] = 8;
+print(g);

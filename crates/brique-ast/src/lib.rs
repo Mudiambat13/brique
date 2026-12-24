@@ -139,6 +139,14 @@ pub enum StmtKind {
         op: Option<BinaryOp>,
         value: Expr,
     },
+    /// Assignment to a nested place such as `a.b.c = v` or `xs[i][j] += v`:
+    /// `target` is a chain of field/index accesses of at least two links
+    /// rooted at a variable.
+    AssignPath {
+        target: Expr,
+        op: Option<BinaryOp>,
+        value: Expr,
+    },
     While {
         cond: Expr,
         body: Block,

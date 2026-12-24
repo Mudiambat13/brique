@@ -1,0 +1,4 @@
+// error: mismatched types: field `n` has type `Int`, found `String`
+struct I { n: Int } struct O { i: I }
+var o = O { i: I { n: 1 } };
+o.i.n = "x";

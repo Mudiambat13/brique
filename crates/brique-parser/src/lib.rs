@@ -12,6 +12,9 @@ use brique_lexer::{lex, Token, TokenKind};
 /// stack.
 pub const MAX_NESTING: usize = 256;
 
+/// Longest chain of `.field` / `[index]` links in an assignment target.
+pub const MAX_PLACE_LINKS: usize = 32;
+
 /// After this many diagnostics the parser gives up: later errors are almost
 /// always cascades, and unbounded output helps nobody.
 pub const MAX_ERRORS: usize = 100;
@@ -284,47 +287,107 @@ impl Parser {
         if Self::is_assign_op(at(self.pos + 1)) {
             return true;
         }
-        if *at(self.pos + 1) == TokenKind::Dot
-            && matches!(at(self.pos + 2), TokenKind::Ident(_))
-            && Self::is_assign_op(at(self.pos + 3))
-        {
-            return true;
-        }
-        if *at(self.pos + 1) != TokenKind::LBracket {
-            return false;
-        }
-        let mut depth = 0usize;
         let mut i = self.pos + 1;
         while i <= last {
             match at(i) {
-                TokenKind::LBracket => depth += 1,
-                TokenKind::RBracket => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Self::is_assign_op(at(i + 1));
+                TokenKind::Dot if matches!(at(i + 1), TokenKind::Ident(_)) => i += 2,
+                TokenKind::LBracket => {
+                    let mut depth = 0usize;
+                    loop {
+                        match at(i) {
+                            TokenKind::LBracket => depth += 1,
+                            TokenKind::RBracket => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            TokenKind::Semi
+                            | TokenKind::LBrace
+                            | TokenKind::RBrace
+                            | TokenKind::Eof => return false,
+                            _ => {}
+                        }
+                        i += 1;
                     }
+                    i += 1;
                 }
-                TokenKind::Semi | TokenKind::LBrace | TokenKind::RBrace | TokenKind::Eof => {
-                    return false;
-                }
-                _ => {}
+                other => return Self::is_assign_op(other),
             }
-            i += 1;
         }
         false
     }
 
     fn assign_stmt(&mut self) -> PResult<Stmt> {
         let target = self.ident("as assignment target")?;
-        let mut index = None;
-        let mut field = None;
-        if self.at(&TokenKind::LBracket) {
-            self.advance();
-            index = Some(self.nested_expr()?);
-            self.expect(TokenKind::RBracket, " to close the index")?;
-        } else if self.at(&TokenKind::Dot) {
-            self.advance();
-            field = Some(self.ident("as the field name after `.`")?);
+        let mut index: Option<Expr> = None;
+        let mut field: Option<Ident> = None;
+        let mut path: Option<Expr> = None;
+        let mut links = 0usize;
+        while self.at(&TokenKind::LBracket) || self.at(&TokenKind::Dot) {
+            links += 1;
+            if links > MAX_PLACE_LINKS {
+                let span = self.cur().span;
+                return self.err(Diagnostic::error(
+                    format!("an assignment target can have at most {MAX_PLACE_LINKS} links"),
+                    span,
+                ));
+            }
+            if links == 2 {
+                // switch to the general form
+                let first = Expr {
+                    kind: ExprKind::Ident(target.name.clone()),
+                    span: target.span,
+                };
+                path = Some(match (index.take(), field.take()) {
+                    (Some(i), _) => Expr {
+                        span: target.span.merge(i.span),
+                        kind: ExprKind::Index {
+                            base: Box::new(first),
+                            index: Box::new(i),
+                        },
+                    },
+                    (_, Some(f)) => Expr {
+                        span: target.span.merge(f.span),
+                        kind: ExprKind::Field {
+                            base: Box::new(first),
+                            name: f,
+                        },
+                    },
+                    _ => first,
+                });
+            }
+            let (new_index, new_field, end) = if self.at(&TokenKind::LBracket) {
+                self.advance();
+                let i = self.nested_expr()?;
+                let close = self.expect(TokenKind::RBracket, " to close the index")?;
+                (Some(i), None, close.span)
+            } else {
+                self.advance();
+                let f = self.ident("as the field name after `.`")?;
+                let end = f.span;
+                (None, Some(f), end)
+            };
+            if let Some(base) = path.take() {
+                let span = base.span.merge(end);
+                path = Some(Expr {
+                    kind: match (new_index, new_field) {
+                        (Some(i), _) => ExprKind::Index {
+                            base: Box::new(base),
+                            index: Box::new(i),
+                        },
+                        (_, Some(f)) => ExprKind::Field {
+                            base: Box::new(base),
+                            name: f,
+                        },
+                        _ => unreachable!("a link is an index or a field"),
+                    },
+                    span,
+                });
+            } else {
+                index = new_index;
+                field = new_field;
+            }
         }
         let op_tok = self.advance();
         let op = match op_tok.kind {
@@ -337,6 +400,12 @@ impl Parser {
         };
         let value = self.expr()?;
         self.expect_semi(" after assignment")?;
+        if let Some(target) = path {
+            return Ok(Stmt {
+                span: Span::new(target.span.start, self.prev_end()),
+                kind: StmtKind::AssignPath { target, op, value },
+            });
+        }
         Ok(Stmt {
             span: Span::new(target.span.start, self.prev_end()),
             kind: StmtKind::Assign {
@@ -1693,7 +1762,6 @@ mod tests {
         assert!(errs("t.;")[0].contains("tuple field number"));
         assert!(errs("let a: List<Int = x;")[0].contains("expected `>`"));
         assert!(errs("let a: (Int, = x;")[0].contains("expected identifier as a type name"));
-        assert!(errs("xs[0][1] = 2;")[0].contains("invalid assignment target"));
         assert!(errs("f(x) = 2;")[0].contains("invalid assignment target"));
         assert!(errs("1 = 2;")[0].contains("invalid assignment target"));
     }
@@ -1812,7 +1880,6 @@ mod tests {
         };
         assert!(field.is_none());
         assert!(matches!(p.stmts[3].kind, StmtKind::Expr(_)));
-        assert!(errs("a.b.c = 1;")[0].contains("invalid assignment target"));
         assert!(errs("f().x = 1;")[0].contains("invalid assignment target"));
     }
 
@@ -1923,5 +1990,23 @@ mod tests {
         assert!(errs("let s = {1, 2;")[0].contains("expected `}`"));
         let deep = format!("let x = {}1{};", "{".repeat(5000), "}".repeat(5000));
         assert!(errs(&deep)[0].contains("nested too deeply"));
+    }
+
+    #[test]
+    fn nested_assignment_targets() {
+        let p = ok("a.b.c = 1; xs[0][1] += 2; a.b[i].c = 3; a[0] = 1; a.b = 2;");
+        let kinds: Vec<&str> = p
+            .stmts
+            .iter()
+            .map(|s| match s.kind {
+                StmtKind::AssignPath { .. } => "path",
+                StmtKind::Assign { .. } => "simple",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["path", "path", "path", "simple", "simple"]);
+        let long = format!("a{} = 1;", ".b".repeat(5000));
+        assert!(errs(&long)[0].contains("at most"));
+        assert!(!errs("a.b. = 1;").is_empty());
     }
 }

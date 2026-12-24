@@ -41,6 +41,8 @@ First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples, structs, en
   `{k: v}` / `{a, b}`, `m[k]`, `m[k] = v`, `len`, `contains`, `keys`, `values`,
   `insert`, `remove`, `for x in set`; run-time error `KeyNotFound`. Bytecode
   format version 7.
+- Nested assignment targets: `a.b.c = v`, `xs[i][j] = v`, `m[k].f += v`
+  (lowered by the checker; no new bytecode).
 - Enums with payloads (`enum Shape { Circle(Float), Empty }`, `Shape::Circle(1.0)`)
   and `match` statements with literal, tuple, variant, binding, wildcard and
   alternative patterns. `match` must be exhaustive (checked, with a work budget).
