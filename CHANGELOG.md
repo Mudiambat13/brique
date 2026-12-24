@@ -48,6 +48,9 @@ First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples, structs, en
 - Struct patterns (`Point { x: 0, y, .. }`) in `match`, nestable and exhaustiveness-checked.
 - Warnings: unreachable `match` arms (arms after a catch-all). Warnings are
   shown by `run`, `check` and `compile` and never change the exit code.
+- Recursive structs and enums (linked lists, trees). A type must have at least
+  one finite value. VM: iterative drop and equality, printing capped at 200
+  levels.
 - Enums with payloads (`enum Shape { Circle(Float), Empty }`, `Shape::Circle(1.0)`)
   and `match` statements with literal, tuple, variant, binding, wildcard and
   alternative patterns. `match` must be exhaustive (checked, with a work budget).

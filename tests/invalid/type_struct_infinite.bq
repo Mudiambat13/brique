@@ -1,0 +1,2 @@
+// error: type `S` has no finite values
+struct S { s: S }

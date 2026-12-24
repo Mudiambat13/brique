@@ -1,0 +1,8 @@
+Chain::Cons(1, Chain::Cons(2, Chain::Cons(3, Chain::Nil)))
+6
+true
+false
+[1, 2, 3, 5, 8, 9]
+4
+Dir { name: "b", children: [Dir { name: "c", children: [] }] }
+true

@@ -846,4 +846,22 @@ if answer == 42 {
         let ok: String = (0..255).map(|i| format!("V{i}, ")).collect();
         assert!(run_src(&format!("enum E {{ {ok} }} print(E::V254);")).is_ok());
     }
+
+    #[test]
+    fn deep_recursive_values_are_safe() {
+        let src = "enum C { Nil, Cons(Int, C) }\n\
+            var a = C::Nil; var b = C::Nil; var i = 0;\n\
+            while i < 300000 { a = C::Cons(i, a); b = C::Cons(i, b); i += 1; }\n\
+            print(a == b);\n\
+            b = C::Cons(0, b);\n\
+            print(a == b);\n\
+            print(a);\n";
+        let out = run_src(src).unwrap();
+        let mut lines = out.lines();
+        assert_eq!(lines.next(), Some("true"));
+        assert_eq!(lines.next(), Some("false"));
+        let printed = lines.next().unwrap();
+        assert!(printed.contains("..."), "deep values print truncated");
+        assert!(printed.len() < 100_000);
+    }
 }

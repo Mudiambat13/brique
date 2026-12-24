@@ -1,2 +1,0 @@
-// error: cannot contain itself
-enum Tree { Leaf, Node(List<Tree>) }

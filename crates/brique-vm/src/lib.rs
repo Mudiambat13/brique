@@ -87,7 +87,7 @@ impl fmt::Display for RuntimeError {
 impl std::error::Error for RuntimeError {}
 
 /// Not `Eq`: `Float` follows IEEE 754 (`NaN != NaN`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 enum Value {
     Unit,
     Int(i64),
@@ -136,18 +136,151 @@ impl Key {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct EnumVal {
     def: u32,
     variant: u8,
     fields: Vec<Value>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct StructVal {
     def: u32,
     fields: Vec<Value>,
 }
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Value) -> bool {
+        values_equal(self, other)
+    }
+}
+
+/// Structural equality with an explicit work stack: recursive types allow
+/// values nested far deeper than the host stack could recurse.
+fn values_equal(a: &Value, b: &Value) -> bool {
+    let mut stack: Vec<(&Value, &Value)> = vec![(a, b)];
+    while let Some((a, b)) = stack.pop() {
+        match (a, b) {
+            (Value::Unit, Value::Unit) => {}
+            (Value::Int(x), Value::Int(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Value::Float(x), Value::Float(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Value::Bool(x), Value::Bool(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Value::Str(x), Value::Str(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Value::List(x), Value::List(y)) => {
+                if x.len() != y.len() {
+                    return false;
+                }
+                stack.extend(x.iter().zip(y.iter()));
+            }
+            (Value::Tuple(x), Value::Tuple(y)) => {
+                if x.len() != y.len() {
+                    return false;
+                }
+                stack.extend(x.iter().zip(y.iter()));
+            }
+            (Value::Struct(x), Value::Struct(y)) => {
+                if x.def != y.def || x.fields.len() != y.fields.len() {
+                    return false;
+                }
+                stack.extend(x.fields.iter().zip(y.fields.iter()));
+            }
+            (Value::Enum(x), Value::Enum(y)) => {
+                if x.def != y.def || x.variant != y.variant || x.fields.len() != y.fields.len() {
+                    return false;
+                }
+                stack.extend(x.fields.iter().zip(y.fields.iter()));
+            }
+            (Value::Map(x), Value::Map(y)) => {
+                if x.len() != y.len() {
+                    return false;
+                }
+                for ((k1, v1), (k2, v2)) in x.iter().zip(y.iter()) {
+                    if k1 != k2 {
+                        return false;
+                    }
+                    stack.push((v1, v2));
+                }
+            }
+            (Value::Set(x), Value::Set(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+impl Drop for EnumVal {
+    fn drop(&mut self) {
+        drop_fields(std::mem::take(&mut self.fields));
+    }
+}
+
+impl Drop for StructVal {
+    fn drop(&mut self) {
+        drop_fields(std::mem::take(&mut self.fields));
+    }
+}
+
+/// Free a (possibly very deep) value without recursion: children that nobody
+/// else holds are moved onto a work stack instead of being dropped in place.
+fn drop_fields(fields: Vec<Value>) {
+    if fields.is_empty() {
+        return;
+    }
+    let mut stack = fields;
+    while let Some(v) = stack.pop() {
+        match v {
+            Value::Enum(rc) => {
+                if let Ok(mut inner) = Rc::try_unwrap(rc) {
+                    stack.append(&mut inner.fields);
+                }
+            }
+            Value::Struct(rc) => {
+                if let Ok(mut inner) = Rc::try_unwrap(rc) {
+                    stack.append(&mut inner.fields);
+                }
+            }
+            Value::List(rc) => {
+                if let Ok(items) = Rc::try_unwrap(rc) {
+                    stack.extend(items);
+                }
+            }
+            Value::Tuple(rc) => {
+                if Rc::strong_count(&rc) == 1 {
+                    stack.extend(rc.iter().cloned());
+                }
+            }
+            Value::Map(rc) => {
+                if let Ok(m) = Rc::try_unwrap(rc) {
+                    stack.extend(m.into_values());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Printing stops descending below this many levels and writes `...`.
+const MAX_PRINT_DEPTH: usize = 200;
 
 /// The module's type tables, needed to print values.
 struct Defs<'a> {
@@ -156,9 +289,23 @@ struct Defs<'a> {
 }
 
 /// Write `v` the way `print` shows it. Top-level strings are raw; strings
-/// inside lists and tuples are quoted. Recursion depth is bounded by the
-/// static nesting depth of the value's type.
-fn write_value<W: Write>(out: &mut W, defs: &Defs, v: &Value, nested: bool) -> std::io::Result<()> {
+/// inside lists and tuples are quoted. Values nested deeper than
+/// `MAX_PRINT_DEPTH` (possible with recursive types) print as `...`.
+fn write_value<W: Write>(
+    out: &mut W,
+    defs: &Defs,
+    v: &Value,
+    nested: bool,
+    depth: usize,
+) -> std::io::Result<()> {
+    if depth > MAX_PRINT_DEPTH
+        && !matches!(
+            v,
+            Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_) | Value::Unit
+        )
+    {
+        return out.write_all(b"...");
+    }
     match v {
         Value::Int(n) => write!(out, "{n}"),
         Value::Float(f) => write!(out, "{f:?}"),
@@ -172,7 +319,7 @@ fn write_value<W: Write>(out: &mut W, defs: &Defs, v: &Value, nested: bool) -> s
                 if i > 0 {
                     out.write_all(b", ")?;
                 }
-                write_value(out, defs, x, true)?;
+                write_value(out, defs, x, true, depth + 1)?;
             }
             out.write_all(b"]")
         }
@@ -182,9 +329,9 @@ fn write_value<W: Write>(out: &mut W, defs: &Defs, v: &Value, nested: bool) -> s
                 if i > 0 {
                     out.write_all(b", ")?;
                 }
-                write_value(out, defs, &k.to_value(), true)?;
+                write_value(out, defs, &k.to_value(), true, depth + 1)?;
                 out.write_all(b": ")?;
-                write_value(out, defs, x, true)?;
+                write_value(out, defs, x, true, depth + 1)?;
             }
             out.write_all(b"}")
         }
@@ -194,7 +341,7 @@ fn write_value<W: Write>(out: &mut W, defs: &Defs, v: &Value, nested: bool) -> s
                 if i > 0 {
                     out.write_all(b", ")?;
                 }
-                write_value(out, defs, &k.to_value(), true)?;
+                write_value(out, defs, &k.to_value(), true, depth + 1)?;
             }
             out.write_all(b"}")
         }
@@ -211,7 +358,7 @@ fn write_value<W: Write>(out: &mut W, defs: &Defs, v: &Value, nested: bool) -> s
                     if i > 0 {
                         out.write_all(b", ")?;
                     }
-                    write_value(out, defs, x, true)?;
+                    write_value(out, defs, x, true, depth + 1)?;
                 }
                 out.write_all(b")")?;
             }
@@ -230,7 +377,7 @@ fn write_value<W: Write>(out: &mut W, defs: &Defs, v: &Value, nested: bool) -> s
                     .and_then(|d| d.fields.get(i))
                     .map_or("?", |f| f.as_str());
                 write!(out, "{name}: ")?;
-                write_value(out, defs, x, true)?;
+                write_value(out, defs, x, true, depth + 1)?;
             }
             out.write_all(b" }")
         }
@@ -240,7 +387,7 @@ fn write_value<W: Write>(out: &mut W, defs: &Defs, v: &Value, nested: bool) -> s
                 if i > 0 {
                     out.write_all(b", ")?;
                 }
-                write_value(out, defs, x, true)?;
+                write_value(out, defs, x, true, depth + 1)?;
             }
             out.write_all(b")")
         }
@@ -462,6 +609,7 @@ impl Frame<'_> {
                         },
                         &v,
                         false,
+                        0,
                     )
                     .and_then(|()| out.write_all(b"\n"));
                     if let Err(e) = res {
