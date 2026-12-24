@@ -16,6 +16,8 @@ pub struct Program {
     /// bytecode function table, where `main` is 0, so function `i` of this
     /// vector has index `i + 1`.
     pub functions: Vec<Function>,
+    /// Non-fatal diagnostics (`Severity::Warning`) in source order.
+    pub warnings: Vec<brique_diagnostics::Diagnostic>,
     /// Struct definitions; `StructNew { def }` indexes this vector.
     pub structs: Vec<StructDef>,
     /// Enum definitions; `EnumNew { def }` indexes this vector.

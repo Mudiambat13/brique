@@ -46,6 +46,8 @@ First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples, structs, en
 - `match` as an expression (`let k = match n { 0 => "zero", _ => "other" };`),
   lowered to nested conditional expressions; no new bytecode.
 - Struct patterns (`Point { x: 0, y, .. }`) in `match`, nestable and exhaustiveness-checked.
+- Warnings: unreachable `match` arms (arms after a catch-all). Warnings are
+  shown by `run`, `check` and `compile` and never change the exit code.
 - Enums with payloads (`enum Shape { Circle(Float), Empty }`, `Shape::Circle(1.0)`)
   and `match` statements with literal, tuple, variant, binding, wildcard and
   alternative patterns. `match` must be exhaustive (checked, with a work budget).

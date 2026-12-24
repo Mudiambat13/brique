@@ -521,3 +521,22 @@ fn tempdir(tag: &str) -> PathBuf {
     fs::create_dir_all(&d).unwrap();
     d
 }
+
+#[test]
+fn warnings_are_printed_but_do_not_fail_the_run() {
+    let o = brique()
+        .args(["run"])
+        .arg(root().join("tests/warnings/unreachable_arm.bq"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(stdout(&o), "any\n");
+    assert!(stderr(&o).contains("warning: unreachable `match` arm"));
+    let o = brique()
+        .args(["check"])
+        .arg(root().join("tests/warnings/unreachable_arm.bq"))
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    assert!(stderr(&o).contains("warning: unreachable"));
+}

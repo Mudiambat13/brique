@@ -101,6 +101,12 @@ A struct pattern names the struct and matches its fields: `Point { x: 0, y }`.
 Without `..` every field must be listed. Struct patterns nest inside tuple,
 variant and other struct patterns, and take part in the exhaustiveness check.
 
+### Warnings
+
+The compiler prints warnings to standard error and still compiles. Currently
+it warns about a `match` arm that can never run because earlier arms already
+cover every value (for example any arm after `_`).
+
 ### Structs
 
 ```
