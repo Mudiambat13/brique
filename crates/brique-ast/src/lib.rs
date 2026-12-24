@@ -2,7 +2,7 @@
 
 use brique_diagnostics::Span;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Program {
     /// Top-level function declarations, in source order.
     pub funcs: Vec<FnDecl>,
@@ -12,6 +12,33 @@ pub struct Program {
     pub enums: Vec<EnumDecl>,
     /// Top-level statements: the program's entry code (`main`).
     pub stmts: Vec<Stmt>,
+    /// `import` declarations of every module.
+    pub imports: Vec<ImportDecl>,
+}
+
+/// `import a::b;` — module `a::b` is loaded from `a/b.bq` and used as `b::name`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportDecl {
+    /// The module containing the import (`""` for the entry file).
+    pub module: String,
+    pub path: Vec<Ident>,
+    pub span: Span,
+}
+
+impl ImportDecl {
+    /// Dotted-by-`::` module name, e.g. `a::b`.
+    pub fn target(&self) -> String {
+        self.path
+            .iter()
+            .map(|i| i.name.as_str())
+            .collect::<Vec<_>>()
+            .join("::")
+    }
+
+    /// The name used to refer to the module: its last segment.
+    pub fn alias(&self) -> &str {
+        self.path.last().map_or("", |i| i.name.as_str())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,6 +49,7 @@ pub struct Param {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructDecl {
+    pub public: bool,
     pub name: Ident,
     pub fields: Vec<Param>,
     pub span: Span,
@@ -29,6 +57,7 @@ pub struct StructDecl {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumDecl {
+    pub public: bool,
     pub name: Ident,
     pub variants: Vec<VariantDecl>,
     pub span: Span,
@@ -102,6 +131,7 @@ pub enum PatKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
+    pub public: bool,
     pub name: Ident,
     pub params: Vec<Param>,
     /// `None` means the function returns `Unit`.

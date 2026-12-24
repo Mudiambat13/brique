@@ -101,6 +101,34 @@ A struct pattern names the struct and matches its fields: `Point { x: 0, y }`.
 Without `..` every field must be listed. Struct patterns nest inside tuple,
 variant and other struct patterns, and take part in the exhaustiveness check.
 
+## Modules
+
+A program is an entry file plus the modules it imports. `import a::b;` loads
+`a/b.bq`, found relative to the **entry file's directory** (not the importing
+file), and makes the module available under its last segment, `b`:
+
+```
+// main.bq
+import geo::shapes;
+let p = shapes::Point { x: 1, y: 2 };
+print(shapes::area(shapes::Shape::Circle(2.0)));
+match p { shapes::Point { x, .. } => { print(x); } }
+```
+
+* Qualified names work wherever a name does: functions (`b::f(x)`), struct
+  literals and types (`b::P { .. }`, `x: b::P`), enums (`b::E::V(..)`) and
+  patterns. Items of the module itself are used unqualified.
+* Only items declared `pub` (`pub fn`, `pub struct`, `pub enum`) can be used
+  from other modules; fields of a public struct are all accessible.
+* A module file contains only declarations and `import`s; statements belong in
+  the entry file. Imports must come before the code that uses them.
+* Imports may be circular. Two imports with the same last segment in one file
+  are an error. A module path has at most 8 segments and a program at most 256
+  modules.
+* Diagnostics name the file and line of the module they occur in. `print` shows
+  a type by its short name (`Point { .. }`), diagnostics by its full one
+  (`geo::shapes::Point`).
+
 ### Warnings
 
 The compiler prints warnings to standard error and still compiles. Currently

@@ -1,0 +1,3 @@
+// error: mismatched types
+import bad;
+print(bad::f());

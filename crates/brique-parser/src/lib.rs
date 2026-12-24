@@ -5,7 +5,8 @@
 
 use brique_ast::*;
 use brique_diagnostics::{Diagnostic, Span};
-use brique_lexer::{lex, Token, TokenKind};
+use brique_lexer::{lex_at, Token, TokenKind};
+use std::collections::HashSet;
 
 /// Maximum syntactic nesting (blocks, parentheses, operator chains). Bounds the
 /// recursion depth of every later phase, so hostile input cannot overflow the
@@ -19,10 +20,24 @@ pub const MAX_PLACE_LINKS: usize = 32;
 /// always cascades, and unbounded output helps nobody.
 pub const MAX_ERRORS: usize = 100;
 
+/// Longest `import a::b::c` path.
+pub const MAX_IMPORT_SEGMENTS: usize = 8;
+
+fn last_segment(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
 /// Parse `source`. The program is only meaningful when no diagnostics are returned.
 pub fn parse(source: &str) -> (Program, Vec<Diagnostic>) {
-    let (tokens, diags) = lex(source);
+    parse_at(source, 0)
+}
+
+/// Parse `source`, whose first byte has offset `base` in the shared offset
+/// space of a multi-file program.
+pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
+    let (tokens, diags) = lex_at(source, base);
     let mut p = Parser {
+        aliases: HashSet::new(),
         tokens,
         pos: 0,
         diags,
@@ -33,14 +48,39 @@ pub fn parse(source: &str) -> (Program, Vec<Diagnostic>) {
     let mut funcs = Vec::new();
     let mut structs = Vec::new();
     let mut enums = Vec::new();
+    let mut imports = Vec::new();
     while !p.at(&TokenKind::Eof) && !p.too_many_errors() {
         let before = p.pos;
+        let public = p.at(&TokenKind::Pub);
+        if public {
+            p.advance();
+            if !matches!(
+                p.cur().kind,
+                TokenKind::Fn | TokenKind::Enum | TokenKind::Struct
+            ) {
+                let span = p.cur().span;
+                p.diags.push(
+                    Diagnostic::error(
+                        format!(
+                            "expected `fn`, `struct` or `enum` after `pub`, found {}",
+                            p.cur().kind.describe()
+                        ),
+                        span,
+                    )
+                    .with_note("only declarations can be public"),
+                );
+                p.recover(before);
+                continue;
+            }
+        }
         let res = if p.at(&TokenKind::Fn) {
-            p.fn_decl().map(|f| funcs.push(f))
+            p.fn_decl(public).map(|f| funcs.push(f))
         } else if p.at(&TokenKind::Enum) {
-            p.enum_decl().map(|d| enums.push(d))
+            p.enum_decl(public).map(|d| enums.push(d))
         } else if p.at(&TokenKind::Struct) {
-            p.struct_decl().map(|d| structs.push(d))
+            p.struct_decl(public).map(|d| structs.push(d))
+        } else if p.at(&TokenKind::Import) {
+            p.import_decl().map(|d| imports.push(d))
         } else {
             p.stmt().map(|s| stmts.push(s))
         };
@@ -62,6 +102,7 @@ pub fn parse(source: &str) -> (Program, Vec<Diagnostic>) {
             structs,
             enums,
             stmts,
+            imports,
         },
         p.diags,
     )
@@ -70,6 +111,8 @@ pub fn parse(source: &str) -> (Program, Vec<Diagnostic>) {
 type PResult<T> = Result<T, ()>;
 
 struct Parser {
+    /// Names introduced by `import`; `alias::name` is read as one qualified name.
+    aliases: HashSet<String>,
     tokens: Vec<Token>,
     pos: usize,
     diags: Vec<Diagnostic>,
@@ -90,6 +133,12 @@ impl Parser {
 
     fn at(&self, k: &TokenKind) -> bool {
         same_variant(&self.cur().kind, k)
+    }
+
+    /// The kind of the token `n` places after the current one.
+    fn peek_kind(&self, n: usize) -> &TokenKind {
+        let i = (self.pos + n).min(self.tokens.len() - 1);
+        &self.tokens[i].kind
     }
 
     fn advance(&mut self) -> Token {
@@ -480,7 +529,49 @@ impl Parser {
         })
     }
 
-    fn fn_decl(&mut self) -> PResult<FnDecl> {
+    /// `import a::b;`
+    fn import_decl(&mut self) -> PResult<ImportDecl> {
+        let start = self.advance().span.start; // `import`
+        let mut path = vec![self.ident("as a module name")?];
+        while self.at(&TokenKind::ColonColon) {
+            self.advance();
+            if path.len() >= MAX_IMPORT_SEGMENTS {
+                let span = self.cur().span;
+                return self.err(Diagnostic::error(
+                    format!("a module path can have at most {MAX_IMPORT_SEGMENTS} segments"),
+                    span,
+                ));
+            }
+            path.push(self.ident("as a module name after `::`")?);
+        }
+        self.expect_semi(" after the import")?;
+        let span = Span::new(start, self.prev_end());
+        if let Some(last) = path.last() {
+            self.aliases.insert(last.name.clone());
+        }
+        Ok(ImportDecl {
+            module: String::new(),
+            path,
+            span,
+        })
+    }
+
+    /// An identifier, or `alias::name` when `alias` was imported.
+    fn qualified_name(&mut self, name: String, span: Span) -> (String, Span) {
+        if self.aliases.contains(&name)
+            && *self.peek_kind(0) == TokenKind::ColonColon
+            && matches!(self.peek_kind(1), TokenKind::Ident(_))
+        {
+            self.advance(); // `::`
+            let tok = self.advance();
+            if let TokenKind::Ident(item) = tok.kind {
+                return (format!("{name}::{item}"), span.merge(tok.span));
+            }
+        }
+        (name, span)
+    }
+
+    fn fn_decl(&mut self, public: bool) -> PResult<FnDecl> {
         let start = self.advance().span.start; // `fn`
         let name = self.ident("as the function name")?;
         self.expect(TokenKind::LParen, " after the function name")?;
@@ -513,6 +604,7 @@ impl Parser {
         self.leave();
         let body = body?;
         Ok(FnDecl {
+            public,
             name,
             params,
             ret,
@@ -615,6 +707,11 @@ impl Parser {
             });
         }
         let id = self.ident("as a type name")?;
+        let (qname, qspan) = self.qualified_name(id.name, id.span);
+        let id = Ident {
+            name: qname,
+            span: qspan,
+        };
         let mut args = Vec::new();
         if self.at(&TokenKind::Lt) {
             self.advance();
@@ -905,13 +1002,14 @@ impl Parser {
 
     fn ident_atom(&mut self, name: String, span: Span) -> PResult<Expr> {
         self.advance();
+        let (name, span) = self.qualified_name(name, span);
         if self.at(&TokenKind::ColonColon) {
             self.variant_expr(Ident { name, span })
         } else if self.at(&TokenKind::LParen) {
             self.call(Ident { name, span })
         } else if self.at(&TokenKind::LBrace)
             && !self.no_struct
-            && name.starts_with(|c: char| c.is_uppercase())
+            && last_segment(&name).starts_with(|c: char| c.is_uppercase())
         {
             self.struct_lit(Ident { name, span })
         } else {
@@ -1122,7 +1220,7 @@ impl Parser {
         })
     }
 
-    fn enum_decl(&mut self) -> PResult<EnumDecl> {
+    fn enum_decl(&mut self, public: bool) -> PResult<EnumDecl> {
         let start = self.advance().span.start; // `enum`
         let name = self.ident("as the enum name")?;
         self.expect(TokenKind::LBrace, " after the enum name")?;
@@ -1154,6 +1252,7 @@ impl Parser {
         }
         self.expect(TokenKind::RBrace, " to close the enum")?;
         Ok(EnumDecl {
+            public,
             name,
             variants,
             span: Span::new(start, self.prev_end()),
@@ -1265,6 +1364,11 @@ impl Parser {
         match tok.kind {
             TokenKind::Ident(name) => {
                 self.advance();
+                let (name, name_span) = self.qualified_name(name, tok.span);
+                let tok = Token {
+                    kind: TokenKind::Eof,
+                    span: name_span,
+                };
                 if self.at(&TokenKind::ColonColon) {
                     self.advance();
                     let variant = self.ident("as the variant name after `::`")?;
@@ -1299,7 +1403,9 @@ impl Parser {
                         span,
                     );
                 }
-                if self.at(&TokenKind::LBrace) && name.starts_with(|c: char| c.is_uppercase()) {
+                if self.at(&TokenKind::LBrace)
+                    && last_segment(&name).starts_with(|c: char| c.is_uppercase())
+                {
                     return self.struct_pattern(name, tok.span);
                 }
                 if name == "_" {
@@ -1373,7 +1479,7 @@ impl Parser {
         }
     }
 
-    fn struct_decl(&mut self) -> PResult<StructDecl> {
+    fn struct_decl(&mut self, public: bool) -> PResult<StructDecl> {
         let start = self.advance().span.start; // `struct`
         let name = self.ident("as the struct name")?;
         self.expect(TokenKind::LBrace, " after the struct name")?;
@@ -1391,6 +1497,7 @@ impl Parser {
         }
         self.expect(TokenKind::RBrace, " to close the struct")?;
         Ok(StructDecl {
+            public,
             name,
             fields,
             span: Span::new(start, self.prev_end()),
@@ -1613,8 +1720,8 @@ mod tests {
 
     #[test]
     fn reserved_words_get_a_clear_error() {
-        let e = errs("import x;");
-        assert!(e[0].contains("`import` is reserved"), "{e:?}");
+        let e = errs("trait x;");
+        assert!(e[0].contains("`trait` is reserved"), "{e:?}");
         let e = errs("let x = trait;");
         assert!(e[0].contains("`trait` is reserved"), "{e:?}");
     }
@@ -2142,5 +2249,38 @@ mod tests {
         assert!(errs("match p { P { x: } => { } }")[0].contains("expected a pattern"));
         assert!(errs("match p { P { x => { } }")[0].contains("expected `}`"));
         assert!(errs("match p { P { 1 } => { } }")[0].contains("field name"));
+    }
+
+    #[test]
+    fn imports_pub_and_qualified_names() {
+        let p = ok("import util; import geo::shapes; pub fn f() { } pub struct P { x: Int } pub enum E { A }");
+        assert_eq!(p.imports.len(), 2);
+        assert_eq!(p.imports[1].target(), "geo::shapes");
+        assert_eq!(p.imports[1].alias(), "shapes");
+        assert!(p.funcs[0].public && p.structs[0].public && p.enums[0].public);
+        let q = ok("fn g() { } struct Q { y: Int }");
+        assert!(!q.funcs[0].public && !q.structs[0].public);
+        // qualified names are joined only for imported aliases
+        let p = ok(
+            "import m; let a = m::f(1); let b = m::P { x: 1 }; let c = m::E::A; let t: m::P = b;",
+        );
+        assert_eq!(p.stmts.len(), 4);
+        match &p.stmts[0].kind {
+            StmtKind::Let { init, .. } => match &init.kind {
+                ExprKind::Call { callee, .. } => assert_eq!(callee.name, "m::f"),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+        // without an import `m::f` is an enum variant path, left to the checker
+        assert!(matches!(
+            ok("let a = m::f(1);").stmts[0].kind,
+            StmtKind::Let { .. }
+        ));
+        assert!(errs("pub let x = 1;")[0].contains("after `pub`"));
+        assert!(errs("import ;")[0].contains("module name"));
+        assert!(errs("import a::b")[0].contains("expected `;`"));
+        let long = format!("import {};", vec!["a"; 20].join("::"));
+        assert!(errs(&long)[0].contains("at most"));
     }
 }

@@ -540,3 +540,52 @@ fn warnings_are_printed_but_do_not_fail_the_run() {
     assert!(o.status.success());
     assert!(stderr(&o).contains("warning: unreachable"));
 }
+
+#[test]
+fn multi_file_projects_run_with_expected_output() {
+    let dir = root().join("tests/projects");
+    let mut n = 0;
+    for entry in fs::read_dir(&dir).unwrap() {
+        let project = entry.unwrap().path();
+        if !project.is_dir() {
+            continue;
+        }
+        let o = brique()
+            .arg("run")
+            .arg(project.join("main.bq"))
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}: {}", project.display(), stderr(&o));
+        let want = fs::read_to_string(project.join("expected")).unwrap();
+        assert_eq!(stdout(&o), want, "{}", project.display());
+        n += 1;
+    }
+    assert!(n >= 2, "expected at least two project fixtures");
+}
+
+#[test]
+fn multi_file_errors_name_the_right_file() {
+    let dir = root().join("tests/project_errors");
+    for entry in fs::read_dir(&dir).unwrap() {
+        let project = entry.unwrap().path();
+        let main = project.join("main.bq");
+        let want = marker(&main, "error");
+        let o = brique().arg("run").arg(&main).output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{}", project.display());
+        assert!(
+            stderr(&o).contains(&want),
+            "{}: {}",
+            project.display(),
+            stderr(&o)
+        );
+    }
+    // an error inside a module is reported against that module's file and line
+    let o = brique()
+        .arg("run")
+        .arg(root().join("tests/project_errors/error_in_module/main.bq"))
+        .output()
+        .unwrap();
+    let err = stderr(&o);
+    assert!(err.contains("bad.bq:2:12"), "{err}");
+    assert!(err.contains("2 |     return \"s\";"), "{err}");
+}

@@ -5,7 +5,7 @@ use brique_diagnostics::{Diagnostic, Span};
 
 /// Words reserved by the language design but not implemented in this version.
 /// Reserving them now keeps programs written today valid tomorrow.
-pub const RESERVED: &[&str] = &["const", "trait", "impl", "import", "async", "await"];
+pub const RESERVED: &[&str] = &["const", "trait", "impl", "async", "await"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
@@ -26,6 +26,8 @@ pub enum TokenKind {
     FatArrow,
     Pipe,
     DotDot,
+    Import,
+    Pub,
     Loop,
     Break,
     Continue,
@@ -92,6 +94,8 @@ impl TokenKind {
             TokenKind::Pipe => "`|`".into(),
             TokenKind::In => "`in`".into(),
             TokenKind::DotDot => "`..`".into(),
+            TokenKind::Import => "`import`".into(),
+            TokenKind::Pub => "`pub`".into(),
             TokenKind::Loop => "`loop`".into(),
             TokenKind::Break => "`break`".into(),
             TokenKind::Continue => "`continue`".into(),
@@ -147,8 +151,15 @@ pub struct Token {
 
 /// Tokenize `src`. The returned vector always ends with an `Eof` token.
 pub fn lex(src: &str) -> (Vec<Token>, Vec<Diagnostic>) {
+    lex_at(src, 0)
+}
+
+/// Like [`lex`], but every span is shifted by `base` bytes. Used when several
+/// source files share one offset space (modules).
+pub fn lex_at(src: &str, base: usize) -> (Vec<Token>, Vec<Diagnostic>) {
     let mut lx = Lexer {
         src,
+        base,
         pos: 0,
         tokens: Vec::new(),
         diags: Vec::new(),
@@ -159,6 +170,7 @@ pub fn lex(src: &str) -> (Vec<Token>, Vec<Diagnostic>) {
 
 struct Lexer<'a> {
     src: &'a str,
+    base: usize,
     pos: usize,
     tokens: Vec<Token>,
     diags: Vec<Diagnostic>,
@@ -184,13 +196,15 @@ impl Lexer<'_> {
     fn push(&mut self, kind: TokenKind, start: usize) {
         self.tokens.push(Token {
             kind,
-            span: Span::new(start, self.pos),
+            span: Span::new(self.base + start, self.base + self.pos),
         });
     }
 
     fn error(&mut self, msg: impl Into<String>, start: usize) -> &mut Diagnostic {
-        self.diags
-            .push(Diagnostic::error(msg, Span::new(start, self.pos)));
+        self.diags.push(Diagnostic::error(
+            msg,
+            Span::new(self.base + start, self.base + self.pos),
+        ));
         self.diags.last_mut().expect("just pushed")
     }
 
@@ -219,7 +233,7 @@ impl Lexer<'_> {
         let end = self.src.len();
         self.tokens.push(Token {
             kind: TokenKind::Eof,
-            span: Span::new(end, end),
+            span: Span::new(self.base + end, self.base + end),
         });
     }
 
@@ -263,6 +277,8 @@ impl Lexer<'_> {
             "while" => TokenKind::While,
             "for" => TokenKind::For,
             "struct" => TokenKind::Struct,
+            "import" => TokenKind::Import,
+            "pub" => TokenKind::Pub,
             "enum" => TokenKind::Enum,
             "match" => TokenKind::Match,
             "in" => TokenKind::In,

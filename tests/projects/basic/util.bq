@@ -1,0 +1,4 @@
+import geo::shapes;
+pub fn double(n: Int) -> Int { return n * 2; }
+pub fn twice_area(s: shapes::Shape) -> Float { return shapes::area(s) * 2.0; }
+fn hidden() -> Int { return 1; }

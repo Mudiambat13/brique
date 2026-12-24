@@ -83,6 +83,20 @@ pub struct SourceFile {
     name: String,
     text: String,
     line_starts: Vec<usize>,
+    /// The files that make up `text` (modules share one offset space).
+    parts: Vec<Part>,
+}
+
+/// One module's source inside a [`SourceFile`].
+#[derive(Debug, Clone)]
+pub struct Part {
+    /// Path shown in diagnostics.
+    pub name: String,
+    /// Module name (`""` for the entry file, `a::b` for `a/b.bq`).
+    pub module: String,
+    /// Byte range of this part inside the combined text.
+    pub start: usize,
+    pub end: usize,
 }
 
 impl SourceFile {
@@ -94,11 +108,62 @@ impl SourceFile {
                 line_starts.push(i + 1);
             }
         }
+        let name = name.into();
+        let parts = vec![Part {
+            name: name.clone(),
+            module: String::new(),
+            start: 0,
+            end: text.len(),
+        }];
         SourceFile {
-            name: name.into(),
+            name,
             text,
             line_starts,
+            parts,
         }
+    }
+
+    /// Combine several files (`(display name, module name, text)`; the first is
+    /// the entry file) into one offset space. Parts are separated by a newline
+    /// so no span can straddle two files.
+    pub fn from_parts(files: Vec<(String, String, String)>) -> Self {
+        let mut text = String::new();
+        let mut parts = Vec::new();
+        for (name, module, body) in files {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            let start = text.len();
+            text.push_str(&body);
+            parts.push(Part {
+                name,
+                module,
+                start,
+                end: text.len(),
+            });
+        }
+        let mut f = SourceFile::new(parts.first().map_or("", |p| p.name.as_str()), text);
+        f.parts = parts;
+        f
+    }
+
+    /// The files this source consists of, entry file first.
+    pub fn parts(&self) -> &[Part] {
+        &self.parts
+    }
+
+    /// The part containing byte offset `offset` (the last one if past the end).
+    fn part_at(&self, offset: usize) -> &Part {
+        self.parts
+            .iter()
+            .rev()
+            .find(|p| p.start <= offset)
+            .unwrap_or(&self.parts[0])
+    }
+
+    /// Module name of the code at `offset`.
+    pub fn module_at(&self, offset: usize) -> &str {
+        &self.part_at(offset).module
     }
 
     pub fn name(&self) -> &str {
@@ -124,8 +189,21 @@ impl SourceFile {
         }
     }
 
-    /// 1-based `(line, column)`; the column counts Unicode scalar values.
+    /// 1-based `(line, column)` within the file containing `offset`; the
+    /// column counts Unicode scalar values.
     pub fn line_col(&self, offset: usize) -> (usize, usize) {
+        let (line, col) = self.global_line_col(offset);
+        (line - self.first_line_of(offset), col)
+    }
+
+    /// 0-based global line number on which the file containing `offset` starts.
+    fn first_line_of(&self, offset: usize) -> usize {
+        let part = self.part_at(self.clamp_to_boundary(offset));
+        self.line_index(part.start)
+    }
+
+    /// 1-based `(line, column)` in the combined text.
+    fn global_line_col(&self, offset: usize) -> (usize, usize) {
         let offset = self.clamp_to_boundary(offset);
         let line = self.line_index(offset);
         let col = self.text[self.line_starts[line]..offset].chars().count() + 1;
@@ -147,9 +225,11 @@ impl SourceFile {
     pub fn render(&self, d: &Diagnostic) -> String {
         let start = self.clamp_to_boundary(d.span.start);
         let end = self.clamp_to_boundary(d.span.end).max(start);
-        let (line, col) = self.line_col(start);
+        let (line, col) = self.global_line_col(start);
         let line_text = self.line_text(line);
-        let gutter = line.to_string().len();
+        let shown_line = line - self.first_line_of(start);
+        let file_name = self.part_at(start).name.clone();
+        let gutter = shown_line.to_string().len();
 
         let line_start = self.line_starts[line - 1];
         let in_line_end = (line_start + line_text.len()).min(end).max(start);
@@ -195,13 +275,13 @@ impl SourceFile {
             out,
             "{:>w$}--> {}:{}:{}",
             "",
-            self.name,
-            line,
+            file_name,
+            shown_line,
             col,
             w = gutter
         );
         let _ = writeln!(out, "{:>w$} |", "", w = gutter);
-        let _ = writeln!(out, "{:>w$} | {}", line, shown, w = gutter);
+        let _ = writeln!(out, "{:>w$} | {}", shown_line, shown, w = gutter);
         let _ = writeln!(
             out,
             "{:>w$} | {}{}",
@@ -301,5 +381,22 @@ mod tests {
         let f = SourceFile::new("m.bq", "a\r\nb\r\n");
         assert_eq!(f.line_text(1), "a");
         assert_eq!(f.line_text(2), "b");
+    }
+
+    #[test]
+    fn parts_report_their_own_file_and_line() {
+        let f = SourceFile::from_parts(vec![
+            ("main.bq".into(), String::new(), "a\nb\n".into()),
+            ("lib.bq".into(), "lib".into(), "x\ny\nzz".into()),
+        ]);
+        // "a\nb\n" is 4 bytes, then the separator newline: `lib.bq` starts at 5
+        assert_eq!(f.parts()[1].start, 5);
+        assert_eq!(f.line_col(0), (1, 1));
+        assert_eq!(f.line_col(5), (1, 1));
+        assert_eq!(f.line_col(9), (3, 1));
+        assert_eq!(f.module_at(9), "lib");
+        let r = f.render(&Diagnostic::error("boom", Span::new(9, 11)));
+        assert!(r.contains("--> lib.bq:3:1"), "{r}");
+        assert!(r.contains("3 | zz"), "{r}");
     }
 }

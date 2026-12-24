@@ -84,16 +84,7 @@ enum LoadError {
 }
 
 fn read_source(path: &Path) -> Result<SourceFile, LoadError> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| LoadError::Io(format!("cannot read `{}`: {e}", path.display())))?;
-    let text = String::from_utf8(bytes)
-        .map_err(|_| LoadError::Io(format!("`{}` is not valid UTF-8", path.display())))?;
-    // A leading byte-order mark is not part of the program.
-    let text = text
-        .strip_prefix('\u{feff}')
-        .map(str::to_owned)
-        .unwrap_or(text);
-    Ok(SourceFile::new(path.display().to_string(), text))
+    brique_compiler::load_project(path).map_err(LoadError::Io)
 }
 
 /// Most diagnostics printed in one run; the rest are only counted.

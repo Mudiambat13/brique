@@ -1,2 +1,2 @@
-// error: `import` is reserved
-import x;
+// error: `trait` is reserved
+trait x;

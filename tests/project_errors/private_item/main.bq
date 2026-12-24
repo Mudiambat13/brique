@@ -1,0 +1,3 @@
+// error: `util::hidden` is private to module `util`
+import util;
+print(util::hidden());
