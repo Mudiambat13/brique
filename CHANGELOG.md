@@ -6,10 +6,18 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+"Modules and projects". Not included: a lockfile and dependencies (nothing
+exists yet to lock).
+
 ### Added
 - Modules: `import a::b;` (file `a/b.bq` next to the entry file), `pub`
   visibility, qualified names `b::f`, `b::Type`, `b::Enum::V`, circular imports,
   diagnostics with the right file and line. `brique_compiler::load_project`.
+- `brique.toml` manifest (`[package]` with `name`, `version`, `entry`) and
+  `brique init`; `run`, `check` and `compile` use the manifest's entry when no
+  file is given. There is no lockfile yet: it will come with dependencies.
 
 ## [0.4.0] - 2026-12-24
 

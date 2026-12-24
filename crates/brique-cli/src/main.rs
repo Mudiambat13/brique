@@ -8,6 +8,8 @@
 //! * 4 I/O error (cannot read or write a file)
 //! * 5 invalid bytecode file
 
+mod manifest;
+
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -34,8 +36,11 @@ COMMANDS:
     run [OPTIONS] <file>           Compile (if needed), verify and run a .bq or .bbc program
                                    --max-steps N   instruction limit (default 1000000000)
                                    --max-depth N   nested call limit (default 10000)
-    check <file.bq>                Parse and type-check without running
-    compile <file.bq> [-o <out>]   Write verified bytecode to a .bbc file
+    check [file.bq]                Parse and type-check without running
+    init [dir]                     Create brique.toml and src/main.bq
+    compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
+                                   Without a file, `run`, `check` and `compile` use the
+                                   `entry` of ./brique.toml
     version                        Print the version
     help                           Print this help
 
@@ -64,7 +69,16 @@ fn dispatch(args: &[String]) -> u8 {
         "run" => parse_run_args(rest),
         "check" => match rest {
             [file] => cmd_check(Path::new(file)),
-            _ => usage_error("`brique check` takes exactly one file"),
+            [] => match project_entry() {
+                Ok(p) => cmd_check(&p),
+                Err(m) => usage_error(&m),
+            },
+            _ => usage_error("`brique check` takes at most one file"),
+        },
+        "init" => match rest {
+            [] => cmd_init(Path::new(".")),
+            [dir] => cmd_init(Path::new(dir)),
+            _ => usage_error("`brique init` takes at most one directory"),
         },
         "compile" => cmd_compile(rest),
         "version" | "--version" | "-V" => {
@@ -159,7 +173,28 @@ fn parse_run_args(args: &[String]) -> u8 {
     }
     match file {
         Some(f) => cmd_run(Path::new(f), limits),
-        None => usage_error("`brique run` takes exactly one file"),
+        None => match project_entry() {
+            Ok(p) => cmd_run(&p, limits),
+            Err(m) => usage_error(&m),
+        },
+    }
+}
+
+/// The entry file named by `./brique.toml`.
+fn project_entry() -> Result<PathBuf, String> {
+    manifest::load(Path::new(".")).map(|(_, entry)| entry)
+}
+
+fn cmd_init(dir: &Path) -> u8 {
+    match manifest::init(dir) {
+        Ok(path) => {
+            println!("created {}", path.display());
+            EXIT_OK
+        }
+        Err(m) => {
+            eprintln!("error: {m}");
+            EXIT_IO
+        }
     }
 }
 
@@ -246,10 +281,14 @@ fn cmd_compile(args: &[String]) -> u8 {
             }
         }
     }
-    let Some(input) = input else {
-        return usage_error("`brique compile` needs an input file");
+    let input = match input {
+        Some(i) => PathBuf::from(i),
+        None => match project_entry() {
+            Ok(p) => p,
+            Err(m) => return usage_error(&m),
+        },
     };
-    let input = Path::new(input);
+    let input = input.as_path();
     let output = output.unwrap_or_else(|| input.with_extension("bbc"));
 
     let file = match read_source(input) {
