@@ -874,6 +874,7 @@ impl Parser {
             TokenKind::LParen => self.paren_atom(tok.span),
             TokenKind::LBracket => self.list_atom(tok.span),
             TokenKind::LBrace if !self.no_struct => self.brace_atom(tok.span),
+            TokenKind::Match => self.match_expr(tok.span),
             TokenKind::Minus | TokenKind::Bang => {
                 self.advance();
                 let op = if tok.kind == TokenKind::Minus {
@@ -948,6 +949,59 @@ impl Parser {
         Ok(Expr {
             kind: ExprKind::Tuple(elems),
             span,
+        })
+    }
+
+    /// `match x { p => value, ... }` used as an expression.
+    #[inline(never)]
+    fn match_expr(&mut self, start: Span) -> PResult<Expr> {
+        self.advance(); // `match`
+        self.enter()?;
+        let scrutinee = self.header_expr()?;
+        self.expect(TokenKind::LBrace, " to start the match arms")?;
+        let mut arms = Vec::new();
+        while !self.at(&TokenKind::RBrace) {
+            if self.at(&TokenKind::Eof) {
+                let span = self.cur().span;
+                return self.err(Diagnostic::error(
+                    "expected `}` to close this match, found end of file",
+                    span,
+                ));
+            }
+            let arm_start = self.cur().span.start;
+            let mut pats = vec![self.pattern()?];
+            while self.at(&TokenKind::Pipe) {
+                self.advance();
+                pats.push(self.pattern()?);
+            }
+            self.expect(TokenKind::FatArrow, " after the pattern")?;
+            let body = self.nested_expr()?;
+            let span = Span::new(arm_start, self.prev_end());
+            arms.push(ExprArm { pats, body, span });
+            if self.at(&TokenKind::Comma) {
+                self.advance();
+            } else if !self.at(&TokenKind::RBrace) {
+                let span = self.cur().span;
+                return self.err(
+                    Diagnostic::error(
+                        format!(
+                            "expected `,` or `}}` after the match arm, found {}",
+                            self.cur().kind.describe()
+                        ),
+                        span,
+                    )
+                    .with_note("arms of a `match` expression are separated by commas"),
+                );
+            }
+        }
+        let close = self.advance(); // `}`
+        self.leave();
+        Ok(Expr {
+            kind: ExprKind::Match {
+                scrutinee: Box::new(scrutinee),
+                arms,
+            },
+            span: start.merge(close.span),
         })
     }
 
@@ -1376,6 +1430,9 @@ mod tests {
             }
             ExprKind::Index { base, index } => format!("{}[{}]", sexp(base), sexp(index)),
             ExprKind::TupleField { base, field } => format!("{}.{field}", sexp(base)),
+            ExprKind::Match { scrutinee, arms } => {
+                format!("match {} [{}]", sexp(scrutinee), arms.len())
+            }
             ExprKind::MapLit(ps) => {
                 let xs: Vec<String> = ps
                     .iter()
@@ -2008,5 +2065,23 @@ mod tests {
         let long = format!("a{} = 1;", ".b".repeat(5000));
         assert!(errs(&long)[0].contains("at most"));
         assert!(!errs("a.b. = 1;").is_empty());
+    }
+
+    #[test]
+    fn match_expressions() {
+        assert_eq!(expr_of("(match x { 1 => 2, _ => 3, })"), "match x [2]");
+        assert_eq!(expr_of("1 + match x { _ => 2 }"), "(+ 1 match x [1])");
+        // at statement start `match` is still a statement
+        assert!(matches!(
+            ok("match x { _ => { } }").stmts[0].kind,
+            StmtKind::Match { .. }
+        ));
+        assert!(errs("let a = match x { 1 => 2 3 => 4 };")[0].contains("expected `,` or `}`"));
+        let deep = format!(
+            "let x = {}1{};",
+            "match 1 { _ => ".repeat(5000),
+            " }".repeat(5000)
+        );
+        assert!(errs(&deep)[0].contains("nested too deeply"));
     }
 }

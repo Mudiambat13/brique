@@ -1,0 +1,2 @@
+// error: non-exhaustive `match`
+let x = match 1 { 1 => 10, 2 => 20 };

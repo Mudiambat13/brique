@@ -41,6 +41,14 @@ pub struct VariantDecl {
     pub payload: Vec<TypeRef>,
 }
 
+/// An arm of a `match` expression: `p1 | p2 => value`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExprArm {
+    pub pats: Vec<Pattern>,
+    pub body: Expr,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
     /// Alternatives `p1 | p2`; one entry when there is no `|`.
@@ -207,6 +215,11 @@ pub enum ExprKind {
     MapLit(Vec<(Expr, Expr)>),
     /// `{a, b, ...}` (at least one element)
     SetLit(Vec<Expr>),
+    /// `match scrutinee { pattern => expr, ... }` used as a value.
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<ExprArm>,
+    },
     /// `(a, b)`: two or more elements.
     Tuple(Vec<Expr>),
     /// `base[index]`
