@@ -4,13 +4,14 @@ BRIQUE is a statically typed programming language implemented in Rust. This
 repository is a Cargo monorepo containing the compiler, bytecode format,
 verifier and virtual machine.
 
-**Status: 0.4.0 in development** (0.3.0 "Functions" is the last release;
-0.4.0 "Advanced data types" is being delivered in stages: `Float`, `List<T>`, tuples, `for` loops, structs, enums, `match`, `Map` and `Set` are done, the
-other types are not). Only what is listed below exists. The
+**Status: 0.4.0 "Advanced data types"** — `Float`, `List<T>`, tuples, `for`
+loops, structs, enums, `match` (statement and expression, struct patterns),
+`Map` and `Set`, recursive types, nested assignment and warnings. Only what
+is listed below exists. The
 rest of the [roadmap](#roadmap) (native backend, package manager, standard
 library, LSP, …) is planned, not implemented.
 
-## What works in 0.1.0
+## What works
 
 * Types: `Int` (64-bit, checked arithmetic), `Float` (IEEE 754, explicit
   `to_float`/`to_int` conversions), `Bool`, `String`, `Unit`, `List<T>` (value

@@ -1,6 +1,6 @@
 //! Name resolution and static type checking.
 //!
-//! Rules (version 0.3.0):
+//! Rules (version 0.4.0):
 //! * No implicit conversions: operand and initializer types must match exactly.
 //! * `let` bindings are immutable, `var` bindings are mutable; both are lexically scoped; a name may be shadowed
 //!   in an inner scope but not redeclared in the same scope.

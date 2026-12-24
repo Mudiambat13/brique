@@ -6,7 +6,10 @@ release may change the language.
 
 ## [Unreleased]
 
-First stages of 0.4.0 "Advanced data types" (`Float`, lists, tuples, structs, enums, maps, sets).
+## [0.4.0] - 2026-12-24
+
+"Advanced data types": `Float`, lists, tuples, structs, enums, maps, sets,
+`match`, recursive types, nested assignment and warnings.
 
 ### Added
 - `Float` type (alias `Float64`): IEEE 754 binary64, literals such as `1.5`,
