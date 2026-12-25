@@ -1,17 +1,19 @@
 //! Native backend: compiles the typed HIR to machine code with Cranelift and
 //! runs it in-process (JIT).
 //!
-//! This first slice supports `Int`, `Float`, `Bool`, `Unit`, locals, `if`,
-//! `while`, `loop`, `break`, `continue`, functions, recursion and `print` of
-//! scalars and string literals. Anything else (lists, tuples, structs, enums,
-//! maps, sets, strings as values) is refused with [`NativeError::Unsupported`]
+//! This slice supports `Int`, `Float`, `Bool`, `String` (literals, `+`, `==`,
+//! `!=`, `print`), `Unit`, locals, `if`, `while`, `loop`, `break`, `continue`,
+//! functions and recursion. Anything else (lists, tuples, structs, enums,
+//! maps, sets) is refused with [`NativeError::Unsupported`]
 //! *before* any code runs; use the VM for those programs.
 //!
 //! Run-time errors (overflow, division by zero, bad `to_int`, call depth) carry
 //! the same message, function and line as the VM's. Two documented
 //! differences: the step limit counts loop iterations and calls (not
 //! instructions), and the call-depth limit is capped at [`MAX_NATIVE_DEPTH`]
-//! because native frames use the real stack.
+//! because native frames use the real stack. Strings live in an arena that is
+//! only freed when the run ends, so a run may create at most 256 MiB of string
+//! data in total (the VM frees strings as they die).
 
 mod codegen;
 mod ffi;
@@ -63,6 +65,8 @@ pub fn run(
         error: 0,
         max_depth_i64: i64::try_from(max_depth).unwrap_or(i64::MAX),
         max_steps: limits.max_steps,
+        max_string_len: limits.max_string_len,
+        string_bytes: 0,
         max_depth,
         strings: compiled.strings.clone(),
         func_names: compiled.func_names.clone(),

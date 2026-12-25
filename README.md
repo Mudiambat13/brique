@@ -98,13 +98,14 @@ Exit codes: `0` ok · `1` compile error · `2` usage · `3` runtime error ·
 
 `brique run --native file.bq` compiles the typed HIR to machine code with
 Cranelift and runs it in-process. **It supports only a subset**: `Int`, `Float`,
-`Bool`, locals, `if`/`while`/`loop`/`break`/`continue`, functions and recursion,
-and `print` of scalars and string literals. Programs using lists, tuples,
-structs, enums, maps, sets or strings as values are refused up front with exit
+`Bool`, `String` (literals, `+`, `==`, `!=`, `print`), locals,
+`if`/`while`/`loop`/`break`/`continue`, functions and recursion. Programs using
+lists, tuples, structs, enums or maps and sets are refused up front with exit
 code 6 (nothing runs); use the VM for them. Output and run-time errors (message,
 function, line) are identical to the VM's; tests compare both on the corpus.
 Differences: the step limit counts loop iterations and calls, not instructions,
-and the call-depth limit is capped at 10,000. On this machine `fib(32)` takes
+the call-depth limit is capped at 10,000, and strings are only freed when the
+run ends (at most 256 MiB of string data per run). On this machine `fib(32)` takes
 0.017 s instead of 0.6 s on the VM. The backend needs Rust 1.97+; build with
 `--no-default-features` on an older toolchain to leave it out. It lives in
 `brique-native`, the only crate allowed to contain `unsafe` (confined to one

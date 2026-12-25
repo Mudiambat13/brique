@@ -43,12 +43,14 @@ enum Kind {
     Int,
     Float,
     Bool,
+    /// Index into the run-time string arena.
+    Str,
 }
 
 impl Kind {
     fn ir(self) -> cranelift_codegen::ir::Type {
         match self {
-            Kind::Int => types::I64,
+            Kind::Int | Kind::Str => types::I64,
             Kind::Float => types::F64,
             Kind::Bool => types::I8,
         }
@@ -60,6 +62,7 @@ fn kind_of(ty: &Type, line: usize) -> Res<Option<Kind>> {
         Type::Int => Ok(Some(Kind::Int)),
         Type::Float => Ok(Some(Kind::Float)),
         Type::Bool => Ok(Some(Kind::Bool)),
+        Type::String => Ok(Some(Kind::Str)),
         Type::Unit => Ok(None),
         other => unsupported(&format!("values of type `{other}`"), line),
     }
@@ -73,6 +76,8 @@ struct Helpers {
     fail: FuncRef,
     fail_conv: FuncRef,
     fmod: FuncRef,
+    concat: FuncRef,
+    str_eq: FuncRef,
 }
 
 struct Shared<'p> {
@@ -119,6 +124,8 @@ pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
     jb.symbol("rt_fail", ffi::rt_fail as *const u8);
     jb.symbol("rt_fail_conv", ffi::rt_fail_conv as *const u8);
     jb.symbol("rt_fmod", ffi::rt_fmod as *const u8);
+    jb.symbol("rt_concat", ffi::rt_concat as *const u8);
+    jb.symbol("rt_str_eq", ffi::rt_str_eq as *const u8);
     let mut module = JITModule::new(jb);
     let ptr = module.target_config().pointer_type();
 
@@ -278,6 +285,8 @@ fn declare_helpers(
         fail: import("rt_fail", &[ptr, i, i, i], None)?,
         fail_conv: import("rt_fail_conv", &[ptr, f, i, i], None)?,
         fmod: import("rt_fmod", &[f, f], Some(f))?,
+        concat: import("rt_concat", &[ptr, i, i, i, i], Some(i))?,
+        str_eq: import("rt_str_eq", &[ptr, i, i], Some(i))?,
     })
 }
 
@@ -304,7 +313,7 @@ impl Gen<'_, '_> {
             None => {
                 self.b.ins().return_(&[]);
             }
-            Some(Kind::Int) => {
+            Some(Kind::Int | Kind::Str) => {
                 let z = self.b.ins().iconst(types::I64, 0);
                 self.b.ins().return_(&[z]);
             }
@@ -477,18 +486,6 @@ impl Gen<'_, '_> {
     }
 
     fn print(&mut self, e: &Expr, line: usize) -> Res<()> {
-        if let ExprKind::Str(text) = &e.kind {
-            let idx = match self.sh.strings.iter().position(|s| s == text) {
-                Some(i) => i,
-                None => {
-                    self.sh.strings.push(text.clone());
-                    self.sh.strings.len() - 1
-                }
-            };
-            let iv = self.iconst(idx as i64);
-            self.b.ins().call(self.h.print_str, &[self.ctx, iv]);
-            return Ok(());
-        }
         let Some(k) = kind_of(&e.ty, line)? else {
             return unsupported("printing a `Unit` value", line);
         };
@@ -504,8 +501,24 @@ impl Gen<'_, '_> {
                 let w = self.b.ins().uextend(types::I64, v);
                 self.b.ins().call(self.h.print_bool, &[self.ctx, w]);
             }
+            Kind::Str => {
+                self.b.ins().call(self.h.print_str, &[self.ctx, v]);
+            }
         }
         Ok(())
+    }
+
+    /// Return from the function if a callee or helper recorded an error.
+    fn propagate_error(&mut self) {
+        let err = self.b.ins().load(types::I64, self.mf, self.ctx, 16);
+        let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, err, 0);
+        let cold = self.b.create_block();
+        let cont = self.b.create_block();
+        self.b.set_cold_block(cold);
+        self.b.ins().brif(failed, cold, &[], cont, &[]);
+        self.b.switch_to_block(cold);
+        self.zero_ret();
+        self.b.switch_to_block(cont);
     }
 
     /// Evaluate an expression that must produce a scalar.
@@ -600,7 +613,16 @@ impl Gen<'_, '_> {
                 return self.expr(result);
             }
             ExprKind::Call { func, args } => return self.call(*func, args, line),
-            ExprKind::Str(_) => return unsupported("strings as values", line),
+            ExprKind::Str(text) => {
+                let idx = match self.sh.strings.iter().position(|s| s == text) {
+                    Some(i) => i,
+                    None => {
+                        self.sh.strings.push(text.clone());
+                        self.sh.strings.len() - 1
+                    }
+                };
+                self.iconst(idx as i64)
+            }
             ExprKind::List(_) | ExprKind::Index { .. } | ExprKind::Len(_) => {
                 return unsupported("lists", line)
             }
@@ -645,15 +667,7 @@ impl Gen<'_, '_> {
         let res = self.b.inst_results(inst).first().copied();
         // Restore the depth and propagate a failure recorded by the callee.
         self.b.ins().store(self.mf, depth, self.ctx, 8);
-        let err = self.b.ins().load(types::I64, self.mf, self.ctx, 16);
-        let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, err, 0);
-        let cold = self.b.create_block();
-        let cont = self.b.create_block();
-        self.b.set_cold_block(cold);
-        self.b.ins().brif(failed, cold, &[], cont, &[]);
-        self.b.switch_to_block(cold);
-        self.zero_ret();
-        self.b.switch_to_block(cont);
+        self.propagate_error();
         Ok(res)
     }
 
@@ -682,6 +696,28 @@ impl Gen<'_, '_> {
         }
         let a = self.value(lhs)?;
         let b = self.value(rhs)?;
+        if lhs.ty == Type::String {
+            let (lv, fv) = (self.iconst(line as i64), self.iconst(i64::from(self.func)));
+            match op {
+                BinaryOp::Add => {
+                    let inst = self.b.ins().call(self.h.concat, &[self.ctx, a, b, lv, fv]);
+                    let r = self.b.inst_results(inst)[0];
+                    self.propagate_error();
+                    return Ok(r);
+                }
+                BinaryOp::Eq | BinaryOp::Ne => {
+                    let inst = self.b.ins().call(self.h.str_eq, &[self.ctx, a, b]);
+                    let r = self.b.inst_results(inst)[0];
+                    let eq = self.b.ins().icmp_imm_s(IntCC::NotEqual, r, 0);
+                    return Ok(if op == BinaryOp::Eq {
+                        eq
+                    } else {
+                        self.b.ins().bxor_imm_s(eq, 1)
+                    });
+                }
+                _ => return unsupported("this string operation", line),
+            }
+        }
         let float = lhs.ty == Type::Float;
         let v = match (op, float) {
             (BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul, false) => {
