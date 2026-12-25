@@ -42,6 +42,8 @@ pub struct Function {
     pub name: String,
     /// Parameters occupy local slots `0..arity`.
     pub arity: u32,
+    /// Parameter types, in order (`params.len() == arity`).
+    pub params: Vec<Type>,
     pub local_count: u32,
     pub ret: Type,
     pub body: Vec<Stmt>,

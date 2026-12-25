@@ -86,13 +86,29 @@ while i < 10 {
 
 | Command | Purpose |
 |---|---|
-| `brique run [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run |
+| `brique run [--native] [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run (`--native`: JIT, see below) |
 | `brique check <file.bq>` | parse and type-check only |
 | `brique compile <file.bq> [-o out.bbc]` | write verified bytecode |
 | `brique version` / `brique help` | |
 
 Exit codes: `0` ok · `1` compile error · `2` usage · `3` runtime error ·
-`4` I/O error · `5` invalid bytecode.
+`4` I/O error · `5` invalid bytecode · `6` not supported by `--native`.
+
+### Native backend (experimental, 0.7.0)
+
+`brique run --native file.bq` compiles the typed HIR to machine code with
+Cranelift and runs it in-process. **It supports only a subset**: `Int`, `Float`,
+`Bool`, locals, `if`/`while`/`loop`/`break`/`continue`, functions and recursion,
+and `print` of scalars and string literals. Programs using lists, tuples,
+structs, enums, maps, sets or strings as values are refused up front with exit
+code 6 (nothing runs); use the VM for them. Output and run-time errors (message,
+function, line) are identical to the VM's; tests compare both on the corpus.
+Differences: the step limit counts loop iterations and calls, not instructions,
+and the call-depth limit is capped at 10,000. On this machine `fib(32)` takes
+0.017 s instead of 0.6 s on the VM. The backend needs Rust 1.97+; build with
+`--no-default-features` on an older toolchain to leave it out. It lives in
+`brique-native`, the only crate allowed to contain `unsafe` (confined to one
+file, `ffi.rs`).
 
 `brique build` (native compilation), `new`, `test`, `fmt`, `clean`, `repl`,
 `add`, `remove` and `doc` from the specification are **not implemented yet**.
@@ -120,6 +136,7 @@ crates/
   brique-bytecode     instruction set, .bbc format, verifier
   brique-vm           reference virtual machine
   brique-compiler     driver: source -> verified bytecode
+  brique-native       Cranelift JIT backend (subset), the only crate with `unsafe`
   brique-cli          the `brique` executable
 docs/                 specification, architecture, bytecode
 examples/  tests/     sample programs and end-to-end fixtures
@@ -134,7 +151,7 @@ added in the milestone that needs it.
 ## Roadmap
 
 0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types (in progress: `Float` ✅ lists/tuples ✅ structs ✅ enums/match ✅ maps/sets ✅) ·
-0.5.0 modules ✅ · 0.6.0 optimizer and faster VM ✅ (a real typed IR is not done) · 0.7.0 native (Cranelift) · 0.8.0 developer
+0.5.0 modules ✅ · 0.6.0 optimizer and faster VM ✅ (a real typed IR is not done) · 0.7.0 native (Cranelift): first slice (scalars, functions) done, rest in progress · 0.8.0 developer
 tools · 0.9.0 runtime & stdlib · 1.0.0 stable.
 
 ## Documentation

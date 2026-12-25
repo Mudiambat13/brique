@@ -13,7 +13,14 @@ workspace = true
 name = "brique"
 path = "src/main.rs"
 
+[features]
+# The native backend needs Rust 1.97+ (Cranelift). Build with
+# `--no-default-features` on older toolchains.
+default = ["native"]
+native = ["dep:brique-native"]
+
 [dependencies]
+brique-native = { workspace = true, optional = true }
 brique-diagnostics.workspace = true
 brique-bytecode.workspace = true
 brique-compiler.workspace = true

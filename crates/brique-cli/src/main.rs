@@ -7,6 +7,7 @@
 //! * 3 runtime error in the program
 //! * 4 I/O error (cannot read or write a file)
 //! * 5 invalid bytecode file
+//! * 6 program outside what the native backend supports (`run --native`)
 
 mod manifest;
 
@@ -25,6 +26,7 @@ const EXIT_USAGE: u8 = 2;
 const EXIT_RUNTIME: u8 = 3;
 const EXIT_IO: u8 = 4;
 const EXIT_BYTECODE: u8 = 5;
+const EXIT_UNSUPPORTED: u8 = 6;
 
 const HELP: &str = "\
 BRIQUE programming language
@@ -36,6 +38,8 @@ COMMANDS:
     run [OPTIONS] <file>           Compile (if needed), verify and run a .bq or .bbc program
                                    --max-steps N   instruction limit (default 1000000000)
                                    --max-depth N   nested call limit (default 10000)
+                                   --native        run as machine code (JIT, Cranelift) instead of
+                                                   the VM; supports Int/Float/Bool programs only
     check [file.bq]                Parse and type-check without running
     init [dir]                     Create brique.toml and src/main.bq
     compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
@@ -46,7 +50,7 @@ COMMANDS:
 
 EXIT CODES:
     0 success   1 compile error   2 usage error
-    3 runtime error   4 I/O error   5 invalid bytecode
+    3 runtime error   4 I/O error   5 invalid bytecode   6 not supported by --native
 ";
 
 fn main() -> ExitCode {
@@ -152,9 +156,11 @@ fn cmd_check(path: &Path) -> u8 {
 fn parse_run_args(args: &[String]) -> u8 {
     let mut limits = Limits::default();
     let mut file: Option<&str> = None;
+    let mut native = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--native" => native = true,
             "--max-steps" => match it.next().map(|v| v.parse::<u64>()) {
                 Some(Ok(n)) if n > 0 => limits.max_steps = n,
                 _ => return usage_error("`--max-steps` needs a positive integer"),
@@ -171,12 +177,73 @@ fn parse_run_args(args: &[String]) -> u8 {
             }
         }
     }
+    let go = |p: &Path| {
+        if native {
+            cmd_run_native(p, limits)
+        } else {
+            cmd_run(p, limits)
+        }
+    };
     match file {
-        Some(f) => cmd_run(Path::new(f), limits),
+        Some(f) => go(Path::new(f)),
         None => match project_entry() {
-            Ok(p) => cmd_run(&p, limits),
+            Ok(p) => go(&p),
             Err(m) => usage_error(&m),
         },
+    }
+}
+
+#[cfg(not(feature = "native"))]
+fn cmd_run_native(_path: &Path, _limits: Limits) -> u8 {
+    usage_error("this build of brique has no native backend (built without the `native` feature)")
+}
+
+/// `brique run --native`: type-check, compile to machine code, run.
+#[cfg(feature = "native")]
+fn cmd_run_native(path: &Path, limits: Limits) -> u8 {
+    if is_bytecode(path) {
+        return usage_error("`--native` needs a .bq source file, not bytecode");
+    }
+    let file = match read_source(path) {
+        Ok(f) => f,
+        Err(LoadError::Io(m)) => {
+            eprintln!("error: {m}");
+            return EXIT_IO;
+        }
+    };
+    let hir = match brique_compiler::check(&file) {
+        Ok(h) => h,
+        Err(d) => {
+            report(&file, &d);
+            return EXIT_COMPILE;
+        }
+    };
+    show_warnings(&file, &hir.warnings);
+    let stdout = std::io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    let result = brique_native::run(&hir, &file, &mut out, limits);
+    let flushed = out.flush();
+    match result {
+        Ok(()) => match flushed {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                eprintln!("error: cannot write output: {e}");
+                EXIT_IO
+            }
+            _ => EXIT_OK,
+        },
+        Err(brique_native::NativeError::Unsupported(m)) => {
+            eprintln!("error: not supported by the native backend: {m}");
+            eprintln!("note: run it without `--native` to use the VM");
+            EXIT_UNSUPPORTED
+        }
+        Err(brique_native::NativeError::Runtime(e)) => {
+            eprintln!("{e}");
+            EXIT_RUNTIME
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            EXIT_UNSUPPORTED
+        }
     }
 }
 
