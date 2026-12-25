@@ -6,7 +6,13 @@ release may change the language.
 
 ## [Unreleased]
 
-"Native backend", first slice (0.7.0 is not released yet).
+## [0.7.0] - 2026-12-25
+
+"Native backend (scalar subset)". Scope: `Int`, `Float`, `Bool`, `String` and
+functions only. Lists, tuples, structs, enums, maps and sets are **not**
+supported natively (they need reference counting in generated code, not done);
+the VM remains the reference and runs everything.
+
 
 ### Added
 - `brique-native`: Cranelift JIT backend for the typed HIR, and

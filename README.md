@@ -4,7 +4,7 @@ BRIQUE is a statically typed programming language implemented in Rust. This
 repository is a Cargo monorepo containing the compiler, bytecode format,
 verifier and virtual machine.
 
-**Status: 0.6.0 "Faster VM"** — a bytecode optimizer (constant folding, fused
+**Status: 0.7.0 "Native backend (scalar subset)"** — `brique run --native` (Cranelift JIT) on top of 0.6.0: a bytecode optimizer (constant folding, fused
 instructions) and a predecoded VM, on top of the 0.5.0 modules (`import`, `pub`) and
 `brique.toml` projects and of the 0.4.0 language: `Float`, `List<T>`, tuples, `for`
 loops, structs, enums, `match` (statement and expression, struct patterns),
@@ -94,7 +94,7 @@ while i < 10 {
 Exit codes: `0` ok · `1` compile error · `2` usage · `3` runtime error ·
 `4` I/O error · `5` invalid bytecode · `6` not supported by `--native`.
 
-### Native backend (experimental, 0.7.0)
+### Native backend (0.7.0, scalar subset)
 
 `brique run --native file.bq` compiles the typed HIR to machine code with
 Cranelift and runs it in-process. **It supports only a subset**: `Int`, `Float`,
@@ -152,7 +152,7 @@ added in the milestone that needs it.
 ## Roadmap
 
 0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types (in progress: `Float` ✅ lists/tuples ✅ structs ✅ enums/match ✅ maps/sets ✅) ·
-0.5.0 modules ✅ · 0.6.0 optimizer and faster VM ✅ (a real typed IR is not done) · 0.7.0 native (Cranelift): first slice (scalars, functions) done, rest in progress · 0.8.0 developer
+0.5.0 modules ✅ · 0.6.0 optimizer and faster VM ✅ (a real typed IR is not done) · 0.7.0 native (Cranelift) ✅ scalar subset only · 0.8.0 developer
 tools · 0.9.0 runtime & stdlib · 1.0.0 stable.
 
 ## Documentation
