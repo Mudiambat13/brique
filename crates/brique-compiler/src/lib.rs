@@ -3,6 +3,7 @@
 //! `source -> tokens -> AST -> typed HIR -> bytecode -> verified bytecode`
 
 mod emit;
+mod opt;
 
 use brique_diagnostics::{Diagnostic, SourceFile};
 use std::collections::HashSet;
@@ -135,8 +136,16 @@ pub fn warnings(file: &SourceFile) -> Vec<Diagnostic> {
     check(file).map(|h| h.warnings).unwrap_or_default()
 }
 
-/// Full front end plus bytecode generation.
+/// Full front end plus bytecode generation, with the optimizer.
 pub fn compile(file: &SourceFile) -> Result<Module, Vec<Diagnostic>> {
+    let mut module = compile_unoptimized(file)?;
+    opt::optimize(&mut module);
+    Ok(module)
+}
+
+/// Like [`compile`] but without the optimizer: the reference code the
+/// optimizer must behave identically to.
+pub fn compile_unoptimized(file: &SourceFile) -> Result<Module, Vec<Diagnostic>> {
     let hir = check(file)?;
     emit::emit(&hir, file).map_err(|d| vec![d])
 }
@@ -974,5 +983,66 @@ if answer == 42 {
         let printed = lines.next().unwrap();
         assert!(printed.contains("..."), "deep values print truncated");
         assert!(printed.len() < 100_000);
+    }
+
+    /// Run `file` compiled with and without the optimizer.
+    fn run_both(file: &SourceFile) -> (Result<String, String>, Result<String, String>) {
+        let go = |compile: fn(&SourceFile) -> Result<Module, Vec<Diagnostic>>| {
+            let module = compile(file).map_err(|_| "compile error".to_string())?;
+            let verified = brique_bytecode::verify(module).map_err(|e| format!("verify: {e}"))?;
+            let mut out = Vec::new();
+            let r = run(&verified, &mut out, Limits::default());
+            let text = String::from_utf8_lossy(&out).into_owned();
+            match r {
+                Ok(()) => Ok(text),
+                Err(e) => Err(format!("{text}<<{e}>>")),
+            }
+        };
+        (go(compile_unoptimized), go(compile))
+    }
+
+    #[test]
+    fn optimizer_preserves_behaviour_on_the_whole_corpus() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
+        let mut checked = 0;
+        for dir in ["programs", "runtime"] {
+            for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_none_or(|e| e != "bq") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                let file = SourceFile::new(path.display().to_string(), text);
+                let (plain, optimized) = run_both(&file);
+                assert_eq!(plain, optimized, "{}", path.display());
+                checked += 1;
+            }
+        }
+        assert!(checked >= 25, "only {checked} programs compared");
+    }
+
+    #[test]
+    fn optimizer_fuses_and_keeps_errors_and_lines() {
+        let src = "var i = 0;\nwhile i < 10 {\n    i += 1;\n}\nprint(i * 3 + 1);\nvar big = 9223372036854775800;\nbig += 100;\n";
+        let file = SourceFile::new("t.bq", src);
+        let plain = compile_unoptimized(&file).unwrap();
+        let fast = compile(&file).unwrap();
+        assert!(fast.functions[0].code.len() < plain.functions[0].code.len());
+        let (a, b) = run_both(&file);
+        assert_eq!(a, b);
+        let msg = b.unwrap_err();
+        assert!(msg.contains("integer overflow in addition"), "{msg}");
+        assert!(msg.contains("line 7"), "{msg}");
+        assert!(msg.starts_with("31\n"), "{msg}");
+    }
+
+    #[test]
+    fn jump_targets_inside_a_sequence_block_fusion() {
+        // `PUSH_INT 1; ADD` straddling a label must stay separate; here the
+        // loop head is a target, so the compare before it is fused only inside.
+        let src = "var n = 0;\nloop { n += 1; if n >= 5 { break; } }\nprint(n);\n";
+        let (a, b) = run_both(&SourceFile::new("t.bq", src));
+        assert_eq!(a, b);
+        assert_eq!(b.unwrap(), "5\n");
     }
 }

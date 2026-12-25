@@ -145,6 +145,7 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
             | Op::MapSet(i)
             | Op::SetAdd(i)
             | Op::Remove(i)
+            | Op::IncLocal(i, _)
                 if i >= f.local_count =>
             {
                 return Err((Some(pc), format!("local index {i} out of range")));
@@ -242,7 +243,14 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
             }
             successors.push(idx + 1);
         }
-        if let Op::Jump(t) | Op::JumpIfFalse(t) | Op::JumpIfTrue(t) = op {
+        if let Op::Jump(t)
+        | Op::JumpIfFalse(t)
+        | Op::JumpIfTrue(t)
+        | Op::JumpIfNotLt(t)
+        | Op::JumpIfNotLe(t)
+        | Op::JumpIfNotGt(t)
+        | Op::JumpIfNotGe(t) = op
+        {
             let target = t as usize;
             match index_of(target).filter(|_| target < f.code.len() && is_start[target]) {
                 Some(i) => successors.push(i),

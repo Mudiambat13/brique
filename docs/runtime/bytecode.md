@@ -1,4 +1,4 @@
-# Bytecode and VM (format version 7)
+# Bytecode and VM (format version 8)
 
 ## `.bbc` container
 
@@ -69,6 +69,21 @@ remaining input are rejected.
 | MAKE_VARIANT | 8A | u32 enum, u8 variant, u8 n | v₁ … vₙ → enum value (`n` = payload size of that variant) |
 | IS_VARIANT | 8B | u8 variant | enum → Bool |
 | HALT | FF | | |
+| INC_LOCAL | A0 | u32 slot, i32 delta | (adds `delta` to an Int local, checked) |
+| ADD_IMM / SUB_IMM / MUL_IMM | A1 / A2 / A3 | i64 | int → int |
+| DIV_IMM / REM_IMM | A4 / A5 | i64 (never 0) | int → int |
+| JUMP_IF_NOT_LT / LE / GT / GE | A6 / A7 / A8 / A9 | u32 target | a b → (jumps if the comparison is false) |
+
+Opcodes A0–A9 are *fused* instructions produced only by the optimizer
+(`brique-compiler/src/opt.rs`); the plain compiler never emits them. They have the
+same observable behaviour as the sequences they replace, including error messages
+and line numbers. Fusions, applied only when no jump lands inside the sequence:
+`LOAD_LOCAL s; PUSH_INT k; ADD|SUB; STORE_LOCAL s` → `INC_LOCAL` (k in 0..=i32::MAX);
+`PUSH_INT k; ADD|SUB|MUL` → imm op (`DIV`/`REM` only when k ≠ 0);
+`LT|LE|GT|GE; JUMP_IF_FALSE t` → `JUMP_IF_NOT_*`. Because the step limit counts
+executed instructions, optimized code uses fewer steps than unoptimized code.
+The VM predecodes each function once into an instruction array. Version 7 files
+are no longer readable.
 
 Enums have a table like structs (name, and variants with payload sizes), placed
 between the struct table and the function table. Payload values are read with
