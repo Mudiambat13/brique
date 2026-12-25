@@ -724,3 +724,34 @@ fn fmt_formats_checks_and_keeps_the_program_meaning() {
     assert_eq!(fs::read_to_string(&bad).unwrap(), "let s = \"open;\n");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_command_runs_files_with_the_fixture_conventions() {
+    let dir = std::env::temp_dir().join(format!("brique-test-cli-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("a_ok.bq"), "print(1 + 1);\n").unwrap();
+    fs::write(dir.join("a_ok.expected"), "2\n").unwrap();
+    fs::write(
+        dir.join("b_err.bq"),
+        "// error: mismatched\nlet x: Int = true;\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("c_rt.bq"),
+        "// runtime-error: division by zero\nvar z = 0;\nprint(1 / z);\n",
+    )
+    .unwrap();
+    let r = brique().arg("test").arg(&dir).output().unwrap();
+    assert_eq!(r.status.code(), Some(0), "{}{}", stdout(&r), stderr(&r));
+    assert!(stdout(&r).contains("3 passed, 0 failed"));
+
+    fs::write(dir.join("d_bad.bq"), "print(1);\n").unwrap();
+    fs::write(dir.join("d_bad.expected"), "2\n").unwrap();
+    fs::write(dir.join("e_unexpected.bq"), "var z = 0;\nprint(1 / z);\n").unwrap();
+    let r = brique().arg("test").arg(&dir).output().unwrap();
+    assert_eq!(r.status.code(), Some(1));
+    let out = stdout(&r);
+    assert!(out.contains("FAIL") && out.contains("d_bad.bq") && out.contains("e_unexpected.bq"));
+    assert!(out.contains("3 passed, 2 failed"), "{out}");
+    let _ = fs::remove_dir_all(&dir);
+}

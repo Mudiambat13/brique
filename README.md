@@ -89,6 +89,7 @@ while i < 10 {
 | `brique run [--native] [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run (`--native`: JIT, see below) |
 | `brique check <file.bq>` | parse and type-check only |
 | `brique compile <file.bq> [-o out.bbc]` | write verified bytecode |
+| `brique test [files or dirs]` | run `.bq` programs as tests (default `./tests`): pass = runs without error and matches `NAME.expected`; first line `// error: TEXT` or `// runtime-error: TEXT` expects that failure |
 | `brique fmt [--check] [files or dirs]` | format `.bq` files in place (default: the project's source directory); `--check` lists files that would change and exits 1 |
 | `brique version` / `brique help` | |
 
@@ -112,7 +113,7 @@ run ends (at most 256 MiB of string data per run). On this machine `fib(32)` tak
 `brique-native`, the only crate allowed to contain `unsafe` (confined to one
 file, `ffi.rs`).
 
-`brique build` (native compilation), `new`, `test`, `clean`, `repl`,
+`brique build` (native compilation), `new`, `clean`, `repl`,
 `add`, `remove` and `doc` from the specification are **not implemented yet**.
 
 ## Quality checks
