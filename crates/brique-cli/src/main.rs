@@ -10,6 +10,7 @@
 //! * 6 program outside what the native backend supports (`run --native`)
 
 mod manifest;
+mod testrun;
 
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -43,6 +44,10 @@ COMMANDS:
     check [file.bq]                Parse and type-check without running
     fmt [--check] [files or dirs]  Format .bq files in place (default: the project's source
                                    directory). --check only reports files that would change
+    test [files or dirs]           Run .bq programs as tests (default: ./tests). A test passes
+                                   when it runs without error and matches NAME.expected if that
+                                   file exists; `// error: TEXT` / `// runtime-error: TEXT` as
+                                   the first line expect that failure instead
     init [dir]                     Create brique.toml and src/main.bq
     compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
                                    Without a file, `run`, `check` and `compile` use the
@@ -88,6 +93,7 @@ fn dispatch(args: &[String]) -> u8 {
         },
         "compile" => cmd_compile(rest),
         "fmt" => cmd_fmt(rest),
+        "test" => cmd_test(rest),
         "version" | "--version" | "-V" => {
             println!("brique {}", env!("CARGO_PKG_VERSION"));
             EXIT_OK
@@ -493,5 +499,50 @@ fn cmd_fmt(args: &[String]) -> u8 {
         EXIT_COMPILE
     } else {
         EXIT_OK
+    }
+}
+
+/// `brique test`: exit 0 when every test passes, 1 otherwise, 4 on I/O errors.
+fn cmd_test(args: &[String]) -> u8 {
+    let mut targets: Vec<PathBuf> = Vec::new();
+    for a in args {
+        if a.starts_with('-') {
+            return usage_error(&format!("unknown option `{a}`"));
+        }
+        targets.push(PathBuf::from(a));
+    }
+    if targets.is_empty() {
+        targets.push(PathBuf::from("tests"));
+    }
+    let files = match testrun::collect(&targets) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: cannot read tests: {e}");
+            return EXIT_IO;
+        }
+    };
+    if files.is_empty() {
+        eprintln!("error: no .bq test files found");
+        return EXIT_USAGE;
+    }
+    let mut failed = 0usize;
+    for f in &files {
+        match testrun::run_test(f) {
+            testrun::Outcome::Pass => println!("ok    {}", f.display()),
+            testrun::Outcome::Fail(why) => {
+                failed += 1;
+                println!(
+                    "FAIL  {}\n      {}",
+                    f.display(),
+                    why.replace('\n', "\n      ")
+                );
+            }
+        }
+    }
+    println!("\n{} passed, {} failed", files.len() - failed, failed);
+    if failed == 0 {
+        EXIT_OK
+    } else {
+        EXIT_COMPILE
     }
 }
