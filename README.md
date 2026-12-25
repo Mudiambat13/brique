@@ -4,8 +4,9 @@ BRIQUE is a statically typed programming language implemented in Rust. This
 repository is a Cargo monorepo containing the compiler, bytecode format,
 verifier and virtual machine.
 
-**Status: 0.5.0 "Modules and projects"** — modules (`import`, `pub`) and
-`brique.toml` projects on top of the 0.4.0 language: `Float`, `List<T>`, tuples, `for`
+**Status: 0.6.0 "Faster VM"** — a bytecode optimizer (constant folding, fused
+instructions) and a predecoded VM, on top of the 0.5.0 modules (`import`, `pub`) and
+`brique.toml` projects and of the 0.4.0 language: `Float`, `List<T>`, tuples, `for`
 loops, structs, enums, `match` (statement and expression, struct patterns),
 `Map` and `Set`, recursive types, nested assignment and warnings. Only what
 is listed below exists. The
@@ -133,7 +134,7 @@ added in the milestone that needs it.
 ## Roadmap
 
 0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types (in progress: `Float` ✅ lists/tuples ✅ structs ✅ enums/match ✅ maps/sets ✅) ·
-0.5.0 modules · 0.6.0 typed IR · 0.7.0 native (Cranelift) · 0.8.0 developer
+0.5.0 modules ✅ · 0.6.0 optimizer and faster VM ✅ (a real typed IR is not done) · 0.7.0 native (Cranelift) · 0.8.0 developer
 tools · 0.9.0 runtime & stdlib · 1.0.0 stable.
 
 ## Documentation

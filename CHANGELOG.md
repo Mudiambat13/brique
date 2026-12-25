@@ -6,6 +6,11 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
+"Faster VM". Scope: bytecode optimizer and VM speed. A typed IR was planned for
+this version and is **not** included.
+
 ### Added
 - Bytecode optimizer (`opt.rs`) with fused instructions (format version 8);
   `compile_unoptimized` is kept as the reference, and a test checks that both
