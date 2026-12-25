@@ -627,3 +627,59 @@ fn no_file_and_no_manifest_is_a_usage_error() {
     assert!(stderr(&o).contains("no `brique.toml`"));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn native_flag_matches_the_vm_and_refuses_unsupported_programs() {
+    let dir = std::env::temp_dir().join(format!("brique-native-cli-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let ok = dir.join("ok.bq");
+    fs::write(
+        &ok,
+        "fn sq(n: Int) -> Int { return n * n; }\nprint(sq(12));\nprint(2.5 * 2.0);\n",
+    )
+    .unwrap();
+    let vm = brique().arg("run").arg(&ok).output().unwrap();
+    let nat = brique()
+        .args(["run", "--native"])
+        .arg(&ok)
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&vm), "144\n5.0\n");
+    assert_eq!(stdout(&nat), stdout(&vm));
+    assert_eq!(nat.status.code(), Some(0));
+
+    // Same runtime error, same exit code.
+    let bad = dir.join("bad.bq");
+    fs::write(&bad, "var z = 0;\nprint(1);\nprint(5 / z);\n").unwrap();
+    let vm = brique().arg("run").arg(&bad).output().unwrap();
+    let nat = brique()
+        .args(["run", "--native"])
+        .arg(&bad)
+        .output()
+        .unwrap();
+    assert_eq!(vm.status.code(), Some(3));
+    assert_eq!(nat.status.code(), Some(3));
+    assert_eq!(stdout(&nat), "1\n");
+    assert_eq!(stderr(&nat), stderr(&vm));
+
+    // Outside the subset: exit code 6, nothing printed.
+    let lists = dir.join("lists.bq");
+    fs::write(&lists, "print(1);\nlet xs = [1, 2];\nprint(len(xs));\n").unwrap();
+    let nat = brique()
+        .args(["run", "--native"])
+        .arg(&lists)
+        .output()
+        .unwrap();
+    assert_eq!(nat.status.code(), Some(6));
+    assert_eq!(stdout(&nat), "");
+    assert!(stderr(&nat).contains("not supported by the native backend"));
+
+    // Bytecode cannot be run natively.
+    let nat = brique()
+        .args(["run", "--native", "x.bbc"])
+        .output()
+        .unwrap();
+    assert_eq!(nat.status.code(), Some(2));
+    let _ = fs::remove_dir_all(&dir);
+}

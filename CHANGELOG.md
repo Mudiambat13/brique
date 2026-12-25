@@ -6,6 +6,26 @@ release may change the language.
 
 ## [Unreleased]
 
+"Native backend", first slice (0.7.0 is not released yet).
+
+### Added
+- `brique-native`: Cranelift JIT backend for the typed HIR, and
+  `brique run --native`. Supported: `Int`, `Float`, `Bool`, locals, `if`,
+  `while`, `loop`, `break`, `continue`, functions, recursion, `print` of scalars
+  and string literals. Everything else is refused before running (exit code 6).
+- Same run-time errors as the VM (overflow, division by zero, `to_int`, call
+  depth), checked by tests that run both backends on the corpus and on targeted
+  programs. `fib(32)`: 0.6 s on the VM, 0.017 s native.
+- `hir::Function.params` (parameter types).
+
+### Known differences and limits
+- The step limit counts loop iterations and calls, not instructions.
+- The call-depth limit is capped at 10,000 (native frames use the real stack).
+- Requires Rust 1.97 (Cranelift); the CLI feature `native` is on by default,
+  use `--no-default-features` to build without it.
+- Not supported yet: strings as values, lists, tuples, structs, enums, maps,
+  sets, and `.bbc` input.
+
 ## [0.6.0] - 2026-12-25
 
 "Faster VM". Scope: bytecode optimizer and VM speed. A typed IR was planned for

@@ -776,6 +776,7 @@ impl Checker {
         Some(hir::Function {
             name: f.name.name.clone(),
             arity: f.params.len() as u32,
+            params: sig.params.clone(),
             local_count: self.next_slot,
             ret: sig.ret,
             body,
