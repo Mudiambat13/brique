@@ -41,6 +41,8 @@ COMMANDS:
                                    --native        run as machine code (JIT, Cranelift) instead of
                                                    the VM; supports Int/Float/Bool programs only
     check [file.bq]                Parse and type-check without running
+    fmt [--check] [files or dirs]  Format .bq files in place (default: the project's source
+                                   directory). --check only reports files that would change
     init [dir]                     Create brique.toml and src/main.bq
     compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
                                    Without a file, `run`, `check` and `compile` use the
@@ -85,6 +87,7 @@ fn dispatch(args: &[String]) -> u8 {
             _ => usage_error("`brique init` takes at most one directory"),
         },
         "compile" => cmd_compile(rest),
+        "fmt" => cmd_fmt(rest),
         "version" | "--version" | "-V" => {
             println!("brique {}", env!("CARGO_PKG_VERSION"));
             EXIT_OK
@@ -396,4 +399,99 @@ fn cmd_compile(args: &[String]) -> u8 {
     }
     println!("wrote {}", output.display());
     EXIT_OK
+}
+
+/// All `.bq` files under `path` (or `path` itself), sorted.
+fn collect_bq(path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    if path.is_dir() {
+        let mut entries: Vec<_> = std::fs::read_dir(path)?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .map(|e| e.path())
+            .collect();
+        entries.sort();
+        for e in entries {
+            let hidden = e
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.') || n == "target");
+            if !hidden {
+                collect_bq(&e, out)?;
+            }
+        }
+    } else if path.extension().is_some_and(|e| e == "bq") {
+        out.push(path.to_path_buf());
+    }
+    Ok(())
+}
+
+/// `brique fmt`: exit 0 when done (or, with `--check`, when nothing would
+/// change), 1 when `--check` finds files to change or a file cannot be
+/// formatted, 4 on I/O errors.
+fn cmd_fmt(args: &[String]) -> u8 {
+    let mut check = false;
+    let mut targets: Vec<PathBuf> = Vec::new();
+    for a in args {
+        match a.as_str() {
+            "--check" => check = true,
+            s if s.starts_with('-') => return usage_error(&format!("unknown option `{s}`")),
+            s => targets.push(PathBuf::from(s)),
+        }
+    }
+    if targets.is_empty() {
+        match project_entry() {
+            Ok(entry) => targets.push(
+                entry
+                    .parent()
+                    .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+            ),
+            Err(m) => return usage_error(&m),
+        }
+    }
+    let mut files = Vec::new();
+    for t in &targets {
+        // A file named explicitly is formatted whatever its extension.
+        let r = if t.is_file() {
+            files.push(t.clone());
+            Ok(())
+        } else {
+            collect_bq(t, &mut files)
+        };
+        if let Err(e) = r {
+            eprintln!("error: cannot read `{}`: {e}", t.display());
+            return EXIT_IO;
+        }
+    }
+    let (mut changed, mut failed) = (0usize, 0usize);
+    for f in &files {
+        let src = match std::fs::read_to_string(f) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("error: cannot read `{}`: {e}", f.display());
+                return EXIT_IO;
+            }
+        };
+        match brique_formatter::format(&src) {
+            Ok(text) if text == src => {}
+            Ok(text) => {
+                changed += 1;
+                if check {
+                    println!("would reformat {}", f.display());
+                } else if let Err(e) = std::fs::write(f, text) {
+                    eprintln!("error: cannot write `{}`: {e}", f.display());
+                    return EXIT_IO;
+                } else {
+                    println!("formatted {}", f.display());
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                eprintln!("error: `{}`: {e}; file left unchanged", f.display());
+            }
+        }
+    }
+    if failed > 0 || (check && changed > 0) {
+        EXIT_COMPILE
+    } else {
+        EXIT_OK
+    }
 }

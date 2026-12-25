@@ -11,6 +11,7 @@ members = [
     "crates/brique-vm",
     "crates/brique-compiler",
     "crates/brique-native",
+    "crates/brique-formatter",
     "crates/brique-cli",
 ]
 
@@ -35,6 +36,7 @@ brique-bytecode = { path = "crates/brique-bytecode" }
 brique-vm = { path = "crates/brique-vm" }
 brique-compiler = { path = "crates/brique-compiler" }
 brique-native = { path = "crates/brique-native" }
+brique-formatter = { path = "crates/brique-formatter" }
 
 [profile.release]
 lto = "thin"

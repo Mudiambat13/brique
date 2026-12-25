@@ -683,3 +683,44 @@ fn native_flag_matches_the_vm_and_refuses_unsupported_programs() {
     assert_eq!(nat.status.code(), Some(2));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fmt_formats_checks_and_keeps_the_program_meaning() {
+    let dir = std::env::temp_dir().join(format!("brique-fmt-cli-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("a.bq");
+    let messy = "fn  sq(n:Int)->Int{return n*n;}  // square\nprint( sq(7) );\n";
+    fs::write(&f, messy).unwrap();
+    let before = brique().arg("run").arg(&f).output().unwrap();
+
+    let chk = brique().args(["fmt", "--check"]).arg(&f).output().unwrap();
+    assert_eq!(chk.status.code(), Some(1));
+    assert!(stdout(&chk).contains("would reformat"));
+    assert_eq!(
+        fs::read_to_string(&f).unwrap(),
+        messy,
+        "--check must not write"
+    );
+
+    let done = brique().arg("fmt").arg(&f).output().unwrap();
+    assert_eq!(done.status.code(), Some(0));
+    let text = fs::read_to_string(&f).unwrap();
+    assert_eq!(
+        text,
+        "fn sq(n: Int) -> Int { return n * n; } // square\nprint(sq(7));\n"
+    );
+    let after = brique().arg("run").arg(&f).output().unwrap();
+    assert_eq!(stdout(&before), stdout(&after));
+    assert_eq!(stdout(&after), "49\n");
+
+    let again = brique().args(["fmt", "--check"]).arg(&f).output().unwrap();
+    assert_eq!(again.status.code(), Some(0));
+
+    // A file that does not lex is reported and left alone.
+    let bad = dir.join("bad.bq");
+    fs::write(&bad, "let s = \"open;\n").unwrap();
+    let r = brique().arg("fmt").arg(&bad).output().unwrap();
+    assert_eq!(r.status.code(), Some(1));
+    assert_eq!(fs::read_to_string(&bad).unwrap(), "let s = \"open;\n");
+    let _ = fs::remove_dir_all(&dir);
+}

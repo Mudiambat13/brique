@@ -6,6 +6,15 @@ release may change the language.
 
 ## [Unreleased]
 
+### Added
+- `brique fmt [--check] [files or dirs]` and the `brique-formatter` crate. The
+  formatter only changes whitespace and comment placement: tokens are copied
+  from the source, line breaks chosen by the author are kept (at most one blank
+  line), and `format` lexes its own output and returns an error rather than text
+  if a token or comment would differ. Tested for idempotence on all 141
+  fixtures that lex. Style is fixed (4 spaces, no options). It does not re-wrap
+  long lines or break one-line blocks.
+
 ## [0.7.0] - 2026-12-25
 
 "Native backend (scalar subset)". Scope: `Int`, `Float`, `Bool`, `String` and
