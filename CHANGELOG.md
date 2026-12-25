@@ -12,13 +12,16 @@ release may change the language.
   give identical output and errors on every program in `tests/programs` and
   `tests/runtime`.
 - Predecoded VM with integer fast paths.
+- Constant folding in the optimizer (`1 + 2 * 3`, `-5`, `!true`, int comparisons).
+  Operations that would fail at run time (overflow, division by zero) are not
+  folded, so the error is still reported when the code runs.
 
 ### Changed
 - Release-build timings on this machine (noise about ±10%): fib(32) 1.40 s →
   ~0.6 s, 50M-iteration loop 12.5 s → ~2.4 s, 2M list pushes 0.92 s → ~0.23 s.
 - `.bbc` version 7 files are rejected. `max_steps` now counts executed
   instructions, so optimized programs use fewer steps.
-- Not done yet: a typed IR and constant folding (still planned for 0.6.0).
+- Not done yet: a real typed IR (still planned for 0.6.0).
 
 ## [0.5.0] - 2026-12-24
 

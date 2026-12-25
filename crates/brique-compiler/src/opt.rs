@@ -9,14 +9,27 @@
 //! | `LOAD s; PUSH_INT k; ADD/SUB; STORE s`    | `INC_LOCAL s, ±k`  |
 //! | `PUSH_INT k; ADD/SUB/MUL/DIV/REM`         | `*_IMM k`          |
 //! | `LT/LE/GT/GE; JUMP_IF_FALSE t`           | `JUMP_IF_NOT_* t`  |
+//!
+//! Before fusing, constants are folded to a fixpoint: `PUSH_INT a; PUSH_INT b; op`
+//! becomes one push, and `NEG` / `NOT` of a constant likewise. An operation that
+//! would fail at run time (overflow, division by zero) is never folded, so the
+//! error still happens, with the same message and line, when the code runs.
 
 use brique_bytecode::{Function, LineEntry, Module, Op};
 use std::collections::HashSet;
 
+/// A rewrite rule: at op index `i`, return a replacement and how many ops it covers.
+type Rule = fn(&[Op], usize, &dyn Fn(usize) -> bool) -> Option<(Op, usize)>;
+
 /// Optimize every function of `module` in place.
 pub fn optimize(module: &mut Module) {
     for f in &mut module.functions {
-        optimize_function(f);
+        // Each folding pass can expose a new constant (`1 + 2 + 3`).
+        let mut guard = 0;
+        while rewrite(f, fold as Rule) && guard < 64 {
+            guard += 1;
+        }
+        rewrite(f, fuse as Rule);
     }
 }
 
@@ -46,14 +59,15 @@ fn with_target(op: Op, t: u32) -> Op {
     }
 }
 
-fn optimize_function(f: &mut Function) {
+/// Apply `rule` once over the whole function; true if anything changed.
+fn rewrite(f: &mut Function, rule: Rule) -> bool {
     // Decode; leave malformed code for the verifier to reject.
     let mut ops: Vec<Op> = Vec::new();
     let mut offs: Vec<usize> = Vec::new();
     let mut at = 0;
     while at < f.code.len() {
         let Ok(op) = Op::decode(&f.code, at) else {
-            return;
+            return false;
         };
         offs.push(at);
         at += op.len();
@@ -70,7 +84,7 @@ fn optimize_function(f: &mut Function) {
     let mut out: Vec<(Op, usize)> = Vec::with_capacity(ops.len());
     let mut i = 0;
     while i < ops.len() {
-        if let Some((op, n)) = fuse(&ops, i, &is_target) {
+        if let Some((op, n)) = rule(&ops, i, &is_target) {
             out.push((op, n));
             i += n;
         } else {
@@ -79,7 +93,7 @@ fn optimize_function(f: &mut Function) {
         }
     }
     if out.len() == ops.len() {
-        return; // nothing fused
+        return false; // nothing changed
     }
 
     // New offsets: `new_off[g]` for each group, and old op index -> group.
@@ -106,7 +120,7 @@ fn optimize_function(f: &mut Function) {
         let op = match jump_target(op) {
             Some(t) => match old_to_new(t as usize) {
                 Some(nt) => with_target(*op, nt),
-                None => return, // not a boundary: leave it to the verifier
+                None => return false, // not a boundary: leave it to the verifier
             },
             None => *op,
         };
@@ -132,6 +146,38 @@ fn optimize_function(f: &mut Function) {
         .collect();
     f.code = code;
     f.lines = lines;
+    true
+}
+
+fn fold(ops: &[Op], i: usize, is_target: &dyn Fn(usize) -> bool) -> Option<(Op, usize)> {
+    match ops.get(i..i + 3) {
+        Some(&[Op::PushInt(a), Op::PushInt(b), op]) if !is_target(i + 1) && !is_target(i + 2) => {
+            let int = |v: Option<i64>| v.map(|v| (Op::PushInt(v), 3));
+            let boolean = |v: bool| Some((Op::PushBool(v), 3));
+            return match op {
+                Op::Add => int(a.checked_add(b)),
+                Op::Sub => int(a.checked_sub(b)),
+                Op::Mul => int(a.checked_mul(b)),
+                Op::Div => int(a.checked_div(b)),
+                Op::Rem => int(a.checked_rem(b)),
+                Op::Eq => boolean(a == b),
+                Op::Ne => boolean(a != b),
+                Op::Lt => boolean(a < b),
+                Op::Le => boolean(a <= b),
+                Op::Gt => boolean(a > b),
+                Op::Ge => boolean(a >= b),
+                _ => None,
+            };
+        }
+        _ => {}
+    }
+    match ops.get(i..i + 2) {
+        Some(&[Op::PushInt(a), Op::Neg]) if !is_target(i + 1) => {
+            a.checked_neg().map(|v| (Op::PushInt(v), 2))
+        }
+        Some(&[Op::PushBool(a), Op::Not]) if !is_target(i + 1) => Some((Op::PushBool(!a), 2)),
+        _ => None,
+    }
 }
 
 fn fuse(ops: &[Op], i: usize, is_target: &dyn Fn(usize) -> bool) -> Option<(Op, usize)> {
