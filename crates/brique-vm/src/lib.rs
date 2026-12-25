@@ -401,9 +401,11 @@ pub fn run<W: Write>(
     limits: Limits,
 ) -> Result<(), RuntimeError> {
     let m = module.module();
+    let decoded: Vec<Decoded> = m.functions.iter().map(Decoded::new).collect();
     let entry = &m.functions[0]; // verified: exists
     let mut frames = vec![Frame {
         func: entry,
+        dec: &decoded[0],
         stack: Vec::new(),
         locals: vec![Value::Unit; entry.local_count as usize],
         pc: 0,
@@ -417,7 +419,7 @@ pub fn run<W: Write>(
         match top.exec(m, out, limits, &mut steps)? {
             Exit::Halt => return Ok(()),
             Exit::Call(index) => {
-                let at = top.pc - Op::Call(0).len();
+                let at = top.pc - 1; // instruction index
                 if depth >= limits.max_call_depth {
                     return Err(top.fail(
                         at,
@@ -439,6 +441,7 @@ pub fn run<W: Write>(
                 let stack = spare.pop().unwrap_or_default();
                 frames.push(Frame {
                     func: callee,
+                    dec: &decoded[index as usize],
                     stack,
                     locals,
                     pc: 0,
@@ -467,8 +470,54 @@ enum Exit {
     Return(Value),
 }
 
+/// A function's code decoded once: one `Op` per instruction, with jump
+/// targets rewritten from byte offsets to instruction indexes. `offs[i]` is
+/// the byte offset of instruction `i`, used to find source lines for errors.
+struct Decoded {
+    ops: Vec<Op>,
+    offs: Vec<u32>,
+}
+
+impl Decoded {
+    fn new(f: &Function) -> Decoded {
+        let mut ops = Vec::new();
+        let mut offs = Vec::new();
+        let mut index_of = vec![u32::MAX; f.code.len() + 1];
+        let mut at = 0;
+        // Verified code decodes cleanly; on the impossible failure stop the
+        // function with `Halt` rather than panic.
+        while at < f.code.len() {
+            let Ok(op) = Op::decode(&f.code, at) else {
+                break;
+            };
+            index_of[at] = ops.len() as u32;
+            offs.push(at as u32);
+            at += op.len();
+            ops.push(op);
+        }
+        index_of[at.min(f.code.len())] = ops.len() as u32;
+        let target = |t: u32| index_of.get(t as usize).copied().unwrap_or(u32::MAX);
+        for op in &mut ops {
+            match op {
+                Op::Jump(t)
+                | Op::JumpIfFalse(t)
+                | Op::JumpIfTrue(t)
+                | Op::JumpIfNotLt(t)
+                | Op::JumpIfNotLe(t)
+                | Op::JumpIfNotGt(t)
+                | Op::JumpIfNotGe(t) => *t = target(*t),
+                _ => {}
+            }
+        }
+        ops.push(Op::Halt);
+        offs.push(f.code.len() as u32);
+        Decoded { ops, offs }
+    }
+}
+
 struct Frame<'a> {
     func: &'a Function,
+    dec: &'a Decoded,
     stack: Vec<Value>,
     locals: Vec<Value>,
     pc: usize,
@@ -480,7 +529,11 @@ impl Frame<'_> {
             kind,
             message: message.into(),
             function: self.func.name.clone(),
-            line: self.func.line_for(at),
+            line: self
+                .dec
+                .offs
+                .get(at)
+                .and_then(|&o| self.func.line_for(o as usize)),
         }
     }
 
@@ -492,7 +545,8 @@ impl Frame<'_> {
         steps: &mut u64,
     ) -> Result<Exit, RuntimeError> {
         loop {
-            let at = self.pc;
+            let pc = self.pc;
+            let at = pc; // instruction index; `fail` maps it to a source line
             *steps += 1;
             if *steps > limits.max_steps {
                 return Err(self.fail(
@@ -501,16 +555,10 @@ impl Frame<'_> {
                     format!("instruction limit of {} exceeded", limits.max_steps),
                 ));
             }
-            // Verified code always decodes; map the impossible case to an
-            // error rather than panicking.
-            let op = Op::decode(&self.func.code, at).map_err(|e| {
-                self.fail(
-                    at,
-                    RuntimeErrorKind::TypeMismatch,
-                    format!("corrupt code: {e}"),
-                )
-            })?;
-            self.pc = at + op.len();
+            // A jump target that is not an instruction cannot occur in verified
+            // code; it lands on the trailing `Halt` instead of panicking.
+            let op = self.dec.ops.get(pc).copied().unwrap_or(Op::Halt);
+            self.pc = pc + 1;
 
             match op {
                 Op::PushInt(v) => self.stack.push(Value::Int(v)),
@@ -522,13 +570,16 @@ impl Frame<'_> {
                     self.stack.push(Value::Str(Rc::from(s.as_str())));
                 }
                 Op::LoadLocal(i) => {
-                    let v = self.locals[i as usize].clone();
+                    let v = match &self.locals[i as usize] {
+                        Value::Int(n) => Value::Int(*n),
+                        other => other.clone(),
+                    };
                     self.stack.push(v);
                 }
-                Op::StoreLocal(i) => {
-                    let v = self.pop(at)?;
-                    self.locals[i as usize] = v;
-                }
+                Op::StoreLocal(i) => match self.stack.pop() {
+                    Some(v) => self.locals[i as usize] = v,
+                    None => return Err(self.mismatch(at, "operand stack underflow")),
+                },
                 Op::Dup => {
                     let v = self.pop(at)?;
                     self.stack.push(v.clone());
@@ -537,7 +588,72 @@ impl Frame<'_> {
                 Op::Pop => {
                     self.pop(at)?;
                 }
+                Op::Add
+                | Op::Sub
+                | Op::Mul
+                | Op::Div
+                | Op::Rem
+                | Op::Lt
+                | Op::Le
+                | Op::Gt
+                | Op::Ge
+                    if self.fast_int(op) => {}
                 Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem => self.arith(op, at)?,
+                Op::AddImm(_) | Op::SubImm(_) | Op::MulImm(_) | Op::DivImm(_) | Op::RemImm(_)
+                    if self.fast_imm(op) => {}
+                Op::AddImm(k) => {
+                    self.stack.push(Value::Int(k));
+                    self.arith(Op::Add, at)?;
+                }
+                Op::SubImm(k) => {
+                    self.stack.push(Value::Int(k));
+                    self.arith(Op::Sub, at)?;
+                }
+                Op::MulImm(k) => {
+                    self.stack.push(Value::Int(k));
+                    self.arith(Op::Mul, at)?;
+                }
+                Op::DivImm(k) => {
+                    self.stack.push(Value::Int(k));
+                    self.arith(Op::Div, at)?;
+                }
+                Op::RemImm(k) => {
+                    self.stack.push(Value::Int(k));
+                    self.arith(Op::Rem, at)?;
+                }
+                Op::IncLocal(slot, d) if self.fast_inc(slot, d) => {}
+                Op::IncLocal(slot, d) => {
+                    // slow path: not an `Int`, or the sum overflows
+                    match self.locals.get(slot as usize) {
+                        Some(Value::Int(a)) => {
+                            let what = if d < 0 { "subtraction" } else { "addition" };
+                            debug_assert!(a.checked_add(i64::from(d)).is_none());
+                            return Err(self.overflow(at, what));
+                        }
+                        _ => return Err(self.mismatch(at, "expected an Int operand")),
+                    }
+                }
+                Op::JumpIfNotLt(t)
+                | Op::JumpIfNotLe(t)
+                | Op::JumpIfNotGt(t)
+                | Op::JumpIfNotGe(t)
+                    if self.fast_cmp_jump(op, t) => {}
+                Op::JumpIfNotLt(t)
+                | Op::JumpIfNotLe(t)
+                | Op::JumpIfNotGt(t)
+                | Op::JumpIfNotGe(t) => {
+                    let b = self.pop_int(at)?;
+                    let a = self.pop_int(at)?;
+                    let holds = match op {
+                        Op::JumpIfNotLt(_) => a < b,
+                        Op::JumpIfNotLe(_) => a <= b,
+                        Op::JumpIfNotGt(_) => a > b,
+                        _ => a >= b,
+                    };
+                    if !holds {
+                        self.pc = t as usize;
+                    }
+                }
                 Op::Neg => {
                     let v = self.pop_int(at)?;
                     match v.checked_neg() {
@@ -590,6 +706,13 @@ impl Frame<'_> {
                 }
                 Op::Jump(t) => self.pc = t as usize,
                 Op::JumpIfFalse(t) => {
+                    if let Some(Value::Bool(b)) = self.stack.last() {
+                        if !*b {
+                            self.pc = t as usize;
+                        }
+                        self.stack.pop();
+                        continue;
+                    }
                     if !self.pop_bool(at)? {
                         self.pc = t as usize;
                     }
@@ -884,6 +1007,97 @@ impl Frame<'_> {
                 Op::Halt => return Ok(Exit::Halt),
             }
         }
+    }
+
+    /// `Int` arithmetic and comparison on the top two stack values. Returns
+    /// `false`, leaving the stack untouched, if the operands are not both `Int`
+    /// or the operation would fail; the caller then takes the slow path.
+    #[inline(always)]
+    fn fast_int(&mut self, op: Op) -> bool {
+        let n = self.stack.len();
+        if n < 2 {
+            return false;
+        }
+        let (Value::Int(a), Value::Int(b)) = (&self.stack[n - 2], &self.stack[n - 1]) else {
+            return false;
+        };
+        let (a, b) = (*a, *b);
+        let v = match op {
+            Op::Add => a.checked_add(b).map(Value::Int),
+            Op::Sub => a.checked_sub(b).map(Value::Int),
+            Op::Mul => a.checked_mul(b).map(Value::Int),
+            Op::Div if b != 0 => a.checked_div(b).map(Value::Int),
+            Op::Rem if b != 0 => a.checked_rem(b).map(Value::Int),
+            Op::Lt => Some(Value::Bool(a < b)),
+            Op::Le => Some(Value::Bool(a <= b)),
+            Op::Gt => Some(Value::Bool(a > b)),
+            Op::Ge => Some(Value::Bool(a >= b)),
+            _ => None,
+        };
+        let Some(v) = v else {
+            return false;
+        };
+        self.stack.pop();
+        self.stack[n - 2] = v;
+        true
+    }
+
+    /// Fast path of the immediate arithmetic instructions; `false` means
+    /// take the general path (not an `Int`, overflow, ...).
+    #[inline(always)]
+    fn fast_imm(&mut self, op: Op) -> bool {
+        let Some(Value::Int(a)) = self.stack.last_mut() else {
+            return false;
+        };
+        let r = match op {
+            Op::AddImm(k) => a.checked_add(k),
+            Op::SubImm(k) => a.checked_sub(k),
+            Op::MulImm(k) => a.checked_mul(k),
+            Op::DivImm(k) => a.checked_div(k),
+            Op::RemImm(k) => a.checked_rem(k),
+            _ => None,
+        };
+        match r {
+            Some(r) => {
+                *a = r;
+                true
+            }
+            None => false,
+        }
+    }
+
+    #[inline(always)]
+    fn fast_inc(&mut self, slot: u32, d: i32) -> bool {
+        if let Some(Value::Int(a)) = self.locals.get_mut(slot as usize) {
+            if let Some(r) = a.checked_add(i64::from(d)) {
+                *a = r;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Fused compare-and-branch on two `Int`s; `false` leaves the stack alone.
+    #[inline(always)]
+    fn fast_cmp_jump(&mut self, op: Op, target: u32) -> bool {
+        let n = self.stack.len();
+        if n < 2 {
+            return false;
+        }
+        let (Value::Int(a), Value::Int(b)) = (&self.stack[n - 2], &self.stack[n - 1]) else {
+            return false;
+        };
+        let holds = match op {
+            Op::JumpIfNotLt(_) => a < b,
+            Op::JumpIfNotLe(_) => a <= b,
+            Op::JumpIfNotGt(_) => a > b,
+            _ => a >= b,
+        };
+        if !holds {
+            self.pc = target as usize;
+        }
+        self.stack.truncate(n - 2);
+        true
     }
 
     fn arith(&mut self, op: Op, at: usize) -> Result<(), RuntimeError> {

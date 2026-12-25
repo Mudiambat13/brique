@@ -71,6 +71,16 @@ pub mod opcode {
     pub const MAP_SET: u8 = 0x98;
     pub const SET_ADD: u8 = 0x99;
     pub const REMOVE: u8 = 0x9A;
+    pub const INC_LOCAL: u8 = 0xA0;
+    pub const ADD_IMM: u8 = 0xA1;
+    pub const SUB_IMM: u8 = 0xA2;
+    pub const MUL_IMM: u8 = 0xA3;
+    pub const DIV_IMM: u8 = 0xA4;
+    pub const REM_IMM: u8 = 0xA5;
+    pub const JUMP_IF_NOT_LT: u8 = 0xA6;
+    pub const JUMP_IF_NOT_LE: u8 = 0xA7;
+    pub const JUMP_IF_NOT_GT: u8 = 0xA8;
+    pub const JUMP_IF_NOT_GE: u8 = 0xA9;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -191,6 +201,29 @@ pub enum Op {
     /// `key →`: removes from the map or set held in local `n` (in place; a
     /// missing key is not an error).
     Remove(u32),
+    // Fused instructions produced by the optimizer; each behaves exactly like
+    // the sequence it replaces (including its runtime errors).
+    /// `local[slot] += delta` on an `Int` local
+    /// (`LOAD_LOCAL s; PUSH_INT d; ADD; STORE_LOCAL s`).
+    IncLocal(u32, i32),
+    /// `PUSH_INT k; ADD`
+    AddImm(i64),
+    /// `PUSH_INT k; SUB`
+    SubImm(i64),
+    /// `PUSH_INT k; MUL`
+    MulImm(i64),
+    /// `PUSH_INT k; DIV` with `k != 0`
+    DivImm(i64),
+    /// `PUSH_INT k; REM` with `k != 0`
+    RemImm(i64),
+    /// `LT; JUMP_IF_FALSE t`: pops two `Int`s, jumps unless `a < b`.
+    JumpIfNotLt(u32),
+    /// `LE; JUMP_IF_FALSE t`
+    JumpIfNotLe(u32),
+    /// `GT; JUMP_IF_FALSE t`
+    JumpIfNotGt(u32),
+    /// `GE; JUMP_IF_FALSE t`
+    JumpIfNotGe(u32),
     Halt,
 }
 
@@ -213,6 +246,13 @@ impl fmt::Display for DecodeOpError {
 
 impl std::error::Error for DecodeOpError {}
 
+fn i64_at(code: &[u8], at: usize) -> Result<i64, DecodeOpError> {
+    let bytes = code
+        .get(at..at.checked_add(8).ok_or(DecodeOpError::Truncated)?)
+        .ok_or(DecodeOpError::Truncated)?;
+    Ok(i64::from_le_bytes(bytes.try_into().expect("slice of 8")))
+}
+
 fn u32_at(code: &[u8], at: usize) -> Result<u32, DecodeOpError> {
     let bytes = code
         .get(at..at.checked_add(4).ok_or(DecodeOpError::Truncated)?)
@@ -224,7 +264,14 @@ impl Op {
     /// Encoded size in bytes.
     pub fn len(&self) -> usize {
         match self {
-            Op::PushInt(_) | Op::PushFloat(_) => 9,
+            Op::PushInt(_)
+            | Op::PushFloat(_)
+            | Op::IncLocal(..)
+            | Op::AddImm(_)
+            | Op::SubImm(_)
+            | Op::MulImm(_)
+            | Op::DivImm(_)
+            | Op::RemImm(_) => 9,
             Op::PushBool(_) => 2,
             Op::PushString(_)
             | Op::LoadLocal(_)
@@ -232,6 +279,10 @@ impl Op {
             | Op::Jump(_)
             | Op::JumpIfFalse(_)
             | Op::JumpIfTrue(_)
+            | Op::JumpIfNotLt(_)
+            | Op::JumpIfNotLe(_)
+            | Op::JumpIfNotGt(_)
+            | Op::JumpIfNotGe(_)
             | Op::ListPush(_)
             | Op::ListSet(_)
             | Op::MapSet(_)
@@ -254,6 +305,10 @@ impl Op {
         use opcode::*;
         let simple = |out: &mut Vec<u8>, b: u8| out.push(b);
         let with_u32 = |out: &mut Vec<u8>, b: u8, v: u32| {
+            out.push(b);
+            out.extend_from_slice(&v.to_le_bytes());
+        };
+        let imm = |out: &mut Vec<u8>, b: u8, v: i64| {
             out.push(b);
             out.extend_from_slice(&v.to_le_bytes());
         };
@@ -304,6 +359,20 @@ impl Op {
                 out.push(v);
             }
             Op::MapSet(i) => with_u32(out, MAP_SET, i),
+            Op::IncLocal(slot, d) => {
+                out.push(INC_LOCAL);
+                out.extend_from_slice(&slot.to_le_bytes());
+                out.extend_from_slice(&d.to_le_bytes());
+            }
+            Op::AddImm(k) => imm(out, ADD_IMM, k),
+            Op::SubImm(k) => imm(out, SUB_IMM, k),
+            Op::MulImm(k) => imm(out, MUL_IMM, k),
+            Op::DivImm(k) => imm(out, DIV_IMM, k),
+            Op::RemImm(k) => imm(out, REM_IMM, k),
+            Op::JumpIfNotLt(t) => with_u32(out, JUMP_IF_NOT_LT, t),
+            Op::JumpIfNotLe(t) => with_u32(out, JUMP_IF_NOT_LE, t),
+            Op::JumpIfNotGt(t) => with_u32(out, JUMP_IF_NOT_GT, t),
+            Op::JumpIfNotGe(t) => with_u32(out, JUMP_IF_NOT_GE, t),
             Op::SetAdd(i) => with_u32(out, SET_ADD, i),
             Op::Remove(i) => with_u32(out, REMOVE, i),
             Op::NewMap => simple(out, NEW_MAP),
@@ -398,6 +467,16 @@ impl Op {
             ),
             IS_VARIANT => Op::IsVariant(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
             MAP_SET => Op::MapSet(u32_at(code, pc + 1)?),
+            INC_LOCAL => Op::IncLocal(u32_at(code, pc + 1)?, u32_at(code, pc + 5)? as i32),
+            ADD_IMM => Op::AddImm(i64_at(code, pc + 1)?),
+            SUB_IMM => Op::SubImm(i64_at(code, pc + 1)?),
+            MUL_IMM => Op::MulImm(i64_at(code, pc + 1)?),
+            DIV_IMM => Op::DivImm(i64_at(code, pc + 1)?),
+            REM_IMM => Op::RemImm(i64_at(code, pc + 1)?),
+            JUMP_IF_NOT_LT => Op::JumpIfNotLt(u32_at(code, pc + 1)?),
+            JUMP_IF_NOT_LE => Op::JumpIfNotLe(u32_at(code, pc + 1)?),
+            JUMP_IF_NOT_GT => Op::JumpIfNotGt(u32_at(code, pc + 1)?),
+            JUMP_IF_NOT_GE => Op::JumpIfNotGe(u32_at(code, pc + 1)?),
             SET_ADD => Op::SetAdd(u32_at(code, pc + 1)?),
             REMOVE => Op::Remove(u32_at(code, pc + 1)?),
             NEW_MAP => Op::NewMap,
@@ -507,6 +586,11 @@ impl Op {
             Op::Neg | Op::Not | Op::FNeg | Op::IntToFloat | Op::FloatToInt => (1, 1),
             Op::Jump(_) | Op::Halt | Op::Trap => (0, 0),
             Op::JumpIfFalse(_) | Op::JumpIfTrue(_) => (1, 0),
+            Op::JumpIfNotLt(_) | Op::JumpIfNotLe(_) | Op::JumpIfNotGt(_) | Op::JumpIfNotGe(_) => {
+                (2, 0)
+            }
+            Op::IncLocal(..) => (0, 0),
+            Op::AddImm(_) | Op::SubImm(_) | Op::MulImm(_) | Op::DivImm(_) | Op::RemImm(_) => (1, 1),
         }
     }
 }
@@ -607,6 +691,16 @@ mod tests {
             Op::MapSet(3),
             Op::SetAdd(4),
             Op::Remove(5),
+            Op::IncLocal(2, -7),
+            Op::AddImm(-3),
+            Op::SubImm(4),
+            Op::MulImm(i64::MAX),
+            Op::DivImm(5),
+            Op::RemImm(i64::MIN),
+            Op::JumpIfNotLt(8),
+            Op::JumpIfNotLe(9),
+            Op::JumpIfNotGt(10),
+            Op::JumpIfNotGe(11),
             Op::FieldSet(2, 1),
             Op::LoadLocal(3),
             Op::StoreLocal(9),

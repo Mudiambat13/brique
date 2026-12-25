@@ -6,6 +6,20 @@ release may change the language.
 
 ## [Unreleased]
 
+### Added
+- Bytecode optimizer (`opt.rs`) with fused instructions (format version 8);
+  `compile_unoptimized` is kept as the reference, and a test checks that both
+  give identical output and errors on every program in `tests/programs` and
+  `tests/runtime`.
+- Predecoded VM with integer fast paths.
+
+### Changed
+- Release-build timings on this machine (noise about ±10%): fib(32) 1.40 s →
+  ~0.6 s, 50M-iteration loop 12.5 s → ~2.4 s, 2M list pushes 0.92 s → ~0.23 s.
+- `.bbc` version 7 files are rejected. `max_steps` now counts executed
+  instructions, so optimized programs use fewer steps.
+- Not done yet: a typed IR and constant folding (still planned for 0.6.0).
+
 ## [0.5.0] - 2026-12-24
 
 "Modules and projects". Not included: a lockfile and dependencies (nothing
