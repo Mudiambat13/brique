@@ -43,6 +43,11 @@ pub struct Ctx<'a> {
     pub max_depth_i64: i64,
     pub max_steps: u64,
     pub max_depth: usize,
+    pub max_string_len: usize,
+    /// Bytes held by `strings` (strings are never freed during a run).
+    pub string_bytes: usize,
+    /// String arena: literals first, then every string built at run time.
+    /// A string value in compiled code is an index into this vector.
     pub strings: Vec<String>,
     pub func_names: Vec<String>,
     pub out: &'a mut dyn Write,
@@ -116,6 +121,44 @@ pub extern "C" fn rt_print_str(ctx: *mut Ctx<'static>, index: i64) {
         .cloned()
         .unwrap_or_default();
     ctx.write(&s);
+}
+
+/// Most bytes of string data a native run may create in total.
+pub const MAX_STRING_ARENA: usize = 256 * 1024 * 1024;
+
+pub extern "C" fn rt_concat(ctx: *mut Ctx<'static>, a: i64, b: i64, line: i64, func: i64) -> i64 {
+    // SAFETY: see the module comment.
+    let ctx = unsafe { &mut *ctx };
+    let (Some(x), Some(y)) = (arena_get(ctx, a), arena_get(ctx, b)) else {
+        return 0;
+    };
+    let len = x.len().saturating_add(y.len());
+    if len > ctx.max_string_len {
+        let m = format!("string exceeds the limit of {} bytes", ctx.max_string_len);
+        ctx.record(RuntimeErrorKind::StringTooLong, m, line, func);
+        return 0;
+    }
+    if ctx.string_bytes.saturating_add(len) > MAX_STRING_ARENA {
+        let m = format!("native string memory limit of {MAX_STRING_ARENA} bytes exceeded");
+        ctx.record(RuntimeErrorKind::StringTooLong, m, line, func);
+        return 0;
+    }
+    let mut s = String::with_capacity(len);
+    s.push_str(x);
+    s.push_str(y);
+    ctx.string_bytes += len;
+    ctx.strings.push(s);
+    i64::try_from(ctx.strings.len() - 1).unwrap_or(0)
+}
+
+fn arena_get<'c>(ctx: &'c Ctx<'_>, i: i64) -> Option<&'c String> {
+    usize::try_from(i).ok().and_then(|i| ctx.strings.get(i))
+}
+
+pub extern "C" fn rt_str_eq(ctx: *mut Ctx<'static>, a: i64, b: i64) -> i64 {
+    // SAFETY: see the module comment.
+    let ctx = unsafe { &mut *ctx };
+    i64::from(arena_get(ctx, a) == arena_get(ctx, b))
 }
 
 pub extern "C" fn rt_fail(ctx: *mut Ctx<'static>, code: i64, line: i64, func: i64) {

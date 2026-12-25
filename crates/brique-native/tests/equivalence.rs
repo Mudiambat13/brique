@@ -108,6 +108,37 @@ fn runtime_errors_match_the_vm() {
 }
 
 #[test]
+fn strings_match_the_vm() {
+    let src = r#"
+fn greet(name: String) -> String { return "hello, " + name + "!"; }
+let a = greet("world");
+print(a);
+print(a == "hello, world!");
+print(a != a);
+var s = "x";
+var i = 0;
+while i < 5 {
+    s = s + s;
+    i += 1;
+}
+print(s == "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+print("" + "");
+print("é" + "ü");
+"#;
+    let (a, b) = both(src);
+    assert_eq!(a, b);
+    assert!(a.unwrap().starts_with("hello, world!\ntrue\nfalse\n"));
+}
+
+#[test]
+fn string_length_limit_matches_the_vm() {
+    let src = "var s = \"abcdefgh\";\nvar i = 0;\nwhile i < 40 {\n    s = s + s;\n    i += 1;\n}\nprint(1);\n";
+    let (a, b) = both(src);
+    assert!(a.as_ref().unwrap_err().contains("string exceeds the limit"));
+    assert_eq!(a, b);
+}
+
+#[test]
 fn deep_recursion_below_the_limit_works() {
     let src = "fn d(n: Int) -> Int {\n    if n == 0 { return 0; }\n    return 1 + d(n - 1);\n}\nprint(d(9000));\n";
     // Run on a small stack like a test thread, to prove frames are cheap.
@@ -125,7 +156,7 @@ fn deep_recursion_below_the_limit_works() {
 fn unsupported_programs_are_refused_before_running() {
     for src in [
         "let xs = [1, 2];\nprint(\"never\");\nprint(len(xs));\n",
-        "print(\"never\");\nlet s = \"a\";\nprint(s);\n",
+        "print(\"never\");\nlet m = {1: 2};\nprint(m[1]);\n",
         "print(\"never\");\nlet t = (1, 2);\nprint(t.0);\n",
     ] {
         let file = SourceFile::new("t.bq", src);
