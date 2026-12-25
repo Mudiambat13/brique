@@ -1045,4 +1045,25 @@ if answer == 42 {
         assert_eq!(a, b);
         assert_eq!(b.unwrap(), "5\n");
     }
+
+    #[test]
+    fn constants_fold_but_runtime_errors_survive() {
+        let src = "print(1 + 2 * 3 - 4);\nprint(!(2 < 1));\nprint(-(5 % 3));\nprint(7 / 2 == 3);\n";
+        let file = SourceFile::new("t.bq", src);
+        let plain = compile_unoptimized(&file).unwrap();
+        let fast = compile(&file).unwrap();
+        assert!(fast.functions[0].code.len() < plain.functions[0].code.len() / 2);
+        let (a, b) = run_both(&file);
+        assert_eq!(a, b);
+        assert_eq!(b.unwrap(), "3\ntrue\n-2\ntrue\n");
+        for (src, msg) in [
+            ("print(1 / 0);\n", "division by zero"),
+            ("print(9223372036854775807 + 1);\n", "overflow"),
+            ("print(1);\nprint(5 % 0);\n", "remainder"),
+        ] {
+            let (a, b) = run_both(&SourceFile::new("t.bq", src));
+            assert_eq!(a, b, "{src}");
+            assert!(b.unwrap_err().contains(msg), "{src}");
+        }
+    }
 }

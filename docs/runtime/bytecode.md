@@ -80,7 +80,9 @@ same observable behaviour as the sequences they replace, including error message
 and line numbers. Fusions, applied only when no jump lands inside the sequence:
 `LOAD_LOCAL s; PUSH_INT k; ADD|SUB; STORE_LOCAL s` → `INC_LOCAL` (k in 0..=i32::MAX);
 `PUSH_INT k; ADD|SUB|MUL` → imm op (`DIV`/`REM` only when k ≠ 0);
-`LT|LE|GT|GE; JUMP_IF_FALSE t` → `JUMP_IF_NOT_*`. Because the step limit counts
+`LT|LE|GT|GE; JUMP_IF_FALSE t` → `JUMP_IF_NOT_*`. Before fusing, the optimizer folds constant integer arithmetic, integer
+comparisons, `NEG` and `NOT` (never an operation that would fail at run time).
+Because the step limit counts
 executed instructions, optimized code uses fewer steps than unoptimized code.
 The VM predecodes each function once into an instruction array. Version 7 files
 are no longer readable.
