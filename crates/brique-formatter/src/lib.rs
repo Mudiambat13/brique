@@ -1,0 +1,511 @@
+//! `brique fmt`: a token-based formatter.
+//!
+//! It never rewrites tokens: every token is copied from the source text, and
+//! only the whitespace between tokens (spacing, indentation, blank lines) and
+//! the placement of comments are normalized. Line breaks the author chose are
+//! kept (at most one blank line in a row). Before returning, `format` lexes its
+//! own output and checks that the token sequence and every comment are
+//! unchanged; if not, it returns an error instead of text, so formatting can
+//! never change what a program means.
+//!
+//! Style: 4-space indentation per line that has open `{`, `(` or `[`;
+//! one space around binary operators, `=`, `->`, `=>` and `|`; none around
+//! `..` and `::`; `{ a }` inside braces on one line; `List<Int>` without
+//! spaces; no trailing whitespace; one final newline.
+
+use brique_diagnostics::Diagnostic;
+use brique_lexer::{lex, Token, TokenKind};
+
+const INDENT: &str = "    ";
+
+/// Why formatting did not produce text.
+#[derive(Debug)]
+pub enum FormatError {
+    /// The source does not lex; formatting needs valid tokens.
+    Syntax(Vec<Diagnostic>),
+    /// The formatter's own check failed (a bug); the file is left alone.
+    Internal(String),
+}
+
+impl std::fmt::Display for FormatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FormatError::Syntax(d) => write!(f, "{} lexical error(s)", d.len()),
+            FormatError::Internal(m) => write!(f, "internal formatter error: {m}"),
+        }
+    }
+}
+
+enum Piece<'a> {
+    Newlines(usize),
+    Line(&'a str),
+    Block(&'a str),
+}
+
+/// Split the text between two tokens into newlines and comments.
+fn pieces(gap: &str) -> Vec<Piece<'_>> {
+    let mut v = Vec::new();
+    let b = gap.as_bytes();
+    let mut i = 0;
+    let mut nl = 0;
+    while i < b.len() {
+        if b[i] == b'\n' {
+            nl += 1;
+            i += 1;
+        } else if b[i].is_ascii_whitespace() {
+            i += 1;
+        } else {
+            if nl > 0 {
+                v.push(Piece::Newlines(nl));
+                nl = 0;
+            }
+            let start = i;
+            if gap[i..].starts_with("//") {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                v.push(Piece::Line(gap[start..i].trim_end()));
+            } else {
+                // `/* ... */` (the lexer guarantees it is terminated)
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(b.len());
+                v.push(Piece::Block(&gap[start..i]));
+            }
+        }
+    }
+    if nl > 0 {
+        v.push(Piece::Newlines(nl));
+    }
+    v
+}
+
+fn all_comments(src: &str, tokens: &[Token]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut prev = 0;
+    for t in tokens {
+        for p in pieces(&src[prev..t.span.start]) {
+            match p {
+                Piece::Line(c) | Piece::Block(c) => out.push(c.to_string()),
+                Piece::Newlines(_) => {}
+            }
+        }
+        prev = t.span.end;
+    }
+    out
+}
+
+fn is_word_like(k: &TokenKind) -> bool {
+    !matches!(
+        k,
+        TokenKind::LParen
+            | TokenKind::RParen
+            | TokenKind::LBrace
+            | TokenKind::RBrace
+            | TokenKind::LBracket
+            | TokenKind::RBracket
+            | TokenKind::Dot
+            | TokenKind::Colon
+            | TokenKind::ColonColon
+            | TokenKind::Semi
+            | TokenKind::Comma
+            | TokenKind::DotDot
+    )
+}
+
+fn is_binary_op(k: &TokenKind) -> bool {
+    matches!(
+        k,
+        TokenKind::Assign
+            | TokenKind::PlusEq
+            | TokenKind::MinusEq
+            | TokenKind::StarEq
+            | TokenKind::SlashEq
+            | TokenKind::PercentEq
+            | TokenKind::EqEq
+            | TokenKind::BangEq
+            | TokenKind::Le
+            | TokenKind::Ge
+            | TokenKind::Plus
+            | TokenKind::Star
+            | TokenKind::Slash
+            | TokenKind::Percent
+            | TokenKind::AmpAmp
+            | TokenKind::PipePipe
+            | TokenKind::Arrow
+            | TokenKind::FatArrow
+            | TokenKind::Pipe
+    )
+}
+
+fn is_keyword(k: &TokenKind) -> bool {
+    matches!(
+        k,
+        TokenKind::Let
+            | TokenKind::Var
+            | TokenKind::Fn
+            | TokenKind::Return
+            | TokenKind::If
+            | TokenKind::Else
+            | TokenKind::While
+            | TokenKind::For
+            | TokenKind::In
+            | TokenKind::Struct
+            | TokenKind::Enum
+            | TokenKind::Match
+            | TokenKind::Import
+            | TokenKind::Pub
+            | TokenKind::Loop
+            | TokenKind::Break
+            | TokenKind::Continue
+    )
+}
+
+/// Does a token end a value (so that a following `-` is binary)?
+fn ends_value(k: &TokenKind, generic_close: bool) -> bool {
+    generic_close
+        || matches!(
+            k,
+            TokenKind::Ident(_)
+                | TokenKind::Int(_)
+                | TokenKind::Float(_)
+                | TokenKind::Str(_)
+                | TokenKind::True
+                | TokenKind::False
+                | TokenKind::RParen
+                | TokenKind::RBracket
+        )
+}
+
+/// What the previous token on the line was, for spacing decisions.
+struct Prev {
+    kind: TokenKind,
+    generic_open: bool,
+    generic_close: bool,
+    unary: bool,
+}
+
+struct Cur<'a> {
+    kind: &'a TokenKind,
+    generic_open: bool,
+    generic_close: bool,
+}
+
+fn need_space(p: &Prev, c: &Cur) -> bool {
+    use TokenKind as T;
+    if p.unary || p.generic_open || c.generic_open || c.generic_close {
+        return false;
+    }
+    match (&p.kind, c.kind) {
+        (T::LParen | T::LBracket, _) => return false,
+        (_, T::RParen | T::RBracket | T::Comma | T::Semi) => return false,
+        (T::Dot | T::ColonColon | T::DotDot, _) => return false,
+        (_, T::Dot | T::ColonColon | T::DotDot | T::Colon) => return false,
+        (T::Colon, _) => return true,
+        (T::LBrace, T::RBrace) => return false,
+        (T::LBrace, _) | (_, T::RBrace) | (_, T::LBrace) => return true,
+        (_, T::LParen) => {
+            let call = matches!(p.kind, T::Ident(_) | T::RParen | T::RBracket) || p.generic_close;
+            return !call;
+        }
+        (_, T::LBracket) => {
+            let index = matches!(p.kind, T::Ident(_) | T::RParen | T::RBracket) || p.generic_close;
+            return !index;
+        }
+        _ => {}
+    }
+    if is_binary_op(&p.kind) || is_binary_op(c.kind) {
+        return true;
+    }
+    // `<`, `>`, `-` that are not generics or unary: binary, spaced
+    if matches!(p.kind, T::Lt | T::Gt | T::Minus) || matches!(c.kind, T::Lt | T::Gt | T::Minus) {
+        return true;
+    }
+    if matches!(p.kind, T::Comma) {
+        return true;
+    }
+    // two word-like tokens, or a keyword next to a value
+    let _ = (is_word_like(&p.kind), is_keyword(&p.kind));
+    true
+}
+
+struct Out {
+    text: String,
+    /// Line number (0-based) of each currently open bracket.
+    open_lines: Vec<usize>,
+    line: usize,
+    at_line_start: bool,
+}
+
+impl Out {
+    /// Indentation of a new line: the number of distinct earlier lines that
+    /// still have an open bracket, ignoring `exclude` (the line whose bracket a
+    /// leading closer on this line just closed).
+    fn indent_level(&self, exclude: Option<usize>) -> usize {
+        self.open_lines
+            .iter()
+            .filter(|l| **l < self.line && Some(**l) != exclude)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    }
+
+    fn trim_trailing(&mut self) {
+        while self.text.ends_with(' ') {
+            self.text.pop();
+        }
+    }
+
+    fn newline(&mut self, blank: bool) {
+        self.trim_trailing();
+        if self.text.is_empty() {
+            return;
+        }
+        self.text.push('\n');
+        self.line += 1;
+        if blank && !self.text.ends_with("{\n") && !self.text.ends_with("\n\n") {
+            self.text.push('\n');
+            self.line += 1;
+        }
+        self.at_line_start = true;
+    }
+
+    fn begin_line(&mut self, exclude: Option<usize>) {
+        if self.at_line_start {
+            for _ in 0..self.indent_level(exclude) {
+                self.text.push_str(INDENT);
+            }
+            self.at_line_start = false;
+        }
+    }
+}
+
+/// Format `source`. Returns the formatted text.
+pub fn format(source: &str) -> Result<String, FormatError> {
+    let src = source.replace("\r\n", "\n");
+    let (tokens, diags) = lex(&src);
+    if !diags.is_empty() {
+        return Err(FormatError::Syntax(diags));
+    }
+    let mut out = Out {
+        text: String::new(),
+        open_lines: Vec::new(),
+        line: 0,
+        at_line_start: true,
+    };
+    let mut prev: Option<Prev> = None;
+    let mut prev_end = 0;
+    let mut generic_depth = 0usize;
+    // Block comment just written on this line: next token gets a space.
+    let mut after_inline_comment = false;
+
+    for (idx, tok) in tokens.iter().enumerate() {
+        let is_eof = tok.kind == TokenKind::Eof;
+        let gap = &src[prev_end..tok.span.start];
+        let ps = pieces(gap);
+        let mut breaks_before_token = 0;
+        for (i, p) in ps.iter().enumerate() {
+            match p {
+                Piece::Newlines(n) => {
+                    if i + 1 == ps.len() {
+                        breaks_before_token = *n;
+                    } else {
+                        out.newline(*n >= 2);
+                    }
+                }
+                Piece::Line(c) | Piece::Block(c) => {
+                    let is_line = matches!(p, Piece::Line(_));
+                    if out.at_line_start {
+                        out.begin_line(None);
+                    } else if !out.text.is_empty() {
+                        out.text.push(' ');
+                    }
+                    out.text.push_str(c);
+                    if is_line {
+                        // the gap always has a newline after a line comment
+                        out.at_line_start = false;
+                    } else {
+                        after_inline_comment = true;
+                    }
+                    if is_line && i + 1 == ps.len() {
+                        breaks_before_token = 1;
+                    }
+                }
+            }
+        }
+        if breaks_before_token > 0 {
+            let closes = matches!(tok.kind, TokenKind::RBrace);
+            out.newline(breaks_before_token >= 2 && !closes);
+            after_inline_comment = false;
+        }
+        if is_eof {
+            break;
+        }
+
+        // classify this token
+        let kind = &tok.kind;
+        let mut generic_open = false;
+        let mut generic_close = false;
+        if let (TokenKind::Lt, Some(p)) = (kind, &prev) {
+            if let TokenKind::Ident(n) = &p.kind {
+                if matches!(n.as_str(), "List" | "Map" | "Set") {
+                    generic_open = true;
+                    generic_depth += 1;
+                }
+            }
+        } else if matches!(kind, TokenKind::Gt) && generic_depth > 0 {
+            generic_close = true;
+            generic_depth -= 1;
+        }
+        let unary = match kind {
+            TokenKind::Bang => true,
+            TokenKind::Minus => prev
+                .as_ref()
+                .is_none_or(|p| !ends_value(&p.kind, p.generic_close)),
+            _ => false,
+        };
+
+        // closing bracket: pop before computing the indentation
+        let closed = if matches!(
+            kind,
+            TokenKind::RBrace | TokenKind::RParen | TokenKind::RBracket
+        ) {
+            out.open_lines.pop()
+        } else {
+            None
+        };
+        let was_line_start = out.at_line_start;
+        out.begin_line(closed);
+        if !was_line_start {
+            let space = match &prev {
+                None => false,
+                Some(p) => {
+                    after_inline_comment
+                        || need_space(
+                            p,
+                            &Cur {
+                                kind,
+                                generic_open,
+                                generic_close,
+                            },
+                        )
+                }
+            };
+            if space {
+                out.text.push(' ');
+            }
+        }
+        after_inline_comment = false;
+        out.text.push_str(&src[tok.span.start..tok.span.end]);
+        if matches!(
+            kind,
+            TokenKind::LBrace | TokenKind::LParen | TokenKind::LBracket
+        ) {
+            out.open_lines.push(out.line);
+        }
+        prev = Some(Prev {
+            kind: kind.clone(),
+            generic_open,
+            generic_close,
+            unary,
+        });
+        prev_end = tok.span.end;
+        let _ = idx;
+    }
+    out.trim_trailing();
+    let mut text = out.text.trim_end_matches('\n').to_string();
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    verify(&src, &tokens, &text)?;
+    Ok(text)
+}
+
+fn verify(src: &str, before: &[Token], formatted: &str) -> Result<(), FormatError> {
+    let (after, diags) = lex(formatted);
+    if !diags.is_empty() {
+        return Err(FormatError::Internal(
+            "formatted text does not lex".to_string(),
+        ));
+    }
+    let a: Vec<&TokenKind> = before.iter().map(|t| &t.kind).collect();
+    let b: Vec<&TokenKind> = after.iter().map(|t| &t.kind).collect();
+    if a != b {
+        return Err(FormatError::Internal("tokens changed".to_string()));
+    }
+    if all_comments(src, before) != all_comments(formatted, &after) {
+        return Err(FormatError::Internal("comments changed".to_string()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f(s: &str) -> String {
+        format(s).unwrap()
+    }
+
+    #[test]
+    fn spacing_and_indentation() {
+        let src = "fn  add(a:Int,b :Int)->Int{\nreturn a+b*2 ;\n}\nlet x=-1;let y = ! true;\nprint( add(1,2) );\n";
+        let want = "fn add(a: Int, b: Int) -> Int {\n    return a + b * 2;\n}\nlet x = -1;\nlet y = !true;\nprint(add(1, 2));\n";
+        // `let x=-1;let y` stay on one line: line breaks are the author's.
+        assert_eq!(
+            f(src),
+            want.replace("let x = -1;\nlet y", "let x = -1; let y")
+        );
+    }
+
+    #[test]
+    fn generics_ranges_and_paths() {
+        assert_eq!(
+            f("let xs:List<List<Int>> =[1,2];for i in 0 .. 10 {print(m::f(i));}\n"),
+            "let xs: List<List<Int>> = [1, 2]; for i in 0..10 { print(m::f(i)); }\n"
+        );
+        assert_eq!(
+            f("let a=1<2;let b = 3 > 2;\n"),
+            "let a = 1 < 2; let b = 3 > 2;\n"
+        );
+    }
+
+    #[test]
+    fn comments_are_kept() {
+        let src = "// head\n\n\n\nlet x = 1;   // trailing\n/* block */\nfn f() {\n// inner\nreturn;\n}\n// end\n";
+        let want = "// head\n\nlet x = 1; // trailing\n/* block */\nfn f() {\n    // inner\n    return;\n}\n// end\n";
+        assert_eq!(f(src), want);
+    }
+
+    #[test]
+    fn multiline_calls_indent_once() {
+        let src = "print(foo(\n1,\n2\n));\n";
+        assert_eq!(f(src), "print(foo(\n    1,\n    2\n));\n");
+    }
+
+    #[test]
+    fn blank_lines_collapse_and_trim() {
+        assert_eq!(
+            f("fn f() {\n\n\nlet a = 1;\n\n\nlet b = 2;\n\n}\n"),
+            "fn f() {\n    let a = 1;\n\n    let b = 2;\n}\n"
+        );
+        assert_eq!(f("\n\nlet a = 1;\n\n\n"), "let a = 1;\n");
+        assert_eq!(f(""), "");
+        assert_eq!(
+            f("let a = 1;\r\nlet b = 2;\r\n"),
+            "let a = 1;\nlet b = 2;\n"
+        );
+    }
+
+    #[test]
+    fn is_idempotent_and_rejects_bad_lexing() {
+        let src = "fn  f( x :Int )->Int{if x<1{return -x;}else{return x*2;}}\n";
+        let once = f(src);
+        assert_eq!(f(&once), once);
+        assert!(matches!(
+            format("let s = \"oops;\n"),
+            Err(FormatError::Syntax(_))
+        ));
+    }
+}

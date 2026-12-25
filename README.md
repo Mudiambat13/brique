@@ -89,6 +89,7 @@ while i < 10 {
 | `brique run [--native] [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run (`--native`: JIT, see below) |
 | `brique check <file.bq>` | parse and type-check only |
 | `brique compile <file.bq> [-o out.bbc]` | write verified bytecode |
+| `brique fmt [--check] [files or dirs]` | format `.bq` files in place (default: the project's source directory); `--check` lists files that would change and exits 1 |
 | `brique version` / `brique help` | |
 
 Exit codes: `0` ok · `1` compile error · `2` usage · `3` runtime error ·
@@ -111,7 +112,7 @@ run ends (at most 256 MiB of string data per run). On this machine `fib(32)` tak
 `brique-native`, the only crate allowed to contain `unsafe` (confined to one
 file, `ffi.rs`).
 
-`brique build` (native compilation), `new`, `test`, `fmt`, `clean`, `repl`,
+`brique build` (native compilation), `new`, `test`, `clean`, `repl`,
 `add`, `remove` and `doc` from the specification are **not implemented yet**.
 
 ## Quality checks
@@ -138,6 +139,7 @@ crates/
   brique-vm           reference virtual machine
   brique-compiler     driver: source -> verified bytecode
   brique-native       Cranelift JIT backend (subset), the only crate with `unsafe`
+  brique-formatter    `brique fmt`: token-based formatter that keeps comments
   brique-cli          the `brique` executable
 docs/                 specification, architecture, bytecode
 examples/  tests/     sample programs and end-to-end fixtures
