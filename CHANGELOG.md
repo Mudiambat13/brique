@@ -6,7 +6,19 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-26
+
+"Tools". Scope: `brique fmt`, `brique test` (with `assert` and `test_*`
+discovery), `brique repl`, `brique doc`, `brique lsp` (diagnostics only) and a
+VS Code extension in `editors/vscode` (highlighting and diagnostics; checked for
+valid JSON/JS and keyword consistency with the lexer, **not run inside VS Code
+here**). Not in this version: LSP hover, go to definition and completion, REPL
+history and line editing, `brique build`/`new`/`clean`/`add`/`remove`.
+
 ### Added
+- `editors/vscode`: a VS Code extension (TextMate grammar, language
+  configuration, and a client that starts `brique lsp`). Tests check that its
+  keyword lists agree with the lexer.
 - `brique lsp` and the `brique-lsp` crate: a Language Server Protocol server
   over stdio, with a small hand-written JSON reader/writer (no new
   dependencies). Supports `initialize`, full-text sync (`didOpen`, `didChange`,

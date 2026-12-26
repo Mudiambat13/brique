@@ -28,18 +28,18 @@ checksum = "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
 
 [[package]]
 name = "brique-ast"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "brique-diagnostics",
 ]
 
 [[package]]
 name = "brique-bytecode"
-version = "0.7.0"
+version = "0.8.0"
 
 [[package]]
 name = "brique-cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "brique-bytecode",
  "brique-compiler",
@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "brique-compiler"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "brique-ast",
  "brique-bytecode",
@@ -67,11 +67,11 @@ dependencies = [
 
 [[package]]
 name = "brique-diagnostics"
-version = "0.7.0"
+version = "0.8.0"
 
 [[package]]
 name = "brique-doc"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "brique-formatter",
  "brique-lexer",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "brique-formatter"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "brique-diagnostics",
  "brique-lexer",
@@ -87,14 +87,14 @@ dependencies = [
 
 [[package]]
 name = "brique-lexer"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "brique-diagnostics",
 ]
 
 [[package]]
 name = "brique-lsp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "brique-compiler",
  "brique-diagnostics",
@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "brique-native"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "brique-ast",
  "brique-compiler",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "brique-parser"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "brique-ast",
  "brique-diagnostics",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "brique-semantics"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "brique-ast",
  "brique-diagnostics",
@@ -138,11 +138,11 @@ dependencies = [
 
 [[package]]
 name = "brique-types"
-version = "0.7.0"
+version = "0.8.0"
 
 [[package]]
 name = "brique-vm"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "brique-bytecode",
 ]
