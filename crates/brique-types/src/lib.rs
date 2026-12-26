@@ -255,6 +255,83 @@ impl ListFn {
     }
 }
 
+/// Math functions, one bytecode family (`MATH <code>`). Floats follow IEEE 754;
+/// two-argument `min`/`max` on floats use the IEEE total order like the list
+/// versions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MathFn {
+    /// `abs(Int) -> Int` (`abs` of the smallest `Int` is an overflow error)
+    AbsInt = 0,
+    /// `abs(Float) -> Float`
+    AbsFloat = 1,
+    /// `sqrt(Float) -> Float` (NaN for negative input)
+    Sqrt = 2,
+    /// `pow(Float, Float) -> Float`
+    Pow = 3,
+    /// `floor(Float) -> Float`
+    Floor = 4,
+    /// `ceil(Float) -> Float`
+    Ceil = 5,
+    /// `round(Float) -> Float`, halves away from zero
+    Round = 6,
+    /// `min(Int, Int) -> Int`
+    MinInt = 7,
+    /// `max(Int, Int) -> Int`
+    MaxInt = 8,
+    /// `min(Float, Float) -> Float`
+    MinFloat = 9,
+    /// `max(Float, Float) -> Float`
+    MaxFloat = 10,
+    /// `sin(Float) -> Float` (radians)
+    Sin = 11,
+    /// `cos(Float) -> Float`
+    Cos = 12,
+    /// `tan(Float) -> Float`
+    Tan = 13,
+    /// `ln(Float) -> Float` (natural logarithm)
+    Ln = 14,
+    /// `exp(Float) -> Float`
+    Exp = 15,
+}
+
+impl MathFn {
+    pub const ALL: [MathFn; 16] = [
+        MathFn::AbsInt,
+        MathFn::AbsFloat,
+        MathFn::Sqrt,
+        MathFn::Pow,
+        MathFn::Floor,
+        MathFn::Ceil,
+        MathFn::Round,
+        MathFn::MinInt,
+        MathFn::MaxInt,
+        MathFn::MinFloat,
+        MathFn::MaxFloat,
+        MathFn::Sin,
+        MathFn::Cos,
+        MathFn::Tan,
+        MathFn::Ln,
+        MathFn::Exp,
+    ];
+
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_code(code: u8) -> Option<MathFn> {
+        MathFn::ALL.get(usize::from(code)).copied()
+    }
+
+    pub fn arity(self) -> u32 {
+        match self {
+            MathFn::Pow | MathFn::MinInt | MathFn::MaxInt | MathFn::MinFloat | MathFn::MaxFloat => {
+                2
+            }
+            _ => 1,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,5 +387,14 @@ mod tests {
             assert_eq!(ListFn::from_code(f.code()), Some(*f));
         }
         assert_eq!(ListFn::from_code(10), None);
+    }
+
+    #[test]
+    fn math_fn_codes_round_trip() {
+        for (i, f) in MathFn::ALL.iter().enumerate() {
+            assert_eq!(usize::from(f.code()), i);
+            assert_eq!(MathFn::from_code(f.code()), Some(*f));
+        }
+        assert_eq!(MathFn::from_code(16), None);
     }
 }

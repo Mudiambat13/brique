@@ -1,0 +1,2 @@
+// error: `pow` takes 2 arguments, but 1 was supplied
+print(pow(2.0));

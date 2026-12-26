@@ -219,6 +219,11 @@ pub enum ExprKind {
         f: brique_types::ListFn,
         args: Vec<Expr>,
     },
+    /// A math function (`sqrt(x)`, `abs(n)`, `max(a, b)`, ...).
+    MathCall {
+        f: brique_types::MathFn,
+        args: Vec<Expr>,
+    },
     Call {
         /// Index in the module's function table.
         func: u32,

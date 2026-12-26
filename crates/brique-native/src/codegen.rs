@@ -657,6 +657,7 @@ impl Gen<'_, '_> {
             }
             ExprKind::StrCall { .. } => return unsupported("string library functions", line),
             ExprKind::ListCall { .. } => return unsupported("list library functions", line),
+            ExprKind::MathCall { .. } => return unsupported("math library functions", line),
             ExprKind::StructNew { .. } => return unsupported("structs", line),
             ExprKind::EnumNew { .. } | ExprKind::IsVariant { .. } => {
                 return unsupported("enums", line)

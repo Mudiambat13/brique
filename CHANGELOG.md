@@ -7,6 +7,13 @@ release may change the language.
 ## [Unreleased]
 
 ### Added
+- Math library: `abs`, `sqrt`, `pow`, `floor`, `ceil`, `round` (halves away
+  from zero), `sin`, `cos`, `tan`, `ln`, `exp`, and two-argument `min`/`max`
+  (`abs`, `min`, `max` accept Int or Float, both arguments of the same type;
+  the others need Float, with no implicit conversion). One new instruction
+  `MATH <function>`: bytecode format version 12 (`.bbc` files of version 11
+  are rejected). `abs` of the smallest Int is a runtime overflow error. User
+  definitions with the same name win. Not supported by the native backend.
 - List library: `sort`, `reverse`, `sum`, `min`, `max`, `range`, `slice` (see
   `docs/specification/language.md`), through one new instruction `LIST
   <function>`: bytecode format version 11 (`.bbc` files of version 10 are

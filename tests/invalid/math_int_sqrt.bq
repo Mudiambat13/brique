@@ -1,0 +1,2 @@
+// error: `sqrt` expects `Float`, found `Int`
+print(sqrt(4));
