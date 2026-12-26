@@ -487,6 +487,13 @@ impl Emitter<'_> {
                 // the checker guarantees `field` < the tuple size <= 255
                 self.op(Op::TupleGet(u8::try_from(*field).unwrap_or(u8::MAX)));
             }
+            ExprKind::StrCall { f, args } => {
+                for a in args {
+                    self.expr(a);
+                }
+                self.mark(e.span);
+                self.op(Op::Str(*f));
+            }
             ExprKind::Len(list) => {
                 self.expr(list);
                 self.op(Op::ListLen);

@@ -16,7 +16,7 @@ use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
 
-use brique_bytecode::{Const, EnumDef, Function, Module, Op, StructDef, VerifiedModule};
+use brique_bytecode::{Const, EnumDef, Function, Module, Op, StrFn, StructDef, VerifiedModule};
 
 /// Resource limits applied to every run.
 #[derive(Debug, Clone, Copy)]
@@ -796,6 +796,7 @@ impl Frame<'_> {
                     let v = self.pop(at)?;
                     return Ok(Exit::Return(v));
                 }
+                Op::Str(f) => self.str_call(f, at, limits)?,
                 Op::AssertFail(i) => {
                     let msg = match module.constants.get(i as usize) {
                         Some(Const::Str(s)) => s.clone(),
@@ -1152,6 +1153,176 @@ impl Frame<'_> {
             RuntimeErrorKind::IntegerOverflow,
             format!("integer overflow in {what}"),
         )
+    }
+
+    fn string_too_long(&self, at: usize, limits: Limits) -> RuntimeError {
+        self.fail(
+            at,
+            RuntimeErrorKind::StringTooLong,
+            format!(
+                "string exceeds the limit of {} bytes",
+                limits.max_string_len
+            ),
+        )
+    }
+
+    /// Push a string result, enforcing the string length limit.
+    fn push_string(&mut self, s: String, at: usize, limits: Limits) -> Result<(), RuntimeError> {
+        if s.len() > limits.max_string_len {
+            return Err(self.string_too_long(at, limits));
+        }
+        self.stack.push(Value::Str(Rc::from(s)));
+        Ok(())
+    }
+
+    /// The string library functions (`STR` instruction).
+    fn str_call(&mut self, f: StrFn, at: usize, limits: Limits) -> Result<(), RuntimeError> {
+        match f {
+            StrFn::Len => {
+                let s = self.pop_str(at)?;
+                self.stack.push(Value::Int(s.chars().count() as i64));
+            }
+            StrFn::Contains | StrFn::StartsWith | StrFn::EndsWith => {
+                let pat = self.pop_str(at)?;
+                let s = self.pop_str(at)?;
+                let r = match f {
+                    StrFn::Contains => s.contains(&*pat),
+                    StrFn::StartsWith => s.starts_with(&*pat),
+                    _ => s.ends_with(&*pat),
+                };
+                self.stack.push(Value::Bool(r));
+            }
+            StrFn::Find => {
+                let pat = self.pop_str(at)?;
+                let s = self.pop_str(at)?;
+                let r = s.find(&*pat).map_or(-1, |b| s[..b].chars().count() as i64);
+                self.stack.push(Value::Int(r));
+            }
+            StrFn::Substr => {
+                let count = self.pop_int(at)?;
+                let start = self.pop_int(at)?;
+                let s = self.pop_str(at)?;
+                let len = s.chars().count() as i64;
+                let end = start.checked_add(count);
+                let ok = start >= 0 && count >= 0 && end.is_some_and(|e| e <= len);
+                if !ok {
+                    return Err(self.fail(
+                        at,
+                        RuntimeErrorKind::IndexOutOfBounds,
+                        format!(
+                            "substring of {count} characters at {start} is out of bounds for a string of {len} characters"
+                        ),
+                    ));
+                }
+                let out: String = s
+                    .chars()
+                    .skip(start as usize)
+                    .take(count as usize)
+                    .collect();
+                self.stack.push(Value::Str(Rc::from(out)));
+            }
+            StrFn::ToUpper => {
+                let s = self.pop_str(at)?;
+                self.push_string(s.to_uppercase(), at, limits)?;
+            }
+            StrFn::ToLower => {
+                let s = self.pop_str(at)?;
+                self.push_string(s.to_lowercase(), at, limits)?;
+            }
+            StrFn::Trim => {
+                let s = self.pop_str(at)?;
+                self.stack.push(Value::Str(Rc::from(s.trim())));
+            }
+            StrFn::Replace => {
+                let to = self.pop_str(at)?;
+                let from = self.pop_str(at)?;
+                let s = self.pop_str(at)?;
+                if from.is_empty() {
+                    self.stack.push(Value::Str(s));
+                    return Ok(());
+                }
+                let mut out = String::new();
+                let mut rest: &str = &s;
+                while let Some(i) = rest.find(&*from) {
+                    out.push_str(&rest[..i]);
+                    out.push_str(&to);
+                    rest = &rest[i + from.len()..];
+                    if out.len() > limits.max_string_len {
+                        return Err(self.string_too_long(at, limits));
+                    }
+                }
+                out.push_str(rest);
+                self.push_string(out, at, limits)?;
+            }
+            StrFn::Split => {
+                let sep = self.pop_str(at)?;
+                let s = self.pop_str(at)?;
+                let parts: Vec<Value> = if sep.is_empty() {
+                    s.chars()
+                        .map(|c| Value::Str(Rc::from(c.to_string())))
+                        .collect()
+                } else {
+                    s.split(&*sep).map(|p| Value::Str(Rc::from(p))).collect()
+                };
+                if parts.len() > limits.max_collection_len {
+                    return Err(self.too_large(at, limits));
+                }
+                self.stack.push(Value::List(Rc::new(parts)));
+            }
+            StrFn::Join => {
+                let sep = self.pop_str(at)?;
+                let Value::List(items) = self.pop(at)? else {
+                    return Err(self.mismatch(at, "expected a List operand"));
+                };
+                let mut out = String::new();
+                for (i, v) in items.iter().enumerate() {
+                    let Value::Str(p) = v else {
+                        return Err(self.mismatch(at, "expected a list of Strings"));
+                    };
+                    if i > 0 {
+                        out.push_str(&sep);
+                    }
+                    out.push_str(p);
+                    if out.len() > limits.max_string_len {
+                        return Err(self.string_too_long(at, limits));
+                    }
+                }
+                self.stack.push(Value::Str(Rc::from(out)));
+            }
+            StrFn::IntToStr => {
+                let n = self.pop_int(at)?;
+                self.stack.push(Value::Str(Rc::from(n.to_string())));
+            }
+            StrFn::FloatToStr => {
+                let x = self.pop_float(at)?;
+                self.stack.push(Value::Str(Rc::from(format!("{x:?}"))));
+            }
+            StrFn::BoolToStr => {
+                let b = self.pop_bool(at)?;
+                self.stack
+                    .push(Value::Str(Rc::from(if b { "true" } else { "false" })));
+            }
+            StrFn::ParseInt => {
+                let s = self.pop_str(at)?;
+                match s.parse::<i64>() {
+                    Ok(n) => self.stack.push(Value::Int(n)),
+                    Err(_) => {
+                        let shown: String = s.chars().take(40).collect();
+                        let dots = if s.chars().count() > 40 { "..." } else { "" };
+                        return Err(self.fail(
+                            at,
+                            RuntimeErrorKind::InvalidConversion,
+                            format!("cannot parse \"{shown}{dots}\" as Int"),
+                        ));
+                    }
+                }
+            }
+            StrFn::IsInt => {
+                let s = self.pop_str(at)?;
+                self.stack.push(Value::Bool(s.parse::<i64>().is_ok()));
+            }
+        }
+        Ok(())
     }
 
     fn too_large(&self, at: usize, limits: Limits) -> RuntimeError {

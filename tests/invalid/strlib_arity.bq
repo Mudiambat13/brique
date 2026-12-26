@@ -1,0 +1,2 @@
+// error: `substr` takes 3 arguments, but 2 were supplied
+print(substr("abc", 1));

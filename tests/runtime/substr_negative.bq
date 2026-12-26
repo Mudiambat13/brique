@@ -1,0 +1,2 @@
+// runtime-error: substring of 1 characters at -1
+print(substr("abc", 0 - 1, 1));

@@ -1,0 +1,2 @@
+// error: argument 2 of `starts_with` expects `String`, found `Int`
+print(starts_with("abc", 1));

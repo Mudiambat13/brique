@@ -6,6 +6,16 @@ release may change the language.
 
 ## [Unreleased]
 
+### Added
+- String library: `len`, `contains`, `starts_with`, `ends_with`, `find`,
+  `substr`, `to_upper`, `to_lower`, `trim`, `replace`, `split`, `join`,
+  `to_string`, `parse_int`, `is_int` (see `docs/specification/language.md`).
+  One new instruction `STR <function>` carries the whole family, so bytecode
+  format version 10 (`.bbc` files of version 9 are rejected). All names except
+  `len` and `contains` can still be defined by the user, and the user's
+  function wins. Characters are Unicode scalar values. Not supported by the
+  native backend yet (refused with exit code 6).
+
 ## [0.8.0] - 2026-12-26
 
 "Tools". Scope: `brique fmt`, `brique test` (with `assert` and `test_*`

@@ -1,0 +1,2 @@
+// error: `to_string` expects an Int, Float or Bool, found `String`
+print(to_string("x"));

@@ -1,0 +1,2 @@
+// runtime-error: substring of 3 characters at 4 is out of bounds for a string of 5 characters
+print(substr("héllo", 4, 3));

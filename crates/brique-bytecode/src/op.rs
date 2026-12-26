@@ -82,6 +82,7 @@ pub mod opcode {
     pub const JUMP_IF_NOT_GT: u8 = 0xA8;
     pub const JUMP_IF_NOT_GE: u8 = 0xA9;
     pub const ASSERT_FAIL: u8 = 0xAA;
+    pub const STR: u8 = 0xAB;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -229,6 +230,9 @@ pub enum Op {
     /// `AssertionFailed` error with that message; emitted by `assert(..)` on its
     /// failing path, so execution never continues past it.
     AssertFail(u32),
+    /// A string library function: pops its arguments (first argument deepest)
+    /// and pushes the result.
+    Str(brique_types::StrFn),
     Halt,
 }
 
@@ -237,6 +241,7 @@ pub enum DecodeOpError {
     UnknownOpcode(u8),
     Truncated,
     BadBool(u8),
+    BadStrFn(u8),
 }
 
 impl fmt::Display for DecodeOpError {
@@ -245,6 +250,7 @@ impl fmt::Display for DecodeOpError {
             DecodeOpError::UnknownOpcode(b) => write!(f, "unknown opcode 0x{b:02X}"),
             DecodeOpError::Truncated => write!(f, "instruction operand is truncated"),
             DecodeOpError::BadBool(b) => write!(f, "invalid boolean operand {b}"),
+            DecodeOpError::BadStrFn(b) => write!(f, "invalid string function code {b}"),
         }
     }
 }
@@ -295,7 +301,7 @@ impl Op {
             | Op::SetAdd(_)
             | Op::Remove(_)
             | Op::Call(_) => 5,
-            Op::MakeTuple(_) | Op::TupleGet(_) => 2,
+            Op::MakeTuple(_) | Op::TupleGet(_) | Op::Str(_) => 2,
             Op::MakeStruct(..) | Op::FieldSet(..) => 6,
             Op::MakeVariant(..) => 7,
             Op::IsVariant(_) => 2,
@@ -339,6 +345,10 @@ impl Op {
             Op::MakeTuple(n) => {
                 out.push(MAKE_TUPLE);
                 out.push(n);
+            }
+            Op::Str(f) => {
+                out.push(STR);
+                out.push(f.code());
             }
             Op::TupleGet(n) => {
                 out.push(TUPLE_GET);
@@ -458,6 +468,10 @@ impl Op {
             LIST_PUSH => Op::ListPush(u32_at(code, pc + 1)?),
             LIST_SET => Op::ListSet(u32_at(code, pc + 1)?),
             MAKE_TUPLE => Op::MakeTuple(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
+            STR => {
+                let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
+                Op::Str(brique_types::StrFn::from_code(c).ok_or(DecodeOpError::BadStrFn(c))?)
+            }
             TUPLE_GET => Op::TupleGet(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
             MAKE_STRUCT => Op::MakeStruct(
                 u32_at(code, pc + 1)?,
@@ -565,6 +579,7 @@ impl Op {
             Op::Keys | Op::Values => (1, 1),
             Op::ListAppend | Op::ListGet => (2, 1),
             Op::MakeTuple(n) | Op::MakeStruct(_, n) => (*n as u32, 1),
+            Op::Str(f) => (f.arity(), 1),
             Op::FieldSet(..) => (1, 0),
             Op::MakeVariant(_, _, n) => (*n as u32, 1),
             Op::IsVariant(_) => (1, 1),
@@ -679,6 +694,9 @@ mod tests {
             Op::ListAppend,
             Op::MakeTuple(2),
             Op::MakeTuple(255),
+            Op::Str(brique_types::StrFn::Len),
+            Op::Str(brique_types::StrFn::Replace),
+            Op::Str(brique_types::StrFn::IsInt),
             Op::ListGet,
             Op::TupleGet(0),
             Op::TupleGet(254),
