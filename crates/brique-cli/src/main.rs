@@ -51,6 +51,7 @@ COMMANDS:
                                    the first line expect that failure instead
     doc [file.bq] [-o <out.md>]    Write Markdown documentation from `///` comments (and `//!`
                                    module comments) of the entry file and its modules
+    lsp                            Language server (LSP over stdin/stdout): diagnostics
     repl                           Interactive session (statements, declarations, expressions)
     init [dir]                     Create brique.toml and src/main.bq
     compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
@@ -99,6 +100,13 @@ fn dispatch(args: &[String]) -> u8 {
         "fmt" => cmd_fmt(rest),
         "test" => cmd_test(rest),
         "doc" => cmd_doc(rest),
+        "lsp" => match rest {
+            [] => {
+                let code = brique_lsp::serve(std::io::stdin().lock(), std::io::stdout().lock());
+                u8::try_from(code).unwrap_or(1)
+            }
+            _ => usage_error("`brique lsp` takes no arguments"),
+        },
         "repl" => match rest {
             [] => repl::run_repl(),
             _ => usage_error("`brique repl` takes no arguments"),

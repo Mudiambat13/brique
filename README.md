@@ -89,6 +89,7 @@ while i < 10 {
 | `brique run [--native] [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run (`--native`: JIT, see below) |
 | `brique check <file.bq>` | parse and type-check only |
 | `brique compile <file.bq> [-o out.bbc]` | write verified bytecode |
+| `brique lsp` | language server over stdin/stdout (Language Server Protocol): live diagnostics (errors and warnings) of the open file, with imported modules read from disk. No hover, go-to-definition or completion yet |
 | `brique doc [file.bq] [-o out.md]` | Markdown API documentation from `///` comments on top-level `fn`/`struct`/`enum` (the run of `///` lines directly above the item) and `//!` lines at the top of a file, for the entry file and its modules |
 | `brique repl` | interactive session: statements, `fn`/`struct`/`enum` declarations and bare expressions (printed); `:help`, `:source`, `:reset`, `:quit` |
 | `brique test [files or dirs]` | run `.bq` programs as tests (default `./tests`): pass = runs without error and matches `NAME.expected`; first line `// error: TEXT` or `// runtime-error: TEXT` expects that failure. A file with `fn test_NAME()` functions (no parameters, no return value) runs each as its own test, failing on `assert` or any run-time error |
@@ -144,6 +145,7 @@ crates/
   brique-native       Cranelift JIT backend (subset), the only crate with `unsafe`
   brique-formatter    `brique fmt`: token-based formatter that keeps comments
   brique-doc          `brique doc`: Markdown from `///` comments
+  brique-lsp          `brique lsp`: language server (JSON-RPC and JSON written by hand)
   brique-cli          the `brique` executable
 docs/                 specification, architecture, bytecode
 examples/  tests/     sample programs and end-to-end fixtures

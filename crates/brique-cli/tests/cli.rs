@@ -843,3 +843,38 @@ fn doc_writes_markdown_for_a_project_with_modules() {
     assert!(md.contains("Entry helper."), "{md}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn lsp_reports_diagnostics_over_stdio() {
+    use std::io::Write;
+    use std::process::Stdio;
+    fn frame(s: &str) -> String {
+        format!("Content-Length: {}\r\n\r\n{}", s.len(), s)
+    }
+    let mut child = brique()
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let script = [
+        frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#),
+        frame(r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///nonexistent/x.bq","text":"print(undefined_name);\n"}}}"#),
+        frame(r#"{"jsonrpc":"2.0","id":2,"method":"shutdown"}"#),
+        frame(r#"{"jsonrpc":"2.0","method":"exit"}"#),
+    ]
+    .concat();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("publishDiagnostics"), "{text}");
+    assert!(text.contains("undefined_name"), "{text}");
+    assert!(text.contains("\"id\":2,\"result\":null"), "{text}");
+}
