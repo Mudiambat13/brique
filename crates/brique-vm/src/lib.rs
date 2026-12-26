@@ -17,7 +17,7 @@ use std::io::Write;
 use std::rc::Rc;
 
 use brique_bytecode::{
-    Const, EnumDef, Function, ListFn, MathFn, Module, Op, StrFn, StructDef, VerifiedModule,
+    Const, EnumDef, Function, IoFn, ListFn, MathFn, Module, Op, StrFn, StructDef, VerifiedModule,
 };
 
 /// Resource limits applied to every run.
@@ -801,6 +801,7 @@ impl Frame<'_> {
                 Op::Str(f) => self.str_call(f, at, limits)?,
                 Op::ListFn(f) => self.list_call(f, at, limits)?,
                 Op::Math(f) => self.math_call(f, at)?,
+                Op::Io(f) => self.io_call(f, at, limits, out)?,
                 Op::AssertFail(i) => {
                     let msg = match module.constants.get(i as usize) {
                         Some(Const::Str(s)) => s.clone(),
@@ -1184,6 +1185,73 @@ impl Frame<'_> {
             Value::List(rc) => Ok(Rc::try_unwrap(rc).unwrap_or_else(|rc| (*rc).clone())),
             _ => Err(self.mismatch(at, "expected a List operand")),
         }
+    }
+
+    /// The input/output functions (`IO` instruction).
+    fn io_call<W: Write>(
+        &mut self,
+        f: IoFn,
+        at: usize,
+        limits: Limits,
+        out: &mut W,
+    ) -> Result<(), RuntimeError> {
+        use std::io::{BufRead, Write as _};
+        let io_err = |vm: &Self, msg: String| vm.fail(at, RuntimeErrorKind::Io, msg);
+        match f {
+            IoFn::ReadLine => {
+                // Prompts printed with `print` must be visible before we block.
+                if let Err(e) = out.flush() {
+                    return Err(io_err(self, format!("write failed: {e}")));
+                }
+                let mut line = String::new();
+                if let Err(e) = std::io::stdin().lock().read_line(&mut line) {
+                    return Err(io_err(self, format!("cannot read standard input: {e}")));
+                }
+                while line.ends_with('\n') || line.ends_with('\r') {
+                    line.pop();
+                }
+                self.push_string(line, at, limits)?;
+            }
+            IoFn::ReadFile => {
+                let path = self.pop_str(at)?;
+                let too_big =
+                    std::fs::metadata(&*path).is_ok_and(|m| m.len() > limits.max_string_len as u64);
+                if too_big {
+                    return Err(self.fail(
+                        at,
+                        RuntimeErrorKind::StringTooLong,
+                        format!("file `{path}` is larger than the string limit"),
+                    ));
+                }
+                match std::fs::read_to_string(&*path) {
+                    Ok(text) => self.push_string(text, at, limits)?,
+                    Err(e) => return Err(io_err(self, format!("cannot read `{path}`: {e}"))),
+                }
+            }
+            IoFn::WriteFile | IoFn::AppendFile => {
+                let text = self.pop_str(at)?;
+                let path = self.pop_str(at)?;
+                let res = if f == IoFn::WriteFile {
+                    std::fs::write(&*path, text.as_bytes())
+                } else {
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&*path)
+                        .and_then(|mut file| file.write_all(text.as_bytes()))
+                };
+                if let Err(e) = res {
+                    return Err(io_err(self, format!("cannot write `{path}`: {e}")));
+                }
+                self.stack.push(Value::Unit);
+            }
+            IoFn::FileExists => {
+                let path = self.pop_str(at)?;
+                self.stack
+                    .push(Value::Bool(std::path::Path::new(&*path).exists()));
+            }
+        }
+        Ok(())
     }
 
     /// The math functions (`MATH` instruction).

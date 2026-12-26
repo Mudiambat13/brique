@@ -220,6 +220,11 @@ pub enum ExprKind {
         args: Vec<Expr>,
     },
     /// A math function (`sqrt(x)`, `abs(n)`, `max(a, b)`, ...).
+    /// An input/output function (`read_line()`, `read_file(p)`, ...).
+    IoCall {
+        f: brique_types::IoFn,
+        args: Vec<Expr>,
+    },
     MathCall {
         f: brique_types::MathFn,
         args: Vec<Expr>,

@@ -7,6 +7,13 @@ release may change the language.
 ## [Unreleased]
 
 ### Added
+- Input/output library: `read_line()` (standard input without the line
+  terminator, `""` at end of input), `read_file(path)`, `write_file(path,
+  text)`, `append_file(path, text)`, `file_exists(path)`. One new instruction
+  `IO <function>`: bytecode format version 13 (`.bbc` files of version 12 are
+  rejected). Failures are run-time errors of kind `Io` (there is no `Result`
+  type yet), files are UTF-8 text only, and a file larger than the string limit
+  is refused. Not supported by the native backend.
 - Math library: `abs`, `sqrt`, `pow`, `floor`, `ceil`, `round` (halves away
   from zero), `sin`, `cos`, `tan`, `ln`, `exp`, and two-argument `min`/`max`
   (`abs`, `min`, `max` accept Int or Float, both arguments of the same type;

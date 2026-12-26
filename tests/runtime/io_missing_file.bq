@@ -1,0 +1,2 @@
+// runtime-error: cannot read
+print(read_file("/nonexistent_dir_brique/none.txt"));

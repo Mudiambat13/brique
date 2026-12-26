@@ -1,0 +1,2 @@
+// error: argument 1 of `read_file` expects `String`, found `Int`
+print(read_file(3));

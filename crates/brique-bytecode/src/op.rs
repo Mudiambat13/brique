@@ -85,6 +85,7 @@ pub mod opcode {
     pub const STR: u8 = 0xAB;
     pub const LIST_FN: u8 = 0xAC;
     pub const MATH: u8 = 0xAD;
+    pub const IO: u8 = 0xAE;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -239,6 +240,8 @@ pub enum Op {
     ListFn(brique_types::ListFn),
     /// A math function; same stack convention as `Str`.
     Math(brique_types::MathFn),
+    /// An input/output function; same stack convention as `Str`.
+    Io(brique_types::IoFn),
     Halt,
 }
 
@@ -250,6 +253,7 @@ pub enum DecodeOpError {
     BadStrFn(u8),
     BadListFn(u8),
     BadMathFn(u8),
+    BadIoFn(u8),
 }
 
 impl fmt::Display for DecodeOpError {
@@ -261,6 +265,7 @@ impl fmt::Display for DecodeOpError {
             DecodeOpError::BadStrFn(b) => write!(f, "invalid string function code {b}"),
             DecodeOpError::BadListFn(b) => write!(f, "invalid list function code {b}"),
             DecodeOpError::BadMathFn(b) => write!(f, "invalid math function code {b}"),
+            DecodeOpError::BadIoFn(b) => write!(f, "invalid io function code {b}"),
         }
     }
 }
@@ -311,7 +316,12 @@ impl Op {
             | Op::SetAdd(_)
             | Op::Remove(_)
             | Op::Call(_) => 5,
-            Op::MakeTuple(_) | Op::TupleGet(_) | Op::Str(_) | Op::ListFn(_) | Op::Math(_) => 2,
+            Op::MakeTuple(_)
+            | Op::TupleGet(_)
+            | Op::Str(_)
+            | Op::ListFn(_)
+            | Op::Math(_)
+            | Op::Io(_) => 2,
             Op::MakeStruct(..) | Op::FieldSet(..) => 6,
             Op::MakeVariant(..) => 7,
             Op::IsVariant(_) => 2,
@@ -366,6 +376,10 @@ impl Op {
             }
             Op::Math(f) => {
                 out.push(MATH);
+                out.push(f.code());
+            }
+            Op::Io(f) => {
+                out.push(IO);
                 out.push(f.code());
             }
             Op::TupleGet(n) => {
@@ -486,6 +500,10 @@ impl Op {
             LIST_PUSH => Op::ListPush(u32_at(code, pc + 1)?),
             LIST_SET => Op::ListSet(u32_at(code, pc + 1)?),
             MAKE_TUPLE => Op::MakeTuple(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
+            IO => {
+                let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
+                Op::Io(brique_types::IoFn::from_code(c).ok_or(DecodeOpError::BadIoFn(c))?)
+            }
             MATH => {
                 let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
                 Op::Math(brique_types::MathFn::from_code(c).ok_or(DecodeOpError::BadMathFn(c))?)
@@ -608,6 +626,7 @@ impl Op {
             Op::Str(f) => (f.arity(), 1),
             Op::ListFn(f) => (f.arity(), 1),
             Op::Math(f) => (f.arity(), 1),
+            Op::Io(f) => (f.arity(), 1),
             Op::FieldSet(..) => (1, 0),
             Op::MakeVariant(_, _, n) => (*n as u32, 1),
             Op::IsVariant(_) => (1, 1),
@@ -725,6 +744,8 @@ mod tests {
             Op::Str(brique_types::StrFn::Len),
             Op::ListFn(brique_types::ListFn::Sort),
             Op::Math(brique_types::MathFn::Pow),
+            Op::Io(brique_types::IoFn::ReadLine),
+            Op::Io(brique_types::IoFn::WriteFile),
             Op::Math(brique_types::MathFn::Exp),
             Op::ListFn(brique_types::ListFn::Slice),
             Op::Str(brique_types::StrFn::Replace),
