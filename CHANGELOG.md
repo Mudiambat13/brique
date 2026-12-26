@@ -7,6 +7,15 @@ release may change the language.
 ## [Unreleased]
 
 ### Added
+- `brique lsp` and the `brique-lsp` crate: a Language Server Protocol server
+  over stdio, with a small hand-written JSON reader/writer (no new
+  dependencies). Supports `initialize`, full-text sync (`didOpen`, `didChange`,
+  `didClose`), `publishDiagnostics` (errors and warnings from the same checker
+  as `brique check`, UTF-16 positions), `shutdown` and `exit`. Not done: hover,
+  go to definition, completion, document symbols, formatting, incremental sync;
+  diagnostics of imported modules are not shown for the importing file.
+  `brique-compiler` gained `load_project_text` (entry text from an editor
+  buffer).
 - `brique doc [file.bq] [-o out.md]` and the `brique-doc` crate: Markdown
   documentation from `///` comments (top-level `fn`, `struct`, `enum`; the run
   of `///` lines ending on the line above the item) and `//!` module comments.

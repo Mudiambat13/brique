@@ -50,12 +50,16 @@ pub fn test_functions(text: &str) -> Vec<String> {
 /// Like [`load_project`], with `suffix` appended to the entry file's text
 /// (used by `brique test` to add a call to one test function).
 pub fn load_project_with(entry: &Path, suffix: &str) -> Result<SourceFile, String> {
+    let text = read_text(entry)?;
+    load_project_text(entry, text, suffix)
+}
+
+/// Like [`load_project_with`], but the entry file's text is given (an editor
+/// buffer) instead of being read from disk; imported modules are still read
+/// from disk next to `entry`.
+pub fn load_project_text(entry: &Path, text: String, suffix: &str) -> Result<SourceFile, String> {
     let root = entry.parent().unwrap_or_else(|| Path::new("."));
-    let mut files = vec![(
-        entry.display().to_string(),
-        String::new(),
-        read_text(entry)?,
-    )];
+    let mut files = vec![(entry.display().to_string(), String::new(), text)];
     let mut seen: HashSet<String> = HashSet::from([String::new()]);
     let mut next = 0;
     while next < files.len() {
