@@ -3532,6 +3532,65 @@ impl Checker {
         }))
     }
 
+    /// Input/output functions. Same conventions as [`Self::string_lib`].
+    fn io_lib(
+        &mut self,
+        name: &str,
+        checked: &mut Vec<Option<hir::Expr>>,
+        user_defined: bool,
+        span: Span,
+    ) -> Option<Option<hir::Expr>> {
+        use brique_types::IoFn as F;
+        if user_defined {
+            return None;
+        }
+        let s = Type::String;
+        let (f, params, ret): (F, Vec<Type>, Type) = match name {
+            "read_line" => (F::ReadLine, vec![], s),
+            "read_file" => (F::ReadFile, vec![s], Type::String),
+            "write_file" => (F::WriteFile, vec![s.clone(), s], Type::Unit),
+            "append_file" => (F::AppendFile, vec![s.clone(), s], Type::Unit),
+            "file_exists" => (F::FileExists, vec![s], Type::Bool),
+            _ => return None,
+        };
+        if checked.len() != params.len() {
+            self.error(Diagnostic::error(
+                format!(
+                    "`{name}` takes {} argument{}, but {} {} supplied",
+                    params.len(),
+                    if params.len() == 1 { "" } else { "s" },
+                    checked.len(),
+                    if checked.len() == 1 { "was" } else { "were" }
+                ),
+                span,
+            ));
+            return Some(None);
+        }
+        let mut args = Vec::with_capacity(params.len());
+        for (i, (arg, want)) in checked.drain(..).zip(&params).enumerate() {
+            let Some(arg) = arg else {
+                return Some(None);
+            };
+            if arg.ty != *want {
+                self.error(Diagnostic::error(
+                    format!(
+                        "mismatched types: argument {} of `{name}` expects `{want}`, found `{}`",
+                        i + 1,
+                        arg.ty
+                    ),
+                    arg.span,
+                ));
+                return Some(None);
+            }
+            args.push(arg);
+        }
+        Some(Some(hir::Expr {
+            kind: hir::ExprKind::IoCall { f, args },
+            ty: ret,
+            span,
+        }))
+    }
+
     /// Math functions. Same conventions as [`Self::string_lib`]; `min` and
     /// `max` with two arguments are math, with one argument they are list
     /// functions.
@@ -3802,6 +3861,9 @@ impl Checker {
             return r;
         }
         if let Some(r) = self.math_lib(&callee.name, &mut checked, sig.is_some(), span) {
+            return r;
+        }
+        if let Some(r) = self.io_lib(&callee.name, &mut checked, sig.is_some(), span) {
             return r;
         }
         match callee.name.as_str() {

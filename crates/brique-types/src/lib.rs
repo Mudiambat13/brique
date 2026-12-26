@@ -332,6 +332,49 @@ impl MathFn {
     }
 }
 
+/// Input/output functions, one bytecode family (`IO <code>`). Failures are
+/// run-time errors of kind `Io`; there is no `Result` type yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IoFn {
+    /// `read_line() -> String`: one line of standard input without its line
+    /// terminator; the empty string at end of input
+    ReadLine = 0,
+    /// `read_file(String) -> String` (UTF-8)
+    ReadFile = 1,
+    /// `write_file(String, String)`: creates or truncates
+    WriteFile = 2,
+    /// `append_file(String, String)`: creates if missing
+    AppendFile = 3,
+    /// `file_exists(String) -> Bool`
+    FileExists = 4,
+}
+
+impl IoFn {
+    pub const ALL: [IoFn; 5] = [
+        IoFn::ReadLine,
+        IoFn::ReadFile,
+        IoFn::WriteFile,
+        IoFn::AppendFile,
+        IoFn::FileExists,
+    ];
+
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_code(code: u8) -> Option<IoFn> {
+        IoFn::ALL.get(usize::from(code)).copied()
+    }
+
+    pub fn arity(self) -> u32 {
+        match self {
+            IoFn::ReadLine => 0,
+            IoFn::ReadFile | IoFn::FileExists => 1,
+            IoFn::WriteFile | IoFn::AppendFile => 2,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,5 +439,14 @@ mod tests {
             assert_eq!(MathFn::from_code(f.code()), Some(*f));
         }
         assert_eq!(MathFn::from_code(16), None);
+    }
+
+    #[test]
+    fn io_fn_codes_round_trip() {
+        for (i, f) in IoFn::ALL.iter().enumerate() {
+            assert_eq!(usize::from(f.code()), i);
+            assert_eq!(IoFn::from_code(f.code()), Some(*f));
+        }
+        assert_eq!(IoFn::from_code(5), None);
     }
 }

@@ -878,3 +878,50 @@ fn lsp_reports_diagnostics_over_stdio() {
     assert!(text.contains("undefined_name"), "{text}");
     assert!(text.contains("\"id\":2,\"result\":null"), "{text}");
 }
+
+#[test]
+fn io_library_reads_stdin_and_files() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = std::env::temp_dir().join(format!("brique_io_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("data.txt").to_string_lossy().replace('\\', "/");
+    let src = dir.join("io.bq");
+    fs::write(
+        &src,
+        format!(
+            "let p = \"{file}\";\n\
+             print(file_exists(p));\n\
+             write_file(p, \"x\\n\");\n\
+             append_file(p, \"y\\n\");\n\
+             print(file_exists(p));\n\
+             print(read_file(p) == \"x\\ny\\n\");\n\
+             print(read_line());\n\
+             print(read_line());\n\
+             print(len(read_line()));\n"
+        ),
+    )
+    .unwrap();
+    let mut child = brique()
+        .arg("run")
+        .arg(&src)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"first\r\nsecond")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "false\ntrue\ntrue\nfirst\nsecond\n0\n",
+        "last line has no newline, then end of input gives \"\""
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}

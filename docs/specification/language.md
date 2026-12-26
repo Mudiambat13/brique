@@ -87,6 +87,20 @@ with one of these names takes precedence.
 There is no implicit Int/Float conversion: `sqrt(4)` is a type error. A user
 function with one of these names takes precedence.
 
+### Input/output library
+
+| Function | Type | Notes |
+|---|---|---|
+| `read_line()` | → String | a line of standard input without `\n`/`\r\n`; `""` at end of input (so an empty line and the end look alike) |
+| `read_file(path)` | String → String | UTF-8 text; run-time error if unreadable |
+| `write_file(path, text)` | String, String → Unit | creates or truncates |
+| `append_file(path, text)` | String, String → Unit | creates if missing |
+| `file_exists(path)` | String → Bool | |
+
+Standard output is flushed before `read_line` waits, so prompts appear first.
+Errors are run-time errors; there is no `Result` type yet. A user function with
+one of these names takes precedence.
+
 ### Maps and sets
 
 Keys (and set elements) must be `Int`, `String` or `Bool`. Both collections are
