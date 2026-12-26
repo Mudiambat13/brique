@@ -1,0 +1,289 @@
+//! `brique doc`: Markdown documentation from `///` comments.
+//!
+//! Token based, like the formatter: it never parses expressions. A doc comment
+//! is the run of `///` lines that ends on the line just above a top-level
+//! `fn`, `struct` or `enum` (with an optional `pub`). `//!` lines at the very
+//! top of a file document the module. Signatures are taken from the source
+//! text, so they are exactly what the author wrote (normalized by the
+//! formatter).
+
+use brique_lexer::{lex, Token, TokenKind};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemKind {
+    Function,
+    Struct,
+    Enum,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub kind: ItemKind,
+    pub name: String,
+    pub public: bool,
+    /// Declaration text: the signature of a function, the whole declaration
+    /// of a struct or enum.
+    pub signature: String,
+    /// Doc comment text without the `///` markers (empty when undocumented).
+    pub doc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModuleDoc {
+    /// Module name (`a::b`), empty for the entry file.
+    pub name: String,
+    /// `//!` text at the top of the file.
+    pub doc: String,
+    pub items: Vec<Item>,
+}
+
+fn doc_lines(gap: &str, marker: &str) -> Vec<String> {
+    // Lines of `gap` before the final (indentation-only) segment, taking the
+    // contiguous run of `marker` lines that ends right above the token.
+    let lines: Vec<&str> = gap.split('\n').collect();
+    let mut out = Vec::new();
+    if lines.len() < 2 {
+        return out;
+    }
+    for l in lines[..lines.len() - 1].iter().rev() {
+        let t = l.trim();
+        match t.strip_prefix(marker) {
+            Some(rest) if !(marker == "///" && rest.starts_with('/')) => {
+                out.push(
+                    rest.strip_prefix(' ')
+                        .unwrap_or(rest)
+                        .trim_end()
+                        .to_string(),
+                );
+            }
+            _ => break,
+        }
+    }
+    out.reverse();
+    out
+}
+
+fn module_doc(src: &str) -> String {
+    let mut out = Vec::new();
+    for line in src.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("//!") {
+            out.push(
+                rest.strip_prefix(' ')
+                    .unwrap_or(rest)
+                    .trim_end()
+                    .to_string(),
+            );
+        } else if t.is_empty() && out.is_empty() {
+            continue;
+        } else {
+            break;
+        }
+    }
+    out.join("\n")
+}
+
+fn normalize(text: &str) -> String {
+    match brique_formatter::format(text) {
+        Ok(t) => t.trim_end().to_string(),
+        Err(_) => text.split_whitespace().collect::<Vec<_>>().join(" "),
+    }
+}
+
+/// Document one source text. `name` is the module name.
+pub fn document(name: &str, src: &str) -> ModuleDoc {
+    let src = src.replace("\r\n", "\n");
+    let (tokens, diags) = lex(&src);
+    let mut doc = ModuleDoc {
+        name: name.to_string(),
+        doc: module_doc(&src),
+        items: Vec::new(),
+    };
+    if !diags.is_empty() {
+        return doc;
+    }
+    let mut depth = 0i64;
+    let mut i = 0;
+    while i < tokens.len() {
+        let t = &tokens[i];
+        match t.kind {
+            TokenKind::LBrace => depth += 1,
+            TokenKind::RBrace => depth -= 1,
+            _ => {}
+        }
+        let starts_item = depth == 0
+            && matches!(
+                t.kind,
+                TokenKind::Pub | TokenKind::Fn | TokenKind::Struct | TokenKind::Enum
+            );
+        if !starts_item || (i > 0 && prev_is_pub(&tokens, i)) {
+            i += 1;
+            continue;
+        }
+        let public = t.kind == TokenKind::Pub;
+        let kw = if public { i + 1 } else { i };
+        let Some(kind) = tokens.get(kw).and_then(|k| match k.kind {
+            TokenKind::Fn => Some(ItemKind::Function),
+            TokenKind::Struct => Some(ItemKind::Struct),
+            TokenKind::Enum => Some(ItemKind::Enum),
+            _ => None,
+        }) else {
+            i += 1;
+            continue;
+        };
+        let Some(TokenKind::Ident(item_name)) = tokens.get(kw + 1).map(|k| k.kind.clone()) else {
+            i += 1;
+            continue;
+        };
+        let prev_end = if i == 0 { 0 } else { tokens[i - 1].span.end };
+        let gap = &src[prev_end..t.span.start];
+        let doc_text = doc_lines(gap, "///").join("\n");
+        // extent: function signature stops before the body `{`; struct/enum
+        // run to the matching `}`
+        let (end_tok, next) = extent(&tokens, kw, &kind);
+        let slice = &src[t.span.start..tokens[end_tok].span.end];
+        doc.items.push(Item {
+            kind,
+            name: item_name,
+            public,
+            signature: normalize(slice),
+            doc: doc_text,
+        });
+        i = next;
+    }
+    doc
+}
+
+fn prev_is_pub(tokens: &[Token], i: usize) -> bool {
+    tokens[i - 1].kind == TokenKind::Pub
+}
+
+/// Index of the last token of the declaration's text, and where to resume.
+fn extent(tokens: &[Token], kw: usize, kind: &ItemKind) -> (usize, usize) {
+    let mut j = kw + 1;
+    let mut paren = 0i64;
+    while j < tokens.len() {
+        match tokens[j].kind {
+            TokenKind::LParen => paren += 1,
+            TokenKind::RParen => paren -= 1,
+            TokenKind::LBrace if paren == 0 => break,
+            TokenKind::Eof => return (j.saturating_sub(1), j),
+            _ => {}
+        }
+        j += 1;
+    }
+    // `j` is the opening brace of the body / fields / variants.
+    let mut depth = 0i64;
+    let mut k = j;
+    while k < tokens.len() {
+        match tokens[k].kind {
+            TokenKind::LBrace => depth += 1,
+            TokenKind::RBrace => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            TokenKind::Eof => break,
+            _ => {}
+        }
+        k += 1;
+    }
+    let last = k.min(tokens.len() - 1);
+    match kind {
+        ItemKind::Function => (j.saturating_sub(1), last + 1),
+        _ => (last, last + 1),
+    }
+}
+
+/// Render modules as one Markdown document.
+pub fn render(title: &str, modules: &[ModuleDoc]) -> String {
+    let mut out = format!("# {title}\n");
+    for m in modules {
+        out.push('\n');
+        let multi = modules.len() > 1;
+        let h = if multi { "##" } else { "#" };
+        if multi {
+            let name = if m.name.is_empty() { "main" } else { &m.name };
+            out.push_str(&format!("## Module `{name}`\n\n"));
+        }
+        if !m.doc.is_empty() {
+            out.push_str(&m.doc);
+            out.push_str("\n\n");
+        }
+        for (kind, heading) in [
+            (ItemKind::Function, "Functions"),
+            (ItemKind::Struct, "Structs"),
+            (ItemKind::Enum, "Enums"),
+        ] {
+            let items: Vec<&Item> = m.items.iter().filter(|i| i.kind == kind).collect();
+            if items.is_empty() {
+                continue;
+            }
+            out.push_str(&format!("{h}# {heading}\n\n"));
+            for it in items {
+                out.push_str(&format!("{h}## `{}`\n\n", it.name));
+                out.push_str(&format!("```bq\n{}\n```\n\n", it.signature));
+                if it.doc.is_empty() {
+                    out.push_str("_No documentation._\n\n");
+                } else {
+                    out.push_str(&it.doc);
+                    out.push_str("\n\n");
+                }
+            }
+        }
+    }
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SRC: &str = "//! Math helpers.\n//! Second line.\n\n/// Adds two numbers.\n/// Wraps on nothing: overflow is an error.\npub fn add(a: Int, b:Int)->Int {\n    return a + b;\n}\n\n// not a doc comment\nfn hidden() {}\n\n/// A point.\nstruct Point { x: Int, y: Int }\n\n/// Cardinal directions.\npub enum Dir {\n    North,\n    South,\n}\n\n/// Separated by a blank line: not attached.\n\nfn orphan() {}\n\nprint(1);\n";
+
+    #[test]
+    fn finds_items_signatures_and_docs() {
+        let m = document("", SRC);
+        assert_eq!(m.doc, "Math helpers.\nSecond line.");
+        let names: Vec<_> = m.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["add", "hidden", "Point", "Dir", "orphan"]);
+        let add = &m.items[0];
+        assert!(add.public);
+        assert_eq!(add.signature, "pub fn add(a: Int, b: Int) -> Int");
+        assert_eq!(
+            add.doc,
+            "Adds two numbers.\nWraps on nothing: overflow is an error."
+        );
+        assert_eq!(m.items[1].doc, "");
+        assert_eq!(m.items[2].signature, "struct Point { x: Int, y: Int }");
+        assert_eq!(m.items[2].doc, "A point.");
+        assert!(m.items[3].signature.starts_with("pub enum Dir {"));
+        assert!(m.items[3].signature.contains("    North,"));
+        assert_eq!(m.items[4].doc, "", "a blank line detaches the comment");
+    }
+
+    #[test]
+    fn nested_braces_do_not_create_items() {
+        let m = document("", "fn outer() {\n    if true { }\n}\nfn second() { }\n");
+        assert_eq!(m.items.len(), 2);
+        assert_eq!(m.items[1].name, "second");
+    }
+
+    #[test]
+    fn renders_markdown() {
+        let md = render("demo", &[document("", SRC)]);
+        assert!(md.starts_with("# demo\n\nMath helpers.\nSecond line.\n\n## Functions\n\n### `add`\n\n```bq\npub fn add(a: Int, b: Int) -> Int\n```\n\nAdds two numbers."), "{md}");
+        assert!(md.contains("### `hidden`") && md.contains("_No documentation._"));
+        assert!(md.contains("## Structs") && md.contains("## Enums"));
+        assert!(md.ends_with("\n") && !md.ends_with("\n\n"));
+    }
+
+    #[test]
+    fn unlexable_source_yields_no_items() {
+        assert!(document("", "fn f( { \"oops\n").items.is_empty());
+    }
+}

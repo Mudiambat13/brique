@@ -811,3 +811,35 @@ fn repl_reads_a_script_from_stdin() {
     assert!(text.contains("let n = 6;"), "{text}");
     assert!(!text.contains("never"), "{text}");
 }
+
+#[test]
+fn doc_writes_markdown_for_a_project_with_modules() {
+    let dir = std::env::temp_dir().join(format!("brique-doc-cli-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("main.bq"),
+        "//! Demo program.\nimport util;\n\n/// Entry helper.\nfn run() -> Int { return util::twice(2); }\nprint(run());\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("util.bq"),
+        "/// Doubles a number.\npub fn twice(n: Int) -> Int { return n * 2; }\n",
+    )
+    .unwrap();
+    let out = dir.join("api.md");
+    let r = brique()
+        .args(["doc", "-o"])
+        .arg(&out)
+        .arg(dir.join("main.bq"))
+        .output()
+        .unwrap();
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    let md = fs::read_to_string(&out).unwrap();
+    assert!(md.starts_with("# main\n"), "{md}");
+    assert!(md.contains("Demo program."), "{md}");
+    assert!(md.contains("## Module `util`"), "{md}");
+    assert!(md.contains("pub fn twice(n: Int) -> Int"), "{md}");
+    assert!(md.contains("Doubles a number."), "{md}");
+    assert!(md.contains("Entry helper."), "{md}");
+    let _ = fs::remove_dir_all(&dir);
+}

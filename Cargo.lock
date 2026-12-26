@@ -44,6 +44,7 @@ dependencies = [
  "brique-bytecode",
  "brique-compiler",
  "brique-diagnostics",
+ "brique-doc",
  "brique-formatter",
  "brique-lexer",
  "brique-native",
@@ -66,6 +67,14 @@ dependencies = [
 [[package]]
 name = "brique-diagnostics"
 version = "0.7.0"
+
+[[package]]
+name = "brique-doc"
+version = "0.7.0"
+dependencies = [
+ "brique-formatter",
+ "brique-lexer",
+]
 
 [[package]]
 name = "brique-formatter"

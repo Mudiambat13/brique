@@ -7,6 +7,11 @@ release may change the language.
 ## [Unreleased]
 
 ### Added
+- `brique doc [file.bq] [-o out.md]` and the `brique-doc` crate: Markdown
+  documentation from `///` comments (top-level `fn`, `struct`, `enum`; the run
+  of `///` lines ending on the line above the item) and `//!` module comments.
+  Token based, so it does not need the program to type-check. Not done: links
+  between items, doc tests, documenting methods (the language has none).
 - `brique repl`: interactive session on the VM. The session keeps the accepted
   source and re-runs it for every input, showing only the new output (programs
   are deterministic); a failing input is rejected and changes nothing; a bare

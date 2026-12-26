@@ -25,5 +25,6 @@ brique-diagnostics.workspace = true
 brique-bytecode.workspace = true
 brique-compiler.workspace = true
 brique-formatter.workspace = true
+brique-doc.workspace = true
 brique-lexer.workspace = true
 brique-vm.workspace = true
