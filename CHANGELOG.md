@@ -7,6 +7,12 @@ release may change the language.
 ## [Unreleased]
 
 ### Added
+- List library: `sort`, `reverse`, `sum`, `min`, `max`, `range`, `slice` (see
+  `docs/specification/language.md`), through one new instruction `LIST
+  <function>`: bytecode format version 11 (`.bbc` files of version 10 are
+  rejected). Names can be redefined by the user, whose function wins. Not
+  supported by the native backend. Not done: sorting lists of other element
+  types or with a custom order, `min`/`max` of two numbers.
 - String library: `len`, `contains`, `starts_with`, `ends_with`, `find`,
   `substr`, `to_upper`, `to_lower`, `trim`, `replace`, `split`, `join`,
   `to_string`, `parse_int`, `is_int` (see `docs/specification/language.md`).

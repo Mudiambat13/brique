@@ -1,0 +1,3 @@
+// runtime-error: `max` of an empty list
+let xs: List<Float> = [];
+print(max(xs));

@@ -1,0 +1,3 @@
+// runtime-error: `min` of an empty list
+let xs: List<Int> = [];
+print(min(xs));

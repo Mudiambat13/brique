@@ -1,0 +1,2 @@
+// runtime-error: slice of 3 elements at 2 is out of bounds for a list of 4 elements
+print(slice([1, 2, 3, 4], 2, 3));

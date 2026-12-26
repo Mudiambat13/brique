@@ -214,6 +214,11 @@ pub enum ExprKind {
         f: brique_types::StrFn,
         args: Vec<Expr>,
     },
+    /// A list library function (`sort(xs)`, `range(0, 10)`, ...).
+    ListCall {
+        f: brique_types::ListFn,
+        args: Vec<Expr>,
+    },
     Call {
         /// Index in the module's function table.
         func: u32,

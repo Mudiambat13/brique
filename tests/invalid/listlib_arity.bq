@@ -1,0 +1,2 @@
+// error: `range` takes 2 arguments, but 1 was supplied
+print(range(3));
