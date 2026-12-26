@@ -1,0 +1,2 @@
+// error: `sum` needs a list of Int or Float
+print(sum(["a"]));

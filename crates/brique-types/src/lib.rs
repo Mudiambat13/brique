@@ -197,6 +197,64 @@ impl StrFn {
     }
 }
 
+/// Library functions on lists, one bytecode family like [`StrFn`]
+/// (`LIST <code>`). Float comparisons use the IEEE total order, so sorting and
+/// `min`/`max` are well defined even with NaN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ListFn {
+    /// `sort(List<T>) -> List<T>` for `T` = Int, Float, String or Bool
+    Sort = 0,
+    /// `reverse(List<T>) -> List<T>`
+    Reverse = 1,
+    /// `sum(List<Int>) -> Int` (overflow is an error)
+    SumInt = 2,
+    /// `sum(List<Float>) -> Float`
+    SumFloat = 3,
+    /// `min(List<Int>) -> Int` (empty list is an error)
+    MinInt = 4,
+    /// `max(List<Int>) -> Int`
+    MaxInt = 5,
+    /// `min(List<Float>) -> Float`
+    MinFloat = 6,
+    /// `max(List<Float>) -> Float`
+    MaxFloat = 7,
+    /// `range(Int, Int) -> List<Int>`: `a..b`, empty when `b <= a`
+    Range = 8,
+    /// `slice(List<T>, Int, Int) -> List<T>`: start and element count
+    Slice = 9,
+}
+
+impl ListFn {
+    pub const ALL: [ListFn; 10] = [
+        ListFn::Sort,
+        ListFn::Reverse,
+        ListFn::SumInt,
+        ListFn::SumFloat,
+        ListFn::MinInt,
+        ListFn::MaxInt,
+        ListFn::MinFloat,
+        ListFn::MaxFloat,
+        ListFn::Range,
+        ListFn::Slice,
+    ];
+
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_code(code: u8) -> Option<ListFn> {
+        ListFn::ALL.get(usize::from(code)).copied()
+    }
+
+    pub fn arity(self) -> u32 {
+        match self {
+            ListFn::Range => 2,
+            ListFn::Slice => 3,
+            _ => 1,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,5 +301,14 @@ mod tests {
             assert!((1..=3).contains(&f.arity()));
         }
         assert_eq!(StrFn::from_code(17), None);
+    }
+
+    #[test]
+    fn list_fn_codes_round_trip() {
+        for (i, f) in ListFn::ALL.iter().enumerate() {
+            assert_eq!(usize::from(f.code()), i);
+            assert_eq!(ListFn::from_code(f.code()), Some(*f));
+        }
+        assert_eq!(ListFn::from_code(10), None);
     }
 }

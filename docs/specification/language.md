@@ -60,6 +60,21 @@ print(len(ys));                  // number of elements
   a collection are quoted and escaped, a top-level string is printed raw.
 * `len` accepts lists only in this version (not strings).
 
+### List library
+
+| Call | Result |
+|---|---|
+| `sort(xs)` | a new sorted list; elements must be `Int`, `Float`, `String` or `Bool` (strings by code point; floats by the IEEE total order, so NaN sorts last) |
+| `reverse(xs)` | a new list in reverse order (any element type) |
+| `sum(xs)` | total of a `List<Int>` (overflow is the run-time error `integer overflow in addition`) or of a `List<Float>`; `0` / `0.0` when empty |
+| `min(xs)`, `max(xs)` | smallest / largest of a `List<Int>` or `List<Float>`; an empty list is the run-time error `` `min` of an empty list `` |
+| `range(a, b)` | `[a, a+1, .., b-1]`, empty when `b <= a`; longer than the collection limit is the usual `list exceeds the limit` error |
+| `slice(xs, start, count)` | `count` elements from `start`; a range outside the list is a run-time error |
+
+Lists are values, so `sort`, `reverse` and `slice` return new lists and leave
+their argument unchanged. As with the string library, a function you define
+with one of these names takes precedence.
+
 ### Maps and sets
 
 Keys (and set elements) must be `Int`, `String` or `Bool`. Both collections are

@@ -3532,6 +3532,135 @@ impl Checker {
         }))
     }
 
+    /// Library functions on lists. Same conventions as [`Self::string_lib`]:
+    /// `None` = not a list library call, `Some(None)` = reported error. A
+    /// function defined by the user with the same name always wins.
+    fn list_lib(
+        &mut self,
+        name: &str,
+        checked: &mut Vec<Option<hir::Expr>>,
+        user_defined: bool,
+        span: Span,
+    ) -> Option<Option<hir::Expr>> {
+        use brique_types::ListFn as F;
+        if user_defined
+            || !matches!(
+                name,
+                "sort" | "reverse" | "sum" | "min" | "max" | "range" | "slice"
+            )
+        {
+            return None;
+        }
+        let arity = match name {
+            "range" => 2,
+            "slice" => 3,
+            _ => 1,
+        };
+        if checked.len() != arity {
+            self.error(Diagnostic::error(
+                format!(
+                    "`{name}` takes {arity} argument{}, but {} {} supplied",
+                    if arity == 1 { "" } else { "s" },
+                    checked.len(),
+                    if checked.len() == 1 { "was" } else { "were" }
+                ),
+                span,
+            ));
+            return Some(None);
+        }
+        let mut args = Vec::with_capacity(arity);
+        for a in checked.drain(..) {
+            let Some(a) = a else {
+                return Some(None);
+            };
+            args.push(a);
+        }
+        let want_int = |this: &mut Self, a: &hir::Expr, what: &str| -> bool {
+            if a.ty == Type::Int {
+                return true;
+            }
+            this.error(Diagnostic::error(
+                format!(
+                    "mismatched types: {what} of `{name}` expects `Int`, found `{}`",
+                    a.ty
+                ),
+                a.span,
+            ));
+            false
+        };
+        let (f, ret) = if name == "range" {
+            if !want_int(self, &args[0], "argument 1") || !want_int(self, &args[1], "argument 2") {
+                return Some(None);
+            }
+            (F::Range, Type::List(Box::new(Type::Int)))
+        } else {
+            let Type::List(elem) = args[0].ty.clone() else {
+                self.error(Diagnostic::error(
+                    format!(
+                        "mismatched types: `{name}` expects a list, found `{}`",
+                        args[0].ty
+                    ),
+                    args[0].span,
+                ));
+                return Some(None);
+            };
+            let elem = *elem;
+            let list_ty = args[0].ty.clone();
+            let numeric = matches!(elem, Type::Int | Type::Float);
+            match name {
+                "sort" => {
+                    if !matches!(elem, Type::Int | Type::Float | Type::String | Type::Bool) {
+                        self.error(Diagnostic::error(
+                            format!(
+                                "`sort` needs a list of Int, Float, String or Bool, found `{}`",
+                                args[0].ty
+                            ),
+                            args[0].span,
+                        ));
+                        return Some(None);
+                    }
+                    (F::Sort, list_ty)
+                }
+                "reverse" => (F::Reverse, list_ty),
+                "slice" => {
+                    if !want_int(self, &args[1], "argument 2")
+                        || !want_int(self, &args[2], "argument 3")
+                    {
+                        return Some(None);
+                    }
+                    (F::Slice, list_ty)
+                }
+                _ => {
+                    if !numeric {
+                        self.error(Diagnostic::error(
+                            format!(
+                                "`{name}` needs a list of Int or Float, found `{}`",
+                                args[0].ty
+                            ),
+                            args[0].span,
+                        ));
+                        return Some(None);
+                    }
+                    let is_int = elem == Type::Int;
+                    let f = match (name, is_int) {
+                        ("sum", true) => F::SumInt,
+                        ("sum", false) => F::SumFloat,
+                        ("min", true) => F::MinInt,
+                        ("min", false) => F::MinFloat,
+                        ("max", true) => F::MaxInt,
+                        _ => F::MaxFloat,
+                    };
+                    (f, elem)
+                }
+            }
+        };
+        Some(Some(hir::Expr {
+            kind: hir::ExprKind::ListCall { f, args },
+            ty: ret,
+            span,
+        }))
+    }
+
     fn call_expr(
         &mut self,
         callee: &ast::Ident,
@@ -3554,6 +3683,9 @@ impl Checker {
             checked.push(self.expr_with(a, expected));
         }
         if let Some(r) = self.string_lib(&callee.name, &mut checked, sig.is_some(), span) {
+            return r;
+        }
+        if let Some(r) = self.list_lib(&callee.name, &mut checked, sig.is_some(), span) {
             return r;
         }
         match callee.name.as_str() {

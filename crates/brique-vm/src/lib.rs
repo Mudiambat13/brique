@@ -16,7 +16,9 @@ use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
 
-use brique_bytecode::{Const, EnumDef, Function, Module, Op, StrFn, StructDef, VerifiedModule};
+use brique_bytecode::{
+    Const, EnumDef, Function, ListFn, Module, Op, StrFn, StructDef, VerifiedModule,
+};
 
 /// Resource limits applied to every run.
 #[derive(Debug, Clone, Copy)]
@@ -797,6 +799,7 @@ impl Frame<'_> {
                     return Ok(Exit::Return(v));
                 }
                 Op::Str(f) => self.str_call(f, at, limits)?,
+                Op::ListFn(f) => self.list_call(f, at, limits)?,
                 Op::AssertFail(i) => {
                     let msg = match module.constants.get(i as usize) {
                         Some(Const::Str(s)) => s.clone(),
@@ -1172,6 +1175,132 @@ impl Frame<'_> {
             return Err(self.string_too_long(at, limits));
         }
         self.stack.push(Value::Str(Rc::from(s)));
+        Ok(())
+    }
+
+    fn pop_list_owned(&mut self, at: usize) -> Result<Vec<Value>, RuntimeError> {
+        match self.pop(at)? {
+            Value::List(rc) => Ok(Rc::try_unwrap(rc).unwrap_or_else(|rc| (*rc).clone())),
+            _ => Err(self.mismatch(at, "expected a List operand")),
+        }
+    }
+
+    /// The list library functions (`LIST` instruction).
+    fn list_call(&mut self, f: ListFn, at: usize, limits: Limits) -> Result<(), RuntimeError> {
+        match f {
+            ListFn::Sort => {
+                let mut v = self.pop_list_owned(at)?;
+                if let Some(first) = v.first() {
+                    let d = std::mem::discriminant(first);
+                    let sortable = matches!(
+                        first,
+                        Value::Int(_) | Value::Float(_) | Value::Str(_) | Value::Bool(_)
+                    );
+                    if !sortable || v.iter().any(|x| std::mem::discriminant(x) != d) {
+                        return Err(self.mismatch(at, "expected a list of one sortable type"));
+                    }
+                }
+                v.sort_by(|a, b| match (a, b) {
+                    (Value::Int(x), Value::Int(y)) => x.cmp(y),
+                    (Value::Float(x), Value::Float(y)) => x.total_cmp(y),
+                    (Value::Str(x), Value::Str(y)) => x.cmp(y),
+                    (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+                    _ => std::cmp::Ordering::Equal,
+                });
+                self.stack.push(Value::List(Rc::new(v)));
+            }
+            ListFn::Reverse => {
+                let mut v = self.pop_list_owned(at)?;
+                v.reverse();
+                self.stack.push(Value::List(Rc::new(v)));
+            }
+            ListFn::SumInt => {
+                let v = self.pop_list_owned(at)?;
+                let mut total: i64 = 0;
+                for x in &v {
+                    let Value::Int(n) = x else {
+                        return Err(self.mismatch(at, "expected a list of Ints"));
+                    };
+                    total = total.checked_add(*n).ok_or_else(|| {
+                        self.fail(
+                            at,
+                            RuntimeErrorKind::IntegerOverflow,
+                            "integer overflow in addition",
+                        )
+                    })?;
+                }
+                self.stack.push(Value::Int(total));
+            }
+            ListFn::SumFloat => {
+                let v = self.pop_list_owned(at)?;
+                let mut total = 0.0;
+                for x in &v {
+                    let Value::Float(n) = x else {
+                        return Err(self.mismatch(at, "expected a list of Floats"));
+                    };
+                    total += n;
+                }
+                self.stack.push(Value::Float(total));
+            }
+            ListFn::MinInt | ListFn::MaxInt | ListFn::MinFloat | ListFn::MaxFloat => {
+                let v = self.pop_list_owned(at)?;
+                let want_min = matches!(f, ListFn::MinInt | ListFn::MinFloat);
+                let name = if want_min { "min" } else { "max" };
+                if v.is_empty() {
+                    return Err(self.fail(
+                        at,
+                        RuntimeErrorKind::IndexOutOfBounds,
+                        format!("`{name}` of an empty list"),
+                    ));
+                }
+                let mut best = v[0].clone();
+                for x in &v[1..] {
+                    let ord = match (x, &best) {
+                        (Value::Int(a), Value::Int(b)) => a.cmp(b),
+                        (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
+                        _ => return Err(self.mismatch(at, "expected a list of numbers")),
+                    };
+                    let better = if want_min {
+                        ord == std::cmp::Ordering::Less
+                    } else {
+                        ord == std::cmp::Ordering::Greater
+                    };
+                    if better {
+                        best = x.clone();
+                    }
+                }
+                self.stack.push(best);
+            }
+            ListFn::Range => {
+                let b = self.pop_int(at)?;
+                let a = self.pop_int(at)?;
+                let n = b.checked_sub(a).unwrap_or(i64::MAX).max(0);
+                if usize::try_from(n).map_or(true, |n| n > limits.max_collection_len) {
+                    return Err(self.too_large(at, limits));
+                }
+                let v: Vec<Value> = (a..a + n).map(Value::Int).collect();
+                self.stack.push(Value::List(Rc::new(v)));
+            }
+            ListFn::Slice => {
+                let count = self.pop_int(at)?;
+                let start = self.pop_int(at)?;
+                let v = self.pop_list_owned(at)?;
+                let len = v.len() as i64;
+                let ok =
+                    start >= 0 && count >= 0 && start.checked_add(count).is_some_and(|e| e <= len);
+                if !ok {
+                    return Err(self.fail(
+                        at,
+                        RuntimeErrorKind::IndexOutOfBounds,
+                        format!(
+                            "slice of {count} elements at {start} is out of bounds for a list of {len} elements"
+                        ),
+                    ));
+                }
+                let out: Vec<Value> = v[start as usize..(start + count) as usize].to_vec();
+                self.stack.push(Value::List(Rc::new(out)));
+            }
+        }
         Ok(())
     }
 

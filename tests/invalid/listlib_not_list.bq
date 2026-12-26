@@ -1,0 +1,2 @@
+// error: `reverse` expects a list, found `Int`
+print(reverse(3));
