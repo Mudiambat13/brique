@@ -49,6 +49,8 @@ COMMANDS:
                                    when it runs without error and matches NAME.expected if that
                                    file exists; `// error: TEXT` / `// runtime-error: TEXT` as
                                    the first line expect that failure instead
+    doc [file.bq] [-o <out.md>]    Write Markdown documentation from `///` comments (and `//!`
+                                   module comments) of the entry file and its modules
     repl                           Interactive session (statements, declarations, expressions)
     init [dir]                     Create brique.toml and src/main.bq
     compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
@@ -96,6 +98,7 @@ fn dispatch(args: &[String]) -> u8 {
         "compile" => cmd_compile(rest),
         "fmt" => cmd_fmt(rest),
         "test" => cmd_test(rest),
+        "doc" => cmd_doc(rest),
         "repl" => match rest {
             [] => repl::run_repl(),
             _ => usage_error("`brique repl` takes no arguments"),
@@ -551,5 +554,69 @@ fn cmd_test(args: &[String]) -> u8 {
         EXIT_OK
     } else {
         EXIT_COMPILE
+    }
+}
+
+/// `brique doc`: Markdown on stdout, or into the file given with `-o`.
+fn cmd_doc(args: &[String]) -> u8 {
+    let mut input: Option<&str> = None;
+    let mut output: Option<PathBuf> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" | "--output" => match it.next() {
+                Some(p) => output = Some(PathBuf::from(p)),
+                None => return usage_error("`-o` needs a file name"),
+            },
+            s if s.starts_with('-') => return usage_error(&format!("unknown option `{s}`")),
+            s => {
+                if input.replace(s).is_some() {
+                    return usage_error("`brique doc` takes at most one file");
+                }
+            }
+        }
+    }
+    let (entry, title) = match input {
+        Some(f) => {
+            let p = PathBuf::from(f);
+            let t = p.file_stem().map_or_else(
+                || "program".to_string(),
+                |s| s.to_string_lossy().into_owned(),
+            );
+            (p, t)
+        }
+        None => match manifest::load(Path::new(".")) {
+            Ok((m, entry)) => (entry, m.name),
+            Err(m) => return usage_error(&m),
+        },
+    };
+    let file = match read_source(&entry) {
+        Ok(f) => f,
+        Err(LoadError::Io(m)) => {
+            eprintln!("error: {m}");
+            return EXIT_IO;
+        }
+    };
+    let modules: Vec<_> = file
+        .parts()
+        .iter()
+        .map(|p| brique_doc::document(&p.module, &file.text()[p.start..p.end]))
+        .collect();
+    let md = brique_doc::render(&title, &modules);
+    match output {
+        Some(path) => match std::fs::write(&path, md) {
+            Ok(()) => {
+                println!("wrote {}", path.display());
+                EXIT_OK
+            }
+            Err(e) => {
+                eprintln!("error: cannot write `{}`: {e}", path.display());
+                EXIT_IO
+            }
+        },
+        None => {
+            print!("{md}");
+            EXIT_OK
+        }
     }
 }

@@ -89,6 +89,7 @@ while i < 10 {
 | `brique run [--native] [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run (`--native`: JIT, see below) |
 | `brique check <file.bq>` | parse and type-check only |
 | `brique compile <file.bq> [-o out.bbc]` | write verified bytecode |
+| `brique doc [file.bq] [-o out.md]` | Markdown API documentation from `///` comments on top-level `fn`/`struct`/`enum` (the run of `///` lines directly above the item) and `//!` lines at the top of a file, for the entry file and its modules |
 | `brique repl` | interactive session: statements, `fn`/`struct`/`enum` declarations and bare expressions (printed); `:help`, `:source`, `:reset`, `:quit` |
 | `brique test [files or dirs]` | run `.bq` programs as tests (default `./tests`): pass = runs without error and matches `NAME.expected`; first line `// error: TEXT` or `// runtime-error: TEXT` expects that failure. A file with `fn test_NAME()` functions (no parameters, no return value) runs each as its own test, failing on `assert` or any run-time error |
 | `brique fmt [--check] [files or dirs]` | format `.bq` files in place (default: the project's source directory); `--check` lists files that would change and exits 1 |
@@ -115,7 +116,7 @@ run ends (at most 256 MiB of string data per run). On this machine `fib(32)` tak
 file, `ffi.rs`).
 
 `brique build` (native compilation), `new`, `clean`,
-`add`, `remove` and `doc` from the specification are **not implemented yet**.
+`add` and `remove` from the specification are **not implemented yet**.
 
 ## Quality checks
 
@@ -142,6 +143,7 @@ crates/
   brique-compiler     driver: source -> verified bytecode
   brique-native       Cranelift JIT backend (subset), the only crate with `unsafe`
   brique-formatter    `brique fmt`: token-based formatter that keeps comments
+  brique-doc          `brique doc`: Markdown from `///` comments
   brique-cli          the `brique` executable
 docs/                 specification, architecture, bytecode
 examples/  tests/     sample programs and end-to-end fixtures
