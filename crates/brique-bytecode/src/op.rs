@@ -81,6 +81,7 @@ pub mod opcode {
     pub const JUMP_IF_NOT_LE: u8 = 0xA7;
     pub const JUMP_IF_NOT_GT: u8 = 0xA8;
     pub const JUMP_IF_NOT_GE: u8 = 0xA9;
+    pub const ASSERT_FAIL: u8 = 0xAA;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -224,6 +225,10 @@ pub enum Op {
     JumpIfNotGt(u32),
     /// `GE; JUMP_IF_FALSE t`
     JumpIfNotGe(u32),
+    /// Operand: constant-pool index of the message. Raises a run-time
+    /// `AssertionFailed` error with that message; emitted by `assert(..)` on its
+    /// failing path, so execution never continues past it.
+    AssertFail(u32),
     Halt,
 }
 
@@ -274,6 +279,7 @@ impl Op {
             | Op::RemImm(_) => 9,
             Op::PushBool(_) => 2,
             Op::PushString(_)
+            | Op::AssertFail(_)
             | Op::LoadLocal(_)
             | Op::StoreLocal(_)
             | Op::Jump(_)
@@ -373,6 +379,7 @@ impl Op {
             Op::JumpIfNotLe(t) => with_u32(out, JUMP_IF_NOT_LE, t),
             Op::JumpIfNotGt(t) => with_u32(out, JUMP_IF_NOT_GT, t),
             Op::JumpIfNotGe(t) => with_u32(out, JUMP_IF_NOT_GE, t),
+            Op::AssertFail(i) => with_u32(out, ASSERT_FAIL, i),
             Op::SetAdd(i) => with_u32(out, SET_ADD, i),
             Op::Remove(i) => with_u32(out, REMOVE, i),
             Op::NewMap => simple(out, NEW_MAP),
@@ -477,6 +484,7 @@ impl Op {
             JUMP_IF_NOT_LE => Op::JumpIfNotLe(u32_at(code, pc + 1)?),
             JUMP_IF_NOT_GT => Op::JumpIfNotGt(u32_at(code, pc + 1)?),
             JUMP_IF_NOT_GE => Op::JumpIfNotGe(u32_at(code, pc + 1)?),
+            ASSERT_FAIL => Op::AssertFail(u32_at(code, pc + 1)?),
             SET_ADD => Op::SetAdd(u32_at(code, pc + 1)?),
             REMOVE => Op::Remove(u32_at(code, pc + 1)?),
             NEW_MAP => Op::NewMap,
@@ -584,7 +592,7 @@ impl Op {
             | Op::Gt
             | Op::Ge => (2, 1),
             Op::Neg | Op::Not | Op::FNeg | Op::IntToFloat | Op::FloatToInt => (1, 1),
-            Op::Jump(_) | Op::Halt | Op::Trap => (0, 0),
+            Op::Jump(_) | Op::Halt | Op::Trap | Op::AssertFail(_) => (0, 0),
             Op::JumpIfFalse(_) | Op::JumpIfTrue(_) => (1, 0),
             Op::JumpIfNotLt(_) | Op::JumpIfNotLe(_) | Op::JumpIfNotGt(_) | Op::JumpIfNotGe(_) => {
                 (2, 0)
@@ -701,6 +709,7 @@ mod tests {
             Op::JumpIfNotLe(9),
             Op::JumpIfNotGt(10),
             Op::JumpIfNotGe(11),
+            Op::AssertFail(3),
             Op::FieldSet(2, 1),
             Op::LoadLocal(3),
             Op::StoreLocal(9),

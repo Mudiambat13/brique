@@ -1,0 +1,2 @@
+// error: `assert` takes 1 or 2 arguments
+assert();

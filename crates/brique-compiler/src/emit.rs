@@ -300,6 +300,15 @@ impl Emitter<'_> {
                 self.expr(e);
                 self.op(Op::Print);
             }
+            StmtKind::Assert { cond, message } => {
+                // cond; JUMP_IF_TRUE ok; ASSERT_FAIL msg; ok:
+                self.expr(cond);
+                let j = self.op(Op::JumpIfTrue(0));
+                let k = self.string_const(message);
+                self.op(Op::AssertFail(k));
+                let ok = self.code.here();
+                self.code.patch_jump(j, ok);
+            }
             StmtKind::Expr(e) => {
                 self.expr(e);
                 self.op(Op::Pop);

@@ -1929,6 +1929,7 @@ impl Checker {
                 if let AE::Call { callee, args } = &e.kind {
                     match callee.name.as_str() {
                         "print" => return self.print_stmt(args, e.span, s.span),
+                        "assert" => return self.assert_stmt(args, e.span, s.span),
                         "push" => return self.push_stmt(args, e.span, s.span),
                         "insert" | "remove" => {
                             return self.collection_stmt(&callee.name, args, e.span, s.span)
@@ -2894,6 +2895,54 @@ impl Checker {
             kind: hir::ExprKind::SetLit(out),
             ty,
             span,
+        })
+    }
+
+    /// `assert(cond)` or `assert(cond, "literal message")`.
+    fn assert_stmt(
+        &mut self,
+        args: &[ast::Expr],
+        call_span: Span,
+        stmt_span: Span,
+    ) -> Option<hir::Stmt> {
+        if args.is_empty() || args.len() > 2 {
+            self.error(Diagnostic::error(
+                format!(
+                    "`assert` takes 1 or 2 arguments, but {} were supplied",
+                    args.len()
+                ),
+                call_span,
+            ));
+            for a in args {
+                self.expr(a);
+            }
+            return None;
+        }
+        let cond = self.expr(&args[0])?;
+        if cond.ty != Type::Bool {
+            self.error(Diagnostic::error(
+                format!("`assert` needs a `Bool` condition, found `{}`", cond.ty),
+                cond.span,
+            ));
+            return None;
+        }
+        let message = match args.get(1) {
+            None => "assertion failed".to_string(),
+            Some(ast::Expr {
+                kind: ast::ExprKind::Str(text),
+                ..
+            }) => format!("assertion failed: {text}"),
+            Some(other) => {
+                self.error(Diagnostic::error(
+                    "the message of `assert` must be a string literal",
+                    other.span,
+                ));
+                return None;
+            }
+        };
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Assert { cond, message },
+            span: stmt_span,
         })
     }
 

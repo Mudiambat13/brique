@@ -335,6 +335,10 @@ when the left decides the result. Precedence is in `grammar.ebnf`.
 * `return;` / `return expr;` — see Functions.
 * `print(expr);` — writes the value and a newline. Takes exactly one argument
   of any type except `Unit`. `print` is a statement, not a value.
+* `assert(cond);` / `assert(cond, "message");` — `cond` must be `Bool`. When it is
+  false the program stops with the run-time error `assertion failed` (or
+  `assertion failed: message`), reported with the line of the `assert`. The
+  message must be a string literal. `assert` is a statement, not a value.
 * `push(xs, v);` — see Lists and tuples.
 * An expression followed by `;` is allowed; its value is discarded.
 

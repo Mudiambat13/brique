@@ -59,6 +59,8 @@ pub enum RuntimeErrorKind {
     InvalidConversion,
     /// Execution reached code the compiler marked unreachable.
     Trap,
+    /// `assert(..)` was given `false`.
+    AssertionFailed,
     /// Operand of the wrong type. Unreachable for programs produced by the
     /// compiler; possible for hand-crafted bytecode.
     TypeMismatch,
@@ -793,6 +795,13 @@ impl Frame<'_> {
                 Op::Return => {
                     let v = self.pop(at)?;
                     return Ok(Exit::Return(v));
+                }
+                Op::AssertFail(i) => {
+                    let msg = match module.constants.get(i as usize) {
+                        Some(Const::Str(s)) => s.clone(),
+                        _ => "assertion failed".to_string(),
+                    };
+                    return Err(self.fail(at, RuntimeErrorKind::AssertionFailed, msg));
                 }
                 Op::Trap => {
                     return Err(self.fail(

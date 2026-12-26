@@ -1,0 +1,5 @@
+fn check(n: Int) {
+    assert(n > 0, "positive");
+}
+check(5);
+print("fine");
