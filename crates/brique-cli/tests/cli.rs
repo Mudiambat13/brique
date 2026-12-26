@@ -782,3 +782,32 @@ fn test_command_discovers_test_functions() {
     assert!(out.contains("2 passed, 1 failed"), "{out}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn repl_reads_a_script_from_stdin() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = brique()
+        .arg("repl")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            b"let n = 6;\nfn double(x: Int) -> Int {\n    return x * 2;\n}\ndouble(n)\nlet bad: Int = true;\nprint(\"still alive\");\n:source\n:quit\nprint(\"never\");\n",
+        )
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = stdout(&out);
+    assert!(text.contains("12\n"), "{text}");
+    assert!(text.contains("error:"), "{text}");
+    assert!(text.contains("still alive\n"), "{text}");
+    assert!(text.contains("let n = 6;"), "{text}");
+    assert!(!text.contains("never"), "{text}");
+}

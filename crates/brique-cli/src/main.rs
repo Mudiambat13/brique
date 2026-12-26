@@ -10,6 +10,7 @@
 //! * 6 program outside what the native backend supports (`run --native`)
 
 mod manifest;
+mod repl;
 mod testrun;
 
 use std::io::{BufWriter, Write};
@@ -48,6 +49,7 @@ COMMANDS:
                                    when it runs without error and matches NAME.expected if that
                                    file exists; `// error: TEXT` / `// runtime-error: TEXT` as
                                    the first line expect that failure instead
+    repl                           Interactive session (statements, declarations, expressions)
     init [dir]                     Create brique.toml and src/main.bq
     compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
                                    Without a file, `run`, `check` and `compile` use the
@@ -94,6 +96,10 @@ fn dispatch(args: &[String]) -> u8 {
         "compile" => cmd_compile(rest),
         "fmt" => cmd_fmt(rest),
         "test" => cmd_test(rest),
+        "repl" => match rest {
+            [] => repl::run_repl(),
+            _ => usage_error("`brique repl` takes no arguments"),
+        },
         "version" | "--version" | "-V" => {
             println!("brique {}", env!("CARGO_PKG_VERSION"));
             EXIT_OK

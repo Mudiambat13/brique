@@ -45,6 +45,7 @@ dependencies = [
  "brique-compiler",
  "brique-diagnostics",
  "brique-formatter",
+ "brique-lexer",
  "brique-native",
  "brique-vm",
 ]
