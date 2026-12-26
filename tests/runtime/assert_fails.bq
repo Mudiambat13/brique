@@ -1,0 +1,6 @@
+// runtime-error: assertion failed
+let x = 2;
+assert(x == 2);
+print("ok");
+assert(x == 3);
+print("unreachable");

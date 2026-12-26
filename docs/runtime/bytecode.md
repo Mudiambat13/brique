@@ -1,4 +1,4 @@
-# Bytecode and VM (format version 8)
+# Bytecode and VM (format version 9)
 
 ## `.bbc` container
 
@@ -72,6 +72,7 @@ remaining input are rejected.
 | INC_LOCAL | A0 | u32 slot, i32 delta | (adds `delta` to an Int local, checked) |
 | ADD_IMM / SUB_IMM / MUL_IMM | A1 / A2 / A3 | i64 | int → int |
 | DIV_IMM / REM_IMM | A4 / A5 | i64 (never 0) | int → int |
+| ASSERT_FAIL | AA | u32 const | (raises the run-time error `AssertionFailed` with the string constant as message; emitted after `JUMP_IF_TRUE ok` by `assert`) |
 | JUMP_IF_NOT_LT / LE / GT / GE | A6 / A7 / A8 / A9 | u32 target | a b → (jumps if the comparison is false) |
 
 Opcodes A0–A9 are *fused* instructions produced only by the optimizer
@@ -84,8 +85,8 @@ and line numbers. Fusions, applied only when no jump lands inside the sequence:
 comparisons, `NEG` and `NOT` (never an operation that would fail at run time).
 Because the step limit counts
 executed instructions, optimized code uses fewer steps than unoptimized code.
-The VM predecodes each function once into an instruction array. Version 7 files
-are no longer readable.
+The VM predecodes each function once into an instruction array. Version 7 and 8
+files are no longer readable (version 9 added `ASSERT_FAIL`).
 
 Enums have a table like structs (name, and variants with payload sizes), placed
 between the struct table and the function table. Payload values are read with

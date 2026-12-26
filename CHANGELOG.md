@@ -7,11 +7,15 @@ release may change the language.
 ## [Unreleased]
 
 ### Added
+- `assert(cond)` and `assert(cond, "message")` statements, in the VM and the
+  native backend (new instruction `ASSERT_FAIL`, bytecode format version 9, so
+  `.bbc` files of version 8 are rejected; new error kind `AssertionFailed`).
+  Fixtures under `tests/`.
 - `brique test [files or dirs]`: runs `.bq` programs as tests with the
   repository's fixture conventions (`NAME.expected`, `// error:`,
-  `// runtime-error:`). There is no `assert` in the language yet, so a test
-  fails by a run-time error or a differing output; `test_*` function discovery
-  is not done.
+  `// runtime-error:`). A test
+  fails by a run-time error or a differing output (`assert` now makes that
+  easy); `test_*` function discovery is not done.
 - `brique fmt [--check] [files or dirs]` and the `brique-formatter` crate. The
   formatter only changes whitespace and comment placement: tokens are copied
   from the source, line breaks chosen by the author are kept (at most one blank

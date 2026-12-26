@@ -127,7 +127,7 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
     while pc < f.code.len() {
         let op = Op::decode(&f.code, pc).map_err(|e| (Some(pc), e.to_string()))?;
         match op {
-            Op::PushString(i) => match module.constants.get(i as usize) {
+            Op::PushString(i) | Op::AssertFail(i) => match module.constants.get(i as usize) {
                 Some(Const::Str(_)) => {}
                 None => return Err((Some(pc), format!("constant index {i} out of range"))),
             },

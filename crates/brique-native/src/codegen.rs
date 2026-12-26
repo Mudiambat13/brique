@@ -75,6 +75,7 @@ struct Helpers {
     print_str: FuncRef,
     fail: FuncRef,
     fail_conv: FuncRef,
+    fail_assert: FuncRef,
     fmod: FuncRef,
     concat: FuncRef,
     str_eq: FuncRef,
@@ -123,6 +124,7 @@ pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
     jb.symbol("rt_print_str", ffi::rt_print_str as *const u8);
     jb.symbol("rt_fail", ffi::rt_fail as *const u8);
     jb.symbol("rt_fail_conv", ffi::rt_fail_conv as *const u8);
+    jb.symbol("rt_fail_assert", ffi::rt_fail_assert as *const u8);
     jb.symbol("rt_fmod", ffi::rt_fmod as *const u8);
     jb.symbol("rt_concat", ffi::rt_concat as *const u8);
     jb.symbol("rt_str_eq", ffi::rt_str_eq as *const u8);
@@ -284,6 +286,7 @@ fn declare_helpers(
         print_str: import("rt_print_str", &[ptr, i], None)?,
         fail: import("rt_fail", &[ptr, i, i, i], None)?,
         fail_conv: import("rt_fail_conv", &[ptr, f, i, i], None)?,
+        fail_assert: import("rt_fail_assert", &[ptr, i, i, i], None)?,
         fmod: import("rt_fmod", &[f, f], Some(f))?,
         concat: import("rt_concat", &[ptr, i, i, i, i], Some(i))?,
         str_eq: import("rt_str_eq", &[ptr, i, i], Some(i))?,
@@ -454,6 +457,32 @@ impl Gen<'_, '_> {
             }
             StmtKind::Block(list) => self.stmts(list)?,
             StmtKind::Print(e) => self.print(e, line)?,
+            StmtKind::Assert { cond, message } => {
+                let c = self.value(cond)?;
+                let idx = match self.sh.strings.iter().position(|s| s == message) {
+                    Some(i) => i,
+                    None => {
+                        self.sh.strings.push(message.clone());
+                        self.sh.strings.len() - 1
+                    }
+                };
+                let bad = self.b.ins().bxor_imm_s(c, 1);
+                let cold = self.b.create_block();
+                let cont = self.b.create_block();
+                self.b.set_cold_block(cold);
+                self.b.ins().brif(bad, cold, &[], cont, &[]);
+                self.b.switch_to_block(cold);
+                let (mv, lv, fv) = (
+                    self.iconst(idx as i64),
+                    self.iconst(line as i64),
+                    self.iconst(i64::from(self.func)),
+                );
+                self.b
+                    .ins()
+                    .call(self.h.fail_assert, &[self.ctx, mv, lv, fv]);
+                self.zero_ret();
+                self.b.switch_to_block(cont);
+            }
             StmtKind::Expr(e) => {
                 self.expr(e)?;
             }

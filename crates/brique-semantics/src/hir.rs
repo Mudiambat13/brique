@@ -118,6 +118,12 @@ pub enum StmtKind {
     /// A nested scope; names are already resolved so it only groups statements.
     Block(Vec<Stmt>),
     Print(Expr),
+    /// `assert(cond)` / `assert(cond, "message")`: fails at run time when `cond`
+    /// is false. `message` is the full text of the error.
+    Assert {
+        cond: Expr,
+        message: String,
+    },
     /// An expression evaluated for its effects; its value is discarded.
     Expr(Expr),
     If {

@@ -205,6 +205,13 @@ fn overflow(what: &str) -> (RuntimeErrorKind, String) {
     )
 }
 
+pub extern "C" fn rt_fail_assert(ctx: *mut Ctx<'static>, message: i64, line: i64, func: i64) {
+    // SAFETY: see the module comment.
+    let ctx = unsafe { &mut *ctx };
+    let m = arena_get(ctx, message).cloned().unwrap_or_default();
+    ctx.record(RuntimeErrorKind::AssertionFailed, m, line, func);
+}
+
 pub extern "C" fn rt_fail_conv(ctx: *mut Ctx<'static>, v: f64, line: i64, func: i64) {
     // SAFETY: see the module comment.
     let ctx = unsafe { &mut *ctx };

@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! magic        4 bytes   "BQBC"
-//! version      u16 LE    FORMAT_VERSION (8 since fused instructions were added)
+//! version      u16 LE    FORMAT_VERSION (9 since `ASSERT_FAIL` was added; 8 added fused instructions)
 //! reserved     u16 LE    must be 0 (flags / target info, none defined yet)
 //! const_count  u32 LE
 //!   const*     tag u8 (1 = string) · len u32 · UTF-8 bytes
@@ -23,7 +23,7 @@ use std::fmt;
 use crate::{Const, EnumDef, Function, LineEntry, Module, StructDef, VariantDef};
 
 pub const MAGIC: [u8; 4] = *b"BQBC";
-pub const FORMAT_VERSION: u16 = 8;
+pub const FORMAT_VERSION: u16 = 9;
 
 const TAG_STR: u8 = 1;
 
