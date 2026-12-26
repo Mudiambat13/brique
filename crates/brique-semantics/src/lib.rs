@@ -3532,6 +3532,118 @@ impl Checker {
         }))
     }
 
+    /// Math functions. Same conventions as [`Self::string_lib`]; `min` and
+    /// `max` with two arguments are math, with one argument they are list
+    /// functions.
+    fn math_lib(
+        &mut self,
+        name: &str,
+        checked: &mut Vec<Option<hir::Expr>>,
+        user_defined: bool,
+        span: Span,
+    ) -> Option<Option<hir::Expr>> {
+        use brique_types::MathFn as F;
+        if user_defined
+            || !matches!(
+                name,
+                "abs"
+                    | "sqrt"
+                    | "pow"
+                    | "floor"
+                    | "ceil"
+                    | "round"
+                    | "min"
+                    | "max"
+                    | "sin"
+                    | "cos"
+                    | "tan"
+                    | "ln"
+                    | "exp"
+            )
+            || (matches!(name, "min" | "max") && checked.len() == 1)
+        {
+            return None;
+        }
+        let arity = if matches!(name, "pow" | "min" | "max") {
+            2
+        } else {
+            1
+        };
+        if checked.len() != arity {
+            self.error(Diagnostic::error(
+                format!(
+                    "`{name}` takes {arity} argument{}, but {} {} supplied",
+                    if arity == 1 { "" } else { "s" },
+                    checked.len(),
+                    if checked.len() == 1 { "was" } else { "were" }
+                ),
+                span,
+            ));
+            return Some(None);
+        }
+        let mut args = Vec::with_capacity(arity);
+        for a in checked.drain(..) {
+            let Some(a) = a else {
+                return Some(None);
+            };
+            args.push(a);
+        }
+        let first = args[0].ty.clone();
+        let numeric_overload = matches!(name, "abs" | "min" | "max");
+        if numeric_overload {
+            if !matches!(first, Type::Int | Type::Float) {
+                self.error(Diagnostic::error(
+                    format!("`{name}` expects an Int or Float, found `{first}`"),
+                    args[0].span,
+                ));
+                return Some(None);
+            }
+        } else if first != Type::Float {
+            let mut d = Diagnostic::error(
+                format!("mismatched types: `{name}` expects `Float`, found `{first}`"),
+                args[0].span,
+            );
+            if first == Type::Int {
+                d = d.with_note("convert with `to_float(..)`");
+            }
+            self.error(d);
+            return Some(None);
+        }
+        for a in &args[1..] {
+            if a.ty != first {
+                self.error(Diagnostic::error(
+                    format!("mismatched types: expected `{first}`, found `{}`", a.ty),
+                    a.span,
+                ));
+                return Some(None);
+            }
+        }
+        let is_int = first == Type::Int;
+        let f = match (name, is_int) {
+            ("abs", true) => F::AbsInt,
+            ("abs", false) => F::AbsFloat,
+            ("min", true) => F::MinInt,
+            ("min", false) => F::MinFloat,
+            ("max", true) => F::MaxInt,
+            ("max", false) => F::MaxFloat,
+            ("sqrt", _) => F::Sqrt,
+            ("pow", _) => F::Pow,
+            ("floor", _) => F::Floor,
+            ("ceil", _) => F::Ceil,
+            ("round", _) => F::Round,
+            ("sin", _) => F::Sin,
+            ("cos", _) => F::Cos,
+            ("tan", _) => F::Tan,
+            ("ln", _) => F::Ln,
+            _ => F::Exp,
+        };
+        Some(Some(hir::Expr {
+            kind: hir::ExprKind::MathCall { f, args },
+            ty: first,
+            span,
+        }))
+    }
+
     /// Library functions on lists. Same conventions as [`Self::string_lib`]:
     /// `None` = not a list library call, `Some(None)` = reported error. A
     /// function defined by the user with the same name always wins.
@@ -3544,6 +3656,7 @@ impl Checker {
     ) -> Option<Option<hir::Expr>> {
         use brique_types::ListFn as F;
         if user_defined
+            || (matches!(name, "min" | "max") && checked.len() == 2)
             || !matches!(
                 name,
                 "sort" | "reverse" | "sum" | "min" | "max" | "range" | "slice"
@@ -3686,6 +3799,9 @@ impl Checker {
             return r;
         }
         if let Some(r) = self.list_lib(&callee.name, &mut checked, sig.is_some(), span) {
+            return r;
+        }
+        if let Some(r) = self.math_lib(&callee.name, &mut checked, sig.is_some(), span) {
             return r;
         }
         match callee.name.as_str() {

@@ -75,6 +75,18 @@ Lists are values, so `sort`, `reverse` and `slice` return new lists and leave
 their argument unchanged. As with the string library, a function you define
 with one of these names takes precedence.
 
+### Math library
+
+| Function | Types | Notes |
+|---|---|---|
+| `abs(x)` | Int → Int, Float → Float | `abs` of the smallest Int is a runtime error |
+| `min(a, b)`, `max(a, b)` | both Int or both Float | with one list argument they are the list functions |
+| `sqrt`, `floor`, `ceil`, `round`, `sin`, `cos`, `tan`, `ln`, `exp` | Float → Float | `round` rounds halves away from zero; `sqrt` of a negative is NaN |
+| `pow(x, y)` | Float, Float → Float | |
+
+There is no implicit Int/Float conversion: `sqrt(4)` is a type error. A user
+function with one of these names takes precedence.
+
 ### Maps and sets
 
 Keys (and set elements) must be `Int`, `String` or `Bool`. Both collections are

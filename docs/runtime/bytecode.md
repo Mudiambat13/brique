@@ -1,4 +1,4 @@
-# Bytecode and VM (format version 11)
+# Bytecode and VM (format version 12)
 
 ## `.bbc` container
 
@@ -72,6 +72,7 @@ remaining input are rejected.
 | INC_LOCAL | A0 | u32 slot, i32 delta | (adds `delta` to an Int local, checked) |
 | ADD_IMM / SUB_IMM / MUL_IMM | A1 / A2 / A3 | i64 | int → int |
 | DIV_IMM / REM_IMM | A4 / A5 | i64 (never 0) | int → int |
+| MATH | AD | u8 function | like STR for math: AbsInt 0, AbsFloat 1, Sqrt 2, Pow 3, Floor 4, Ceil 5, Round 6, MinInt 7, MaxInt 8, MinFloat 9, MaxFloat 10, Sin 11, Cos 12, Tan 13, Ln 14, Exp 15 |
 | LIST | AC | u8 function | like STR for lists: Sort 0, Reverse 1, SumInt 2, SumFloat 3, MinInt 4, MaxInt 5, MinFloat 6, MaxFloat 7, Range 8, Slice 9 |
 | STR | AB | u8 function | pops the function's arguments (first one deepest), pushes the result: Len 0, Contains 1, StartsWith 2, EndsWith 3, Find 4, Substr 5, ToUpper 6, ToLower 7, Trim 8, Replace 9, Split 10, Join 11, IntToStr 12, FloatToStr 13, BoolToStr 14, ParseInt 15, IsInt 16 |
 | ASSERT_FAIL | AA | u32 const | (raises the run-time error `AssertionFailed` with the string constant as message; emitted after `JUMP_IF_TRUE ok` by `assert`) |
@@ -88,7 +89,7 @@ comparisons, `NEG` and `NOT` (never an operation that would fail at run time).
 Because the step limit counts
 executed instructions, optimized code uses fewer steps than unoptimized code.
 The VM predecodes each function once into an instruction array. Versions 7 to 10
-files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`).
+files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`).
 
 Enums have a table like structs (name, and variants with payload sizes), placed
 between the struct table and the function table. Payload values are read with

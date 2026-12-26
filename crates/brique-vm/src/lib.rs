@@ -17,7 +17,7 @@ use std::io::Write;
 use std::rc::Rc;
 
 use brique_bytecode::{
-    Const, EnumDef, Function, ListFn, Module, Op, StrFn, StructDef, VerifiedModule,
+    Const, EnumDef, Function, ListFn, MathFn, Module, Op, StrFn, StructDef, VerifiedModule,
 };
 
 /// Resource limits applied to every run.
@@ -800,6 +800,7 @@ impl Frame<'_> {
                 }
                 Op::Str(f) => self.str_call(f, at, limits)?,
                 Op::ListFn(f) => self.list_call(f, at, limits)?,
+                Op::Math(f) => self.math_call(f, at)?,
                 Op::AssertFail(i) => {
                     let msg = match module.constants.get(i as usize) {
                         Some(Const::Str(s)) => s.clone(),
@@ -1183,6 +1184,65 @@ impl Frame<'_> {
             Value::List(rc) => Ok(Rc::try_unwrap(rc).unwrap_or_else(|rc| (*rc).clone())),
             _ => Err(self.mismatch(at, "expected a List operand")),
         }
+    }
+
+    /// The math functions (`MATH` instruction).
+    fn math_call(&mut self, f: MathFn, at: usize) -> Result<(), RuntimeError> {
+        use std::cmp::Ordering;
+        match f {
+            MathFn::AbsInt => {
+                let n = self.pop_int(at)?;
+                let r = n.checked_abs().ok_or_else(|| {
+                    self.fail(
+                        at,
+                        RuntimeErrorKind::IntegerOverflow,
+                        "integer overflow in negation",
+                    )
+                })?;
+                self.stack.push(Value::Int(r));
+            }
+            MathFn::MinInt | MathFn::MaxInt => {
+                let b = self.pop_int(at)?;
+                let a = self.pop_int(at)?;
+                self.stack.push(Value::Int(if f == MathFn::MinInt {
+                    a.min(b)
+                } else {
+                    a.max(b)
+                }));
+            }
+            MathFn::MinFloat | MathFn::MaxFloat => {
+                let b = self.pop_float(at)?;
+                let a = self.pop_float(at)?;
+                let pick_a = match a.total_cmp(&b) {
+                    Ordering::Less => f == MathFn::MinFloat,
+                    Ordering::Greater => f == MathFn::MaxFloat,
+                    Ordering::Equal => true,
+                };
+                self.stack.push(Value::Float(if pick_a { a } else { b }));
+            }
+            MathFn::Pow => {
+                let b = self.pop_float(at)?;
+                let a = self.pop_float(at)?;
+                self.stack.push(Value::Float(a.powf(b)));
+            }
+            _ => {
+                let x = self.pop_float(at)?;
+                let r = match f {
+                    MathFn::AbsFloat => x.abs(),
+                    MathFn::Sqrt => x.sqrt(),
+                    MathFn::Floor => x.floor(),
+                    MathFn::Ceil => x.ceil(),
+                    MathFn::Round => x.round(),
+                    MathFn::Sin => x.sin(),
+                    MathFn::Cos => x.cos(),
+                    MathFn::Tan => x.tan(),
+                    MathFn::Ln => x.ln(),
+                    _ => x.exp(),
+                };
+                self.stack.push(Value::Float(r));
+            }
+        }
+        Ok(())
     }
 
     /// The list library functions (`LIST` instruction).

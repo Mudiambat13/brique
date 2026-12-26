@@ -84,6 +84,7 @@ pub mod opcode {
     pub const ASSERT_FAIL: u8 = 0xAA;
     pub const STR: u8 = 0xAB;
     pub const LIST_FN: u8 = 0xAC;
+    pub const MATH: u8 = 0xAD;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -236,6 +237,8 @@ pub enum Op {
     Str(brique_types::StrFn),
     /// A list library function; same stack convention as `Str`.
     ListFn(brique_types::ListFn),
+    /// A math function; same stack convention as `Str`.
+    Math(brique_types::MathFn),
     Halt,
 }
 
@@ -246,6 +249,7 @@ pub enum DecodeOpError {
     BadBool(u8),
     BadStrFn(u8),
     BadListFn(u8),
+    BadMathFn(u8),
 }
 
 impl fmt::Display for DecodeOpError {
@@ -256,6 +260,7 @@ impl fmt::Display for DecodeOpError {
             DecodeOpError::BadBool(b) => write!(f, "invalid boolean operand {b}"),
             DecodeOpError::BadStrFn(b) => write!(f, "invalid string function code {b}"),
             DecodeOpError::BadListFn(b) => write!(f, "invalid list function code {b}"),
+            DecodeOpError::BadMathFn(b) => write!(f, "invalid math function code {b}"),
         }
     }
 }
@@ -306,7 +311,7 @@ impl Op {
             | Op::SetAdd(_)
             | Op::Remove(_)
             | Op::Call(_) => 5,
-            Op::MakeTuple(_) | Op::TupleGet(_) | Op::Str(_) | Op::ListFn(_) => 2,
+            Op::MakeTuple(_) | Op::TupleGet(_) | Op::Str(_) | Op::ListFn(_) | Op::Math(_) => 2,
             Op::MakeStruct(..) | Op::FieldSet(..) => 6,
             Op::MakeVariant(..) => 7,
             Op::IsVariant(_) => 2,
@@ -357,6 +362,10 @@ impl Op {
             }
             Op::ListFn(f) => {
                 out.push(LIST_FN);
+                out.push(f.code());
+            }
+            Op::Math(f) => {
+                out.push(MATH);
                 out.push(f.code());
             }
             Op::TupleGet(n) => {
@@ -477,6 +486,10 @@ impl Op {
             LIST_PUSH => Op::ListPush(u32_at(code, pc + 1)?),
             LIST_SET => Op::ListSet(u32_at(code, pc + 1)?),
             MAKE_TUPLE => Op::MakeTuple(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
+            MATH => {
+                let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
+                Op::Math(brique_types::MathFn::from_code(c).ok_or(DecodeOpError::BadMathFn(c))?)
+            }
             LIST_FN => {
                 let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
                 Op::ListFn(brique_types::ListFn::from_code(c).ok_or(DecodeOpError::BadListFn(c))?)
@@ -594,6 +607,7 @@ impl Op {
             Op::MakeTuple(n) | Op::MakeStruct(_, n) => (*n as u32, 1),
             Op::Str(f) => (f.arity(), 1),
             Op::ListFn(f) => (f.arity(), 1),
+            Op::Math(f) => (f.arity(), 1),
             Op::FieldSet(..) => (1, 0),
             Op::MakeVariant(_, _, n) => (*n as u32, 1),
             Op::IsVariant(_) => (1, 1),
@@ -710,6 +724,8 @@ mod tests {
             Op::MakeTuple(255),
             Op::Str(brique_types::StrFn::Len),
             Op::ListFn(brique_types::ListFn::Sort),
+            Op::Math(brique_types::MathFn::Pow),
+            Op::Math(brique_types::MathFn::Exp),
             Op::ListFn(brique_types::ListFn::Slice),
             Op::Str(brique_types::StrFn::Replace),
             Op::Str(brique_types::StrFn::IsInt),
