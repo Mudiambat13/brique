@@ -1,0 +1,57 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "BRIQUE",
+  "scopeName": "source.brique",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#builtins" },
+    { "include": "#functions" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.documentation.brique", "match": "//[/!].*$" },
+        { "name": "comment.line.double-slash.brique", "match": "//.*$" },
+        { "name": "comment.block.brique", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.brique",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [{ "name": "constant.character.escape.brique", "match": "\\\\." }]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.float.brique", "match": "\\b\\d+\\.\\d+([eE][+-]?\\d+)?\\b|\\b\\d+[eE][+-]?\\d+\\b" },
+        { "name": "constant.numeric.integer.brique", "match": "\\b\\d+\\b" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.brique", "match": "\\b(if|else|while|for|in|loop|break|continue|return|match)\\b" },
+        { "name": "keyword.declaration.brique", "match": "\\b(let|var|fn|struct|enum|import|pub)\\b" },
+        { "name": "constant.language.boolean.brique", "match": "\\b(true|false)\\b" },
+        { "name": "invalid.illegal.reserved.brique", "match": "\\b(const|trait|impl|async|await)\\b" }
+      ]
+    },
+    "types": {
+      "name": "support.type.brique",
+      "match": "\\b(Int|Float|Bool|String|Unit|List|Map|Set)\\b"
+    },
+    "builtins": {
+      "name": "support.function.builtin.brique",
+      "match": "\\b(print|assert|to_float|to_int|len|push|contains|keys|values|insert|remove)(?=\\s*\\()"
+    },
+    "functions": {
+      "patterns": [
+        { "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "keyword.declaration.brique" }, "2": { "name": "entity.name.function.brique" } } },
+        { "match": "\\b(struct|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "keyword.declaration.brique" }, "2": { "name": "entity.name.type.brique" } } }
+      ]
+    }
+  }
+}

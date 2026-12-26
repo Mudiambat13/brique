@@ -1,0 +1,42 @@
+{
+  "name": "brique",
+  "displayName": "BRIQUE",
+  "description": "Syntax highlighting and language server support for the BRIQUE programming language (.bq)",
+  "version": "0.8.0",
+  "publisher": "brique",
+  "license": "MIT",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages"],
+  "activationEvents": ["onLanguage:brique"],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "brique",
+        "aliases": ["BRIQUE", "brique"],
+        "extensions": [".bq"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "brique",
+        "scopeName": "source.brique",
+        "path": "./syntaxes/brique.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "BRIQUE",
+      "properties": {
+        "brique.serverPath": {
+          "type": "string",
+          "default": "brique",
+          "description": "Path of the `brique` executable. The extension starts `brique lsp` for diagnostics."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}
