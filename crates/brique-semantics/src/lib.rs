@@ -3438,6 +3438,100 @@ impl Checker {
         Some(hir::Expr { kind, ty, span })
     }
 
+    /// Library functions on strings. `None` means "not a string library
+    /// call" (the ordinary rules apply); `Some(None)` is a call that was
+    /// reported as an error. The names added after 1.0-alpha (everything but
+    /// `len` and `contains`) can still be defined by the user; the user's
+    /// function then wins.
+    fn string_lib(
+        &mut self,
+        name: &str,
+        checked: &mut Vec<Option<hir::Expr>>,
+        user_defined: bool,
+        span: Span,
+    ) -> Option<Option<hir::Expr>> {
+        use brique_types::StrFn as F;
+        let first_ty = checked
+            .first()
+            .and_then(|e| e.as_ref())
+            .map(|e| e.ty.clone());
+        let s = Type::String;
+        let strs = Type::List(Box::new(Type::String));
+        let (f, params, ret): (F, Vec<Type>, Type) = match name {
+            "len" | "contains" if first_ty.as_ref() == Some(&Type::String) => {
+                if name == "len" {
+                    (F::Len, vec![s], Type::Int)
+                } else {
+                    (F::Contains, vec![s.clone(), s], Type::Bool)
+                }
+            }
+            _ if user_defined => return None,
+            "starts_with" => (F::StartsWith, vec![s.clone(), s], Type::Bool),
+            "ends_with" => (F::EndsWith, vec![s.clone(), s], Type::Bool),
+            "find" => (F::Find, vec![s.clone(), s], Type::Int),
+            "substr" => (F::Substr, vec![s, Type::Int, Type::Int], Type::String),
+            "to_upper" => (F::ToUpper, vec![s], Type::String),
+            "to_lower" => (F::ToLower, vec![s], Type::String),
+            "trim" => (F::Trim, vec![s], Type::String),
+            "replace" => (F::Replace, vec![s.clone(), s.clone(), s], Type::String),
+            "split" => (F::Split, vec![s.clone(), s], strs),
+            "join" => (F::Join, vec![strs, s], Type::String),
+            "parse_int" => (F::ParseInt, vec![s], Type::Int),
+            "is_int" => (F::IsInt, vec![s], Type::Bool),
+            "to_string" => match first_ty {
+                Some(Type::Int) => (F::IntToStr, vec![Type::Int], Type::String),
+                Some(Type::Float) => (F::FloatToStr, vec![Type::Float], Type::String),
+                Some(Type::Bool) => (F::BoolToStr, vec![Type::Bool], Type::String),
+                Some(other) => {
+                    self.error(Diagnostic::error(
+                        format!("mismatched types: `to_string` expects an Int, Float or Bool, found `{other}`"),
+                        span,
+                    ));
+                    return Some(None);
+                }
+                None if checked.len() == 1 => return Some(None),
+                None => (F::IntToStr, vec![Type::Int], Type::String),
+            },
+            _ => return None,
+        };
+        if checked.len() != params.len() {
+            self.error(Diagnostic::error(
+                format!(
+                    "`{name}` takes {} argument{}, but {} {} supplied",
+                    params.len(),
+                    if params.len() == 1 { "" } else { "s" },
+                    checked.len(),
+                    if checked.len() == 1 { "was" } else { "were" }
+                ),
+                span,
+            ));
+            return Some(None);
+        }
+        let mut args = Vec::with_capacity(params.len());
+        for (i, (arg, want)) in checked.drain(..).zip(&params).enumerate() {
+            let Some(arg) = arg else {
+                return Some(None);
+            };
+            if arg.ty != *want {
+                self.error(Diagnostic::error(
+                    format!(
+                        "mismatched types: argument {} of `{name}` expects `{want}`, found `{}`",
+                        i + 1,
+                        arg.ty
+                    ),
+                    arg.span,
+                ));
+                return Some(None);
+            }
+            args.push(arg);
+        }
+        Some(Some(hir::Expr {
+            kind: hir::ExprKind::StrCall { f, args },
+            ty: ret,
+            span,
+        }))
+    }
+
     fn call_expr(
         &mut self,
         callee: &ast::Ident,
@@ -3448,9 +3542,19 @@ impl Checker {
         let fkey = self.resolve_item(&callee.name, callee.span);
         let sig = self.fns.get(&fkey).cloned();
         let mut checked = Vec::with_capacity(args.len());
+        let join_list = Type::List(Box::new(Type::String));
         for (i, a) in args.iter().enumerate() {
-            let expected = sig.as_ref().filter(|s| s.ok).and_then(|s| s.params.get(i));
+            let expected = sig
+                .as_ref()
+                .filter(|s| s.ok)
+                .and_then(|s| s.params.get(i))
+                .or_else(|| {
+                    (sig.is_none() && i == 0 && callee.name == "join").then_some(&join_list)
+                });
             checked.push(self.expr_with(a, expected));
+        }
+        if let Some(r) = self.string_lib(&callee.name, &mut checked, sig.is_some(), span) {
+            return r;
         }
         match callee.name.as_str() {
             "print" => {

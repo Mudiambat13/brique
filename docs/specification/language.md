@@ -345,7 +345,33 @@ when the left decides the result. Precedence is in `grammar.ebnf`.
 ## Strings
 
 Escapes: `\n \t \r \0 \\ \"`. A string literal cannot span lines. In 0.3.0 `{`
-and `}` are ordinary characters (no interpolation).
+and `}` are ordinary characters (no interpolation). `+` concatenates and `==`/`!=`
+compare by content.
+
+### String library
+
+All of these work on characters (Unicode scalar values), not bytes. Strings are
+immutable; every function returns a new value.
+
+| Call | Result |
+|---|---|
+| `len(s)` | number of characters (`Int`) |
+| `contains(s, part)` | `Bool` |
+| `starts_with(s, p)`, `ends_with(s, p)` | `Bool` |
+| `find(s, part)` | character index of the first match, `-1` if none (`0` for an empty `part`) |
+| `substr(s, start, count)` | `count` characters from `start`; a range outside the string is the run-time error `substring of N characters at S is out of bounds for a string of L characters` |
+| `to_upper(s)`, `to_lower(s)`, `trim(s)` | `String` (`trim` removes Unicode whitespace at both ends) |
+| `replace(s, from, to)` | every non-overlapping `from`, left to right; an empty `from` leaves `s` unchanged |
+| `split(s, sep)` | `List<String>`; an empty `sep` splits into characters; consecutive separators give empty strings |
+| `join(parts, sep)` | `String` from a `List<String>` |
+| `to_string(x)` | text of an `Int`, `Float` (printed like `print`) or `Bool` |
+| `parse_int(s)` | `Int`; the run-time error `cannot parse "..." as Int` unless `s` is an optionally signed decimal number that fits |
+| `is_int(s)` | `Bool`: whether `parse_int(s)` would succeed |
+
+`len` and `contains` are built in like their list versions. The other names are
+ordinary library names: a function you define with the same name takes
+precedence, so existing programs keep working. Results longer than the string
+limit fail with the usual `string exceeds the limit` error.
 
 ## Limits
 

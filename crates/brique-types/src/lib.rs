@@ -104,6 +104,99 @@ impl fmt::Display for Type {
     }
 }
 
+/// Library functions on strings. They are one family in the bytecode: a single
+/// instruction `STR <code>` takes the arguments from the stack and pushes the
+/// result. Characters are Unicode scalar values (`char`s), not bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StrFn {
+    /// `len(String) -> Int`
+    Len = 0,
+    /// `contains(String, String) -> Bool`
+    Contains = 1,
+    /// `starts_with(String, String) -> Bool`
+    StartsWith = 2,
+    /// `ends_with(String, String) -> Bool`
+    EndsWith = 3,
+    /// `find(String, String) -> Int`: character index of the first match or -1
+    Find = 4,
+    /// `substr(String, Int, Int) -> String`: start and character count
+    Substr = 5,
+    /// `to_upper(String) -> String`
+    ToUpper = 6,
+    /// `to_lower(String) -> String`
+    ToLower = 7,
+    /// `trim(String) -> String`
+    Trim = 8,
+    /// `replace(String, String, String) -> String`
+    Replace = 9,
+    /// `split(String, String) -> List<String>`
+    Split = 10,
+    /// `join(List<String>, String) -> String`
+    Join = 11,
+    /// `to_string(Int) -> String`
+    IntToStr = 12,
+    /// `to_string(Float) -> String`
+    FloatToStr = 13,
+    /// `to_string(Bool) -> String`
+    BoolToStr = 14,
+    /// `parse_int(String) -> Int`
+    ParseInt = 15,
+    /// `is_int(String) -> Bool`
+    IsInt = 16,
+}
+
+impl StrFn {
+    pub const ALL: [StrFn; 17] = [
+        StrFn::Len,
+        StrFn::Contains,
+        StrFn::StartsWith,
+        StrFn::EndsWith,
+        StrFn::Find,
+        StrFn::Substr,
+        StrFn::ToUpper,
+        StrFn::ToLower,
+        StrFn::Trim,
+        StrFn::Replace,
+        StrFn::Split,
+        StrFn::Join,
+        StrFn::IntToStr,
+        StrFn::FloatToStr,
+        StrFn::BoolToStr,
+        StrFn::ParseInt,
+        StrFn::IsInt,
+    ];
+
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_code(code: u8) -> Option<StrFn> {
+        StrFn::ALL.get(usize::from(code)).copied()
+    }
+
+    /// Number of operands taken from the stack.
+    pub fn arity(self) -> u32 {
+        match self {
+            StrFn::Len
+            | StrFn::ToUpper
+            | StrFn::ToLower
+            | StrFn::Trim
+            | StrFn::IntToStr
+            | StrFn::FloatToStr
+            | StrFn::BoolToStr
+            | StrFn::ParseInt
+            | StrFn::IsInt => 1,
+            StrFn::Contains
+            | StrFn::StartsWith
+            | StrFn::EndsWith
+            | StrFn::Find
+            | StrFn::Split
+            | StrFn::Join => 2,
+            StrFn::Substr | StrFn::Replace => 3,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,5 +233,15 @@ mod tests {
         assert!(Type::is_planned("Float32"));
         assert_eq!(Type::from_name("Float64"), Some(Type::Float));
         assert!(!Type::is_planned("Banana"));
+    }
+
+    #[test]
+    fn str_fn_codes_round_trip() {
+        for (i, f) in StrFn::ALL.iter().enumerate() {
+            assert_eq!(usize::from(f.code()), i);
+            assert_eq!(StrFn::from_code(f.code()), Some(*f));
+            assert!((1..=3).contains(&f.arity()));
+        }
+        assert_eq!(StrFn::from_code(17), None);
     }
 }

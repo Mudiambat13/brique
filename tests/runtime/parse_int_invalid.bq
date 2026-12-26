@@ -1,0 +1,2 @@
+// runtime-error: cannot parse "12x" as Int
+print(parse_int("12x"));

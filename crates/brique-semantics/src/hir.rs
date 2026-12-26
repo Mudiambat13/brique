@@ -209,6 +209,11 @@ pub enum ExprKind {
     },
     /// Built-in `len(..)` on a list, map or set.
     Len(Box<Expr>),
+    /// A string library function (`trim(s)`, `split(s, ",")`, ...).
+    StrCall {
+        f: brique_types::StrFn,
+        args: Vec<Expr>,
+    },
     Call {
         /// Index in the module's function table.
         func: u32,

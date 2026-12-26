@@ -36,6 +36,9 @@ dependencies = [
 [[package]]
 name = "brique-bytecode"
 version = "0.8.0"
+dependencies = [
+ "brique-types",
+]
 
 [[package]]
 name = "brique-cli"
