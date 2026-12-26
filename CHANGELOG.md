@@ -14,8 +14,11 @@ release may change the language.
 - `brique test [files or dirs]`: runs `.bq` programs as tests with the
   repository's fixture conventions (`NAME.expected`, `// error:`,
   `// runtime-error:`). A test
-  fails by a run-time error or a differing output (`assert` now makes that
-  easy); `test_*` function discovery is not done.
+  fails by a run-time error or a differing output. A file that declares
+  `fn test_NAME()` functions (no parameters, no return type) is run once per
+  function, with a call to it appended; top-level statements of such a file run
+  before every test, so test files should only hold declarations. Tests in
+  imported modules are not discovered.
 - `brique fmt [--check] [files or dirs]` and the `brique-formatter` crate. The
   formatter only changes whitespace and comment placement: tokens are copied
   from the source, line breaks chosen by the author are kept (at most one blank

@@ -525,21 +525,22 @@ fn cmd_test(args: &[String]) -> u8 {
         eprintln!("error: no .bq test files found");
         return EXIT_USAGE;
     }
-    let mut failed = 0usize;
+    let (mut passed, mut failed) = (0usize, 0usize);
     for f in &files {
-        match testrun::run_test(f) {
-            testrun::Outcome::Pass => println!("ok    {}", f.display()),
-            testrun::Outcome::Fail(why) => {
-                failed += 1;
-                println!(
-                    "FAIL  {}\n      {}",
-                    f.display(),
-                    why.replace('\n', "\n      ")
-                );
+        for (name, outcome) in testrun::run_file(f) {
+            match outcome {
+                testrun::Outcome::Pass => {
+                    passed += 1;
+                    println!("ok    {name}");
+                }
+                testrun::Outcome::Fail(why) => {
+                    failed += 1;
+                    println!("FAIL  {name}\n      {}", why.replace('\n', "\n      "));
+                }
             }
         }
     }
-    println!("\n{} passed, {} failed", files.len() - failed, failed);
+    println!("\n{passed} passed, {failed} failed");
     if failed == 0 {
         EXIT_OK
     } else {

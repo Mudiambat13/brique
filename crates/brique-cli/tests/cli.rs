@@ -755,3 +755,30 @@ fn test_command_runs_files_with_the_fixture_conventions() {
     assert!(out.contains("3 passed, 2 failed"), "{out}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_command_discovers_test_functions() {
+    let dir = std::env::temp_dir().join(format!("brique-testfn-cli-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("math.bq"),
+        "fn add(a: Int, b: Int) -> Int {\n    return a + b;\n}\n\nfn test_add() {\n    assert(add(2, 3) == 5);\n}\n\nfn test_add_negative() {\n    assert(add(2, -3) == -1, \"negative\");\n}\n\nfn test_broken() {\n    assert(add(1, 1) == 3, \"one plus one\");\n}\n\nfn helper(n: Int) {\n    assert(n > 0);\n}\n",
+    )
+    .unwrap();
+    let r = brique().arg("test").arg(&dir).output().unwrap();
+    let out = stdout(&r);
+    assert_eq!(r.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains("ok    ") && out.contains("math.bq::test_add\n"),
+        "{out}"
+    );
+    assert!(out.contains("math.bq::test_add_negative"), "{out}");
+    assert!(
+        out.contains("FAIL  ") && out.contains("math.bq::test_broken"),
+        "{out}"
+    );
+    assert!(out.contains("assertion failed: one plus one"), "{out}");
+    assert!(!out.contains("helper"), "{out}");
+    assert!(out.contains("2 passed, 1 failed"), "{out}");
+    let _ = fs::remove_dir_all(&dir);
+}

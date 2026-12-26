@@ -4,12 +4,16 @@
 //! fixtures use):
 //! * first line `// error: TEXT`: compiling must fail with a message containing TEXT;
 //! * first line `// runtime-error: TEXT`: running must fail with a message containing TEXT;
+//! * otherwise, if the file declares `fn test_NAME()` functions (no parameters,
+//!   no return value), each one is a test: the file is run with a call to that
+//!   function appended, and it passes when that run ends without error. Top-level
+//!   statements of the file run before every test, so keep them out of test files;
 //! * otherwise the program must run without error, and if `NAME.expected` sits
 //!   next to `NAME.bq`, its output must equal that file exactly.
 
 use std::path::{Path, PathBuf};
 
-use brique_compiler::{compile_verified, load_project};
+use brique_compiler::{compile_verified, load_project_with, test_functions};
 use brique_diagnostics::SourceFile;
 use brique_vm::{run, Limits};
 
@@ -19,19 +23,53 @@ pub enum Outcome {
     Fail(String),
 }
 
-/// Run one test file.
-pub fn run_test(path: &Path) -> Outcome {
-    let file = match load_project(path) {
-        Ok(f) => f,
-        Err(m) => return Outcome::Fail(m),
+/// Run one test file: one result per test (a whole file, or each `test_*`
+/// function), named for display.
+pub fn run_file(path: &Path) -> Vec<(String, Outcome)> {
+    let display = path.display().to_string();
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return vec![(display, Outcome::Fail(format!("cannot read: {e}")))],
     };
-    let first = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| t.lines().next().map(str::to_string))
-        .unwrap_or_default();
+    let first = text.lines().next().unwrap_or_default();
     let want_error = first.strip_prefix("// error: ");
     let want_runtime = first.strip_prefix("// runtime-error: ");
-    execute(path, &file, want_error, want_runtime)
+    let tests = test_functions(&text);
+    if want_error.is_some() || want_runtime.is_some() || tests.is_empty() {
+        let file = match load_project_with(path, "") {
+            Ok(f) => f,
+            Err(m) => return vec![(display, Outcome::Fail(m))],
+        };
+        return vec![(display, execute(path, &file, want_error, want_runtime))];
+    }
+    tests
+        .into_iter()
+        .map(|name| {
+            let file = match load_project_with(path, &format!("\n{name}();\n")) {
+                Ok(f) => f,
+                Err(m) => return (format!("{display}::{name}"), Outcome::Fail(m)),
+            };
+            let outcome = execute_plain(&file);
+            (format!("{display}::{name}"), outcome)
+        })
+        .collect()
+}
+
+/// Compile and run; pass when nothing fails (no `.expected` comparison).
+fn execute_plain(file: &SourceFile) -> Outcome {
+    let module = match compile_verified(file) {
+        Ok(m) => m,
+        Err(diags) => {
+            return Outcome::Fail(format!(
+                "compile error: {}",
+                diags.first().map_or(String::new(), |d| d.message.clone())
+            ))
+        }
+    };
+    match run(&module, &mut Vec::new(), Limits::default()) {
+        Ok(()) => Outcome::Pass,
+        Err(e) => Outcome::Fail(format!("{e}")),
+    }
 }
 
 fn execute(

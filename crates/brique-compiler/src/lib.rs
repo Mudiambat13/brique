@@ -32,6 +32,24 @@ fn read_text(path: &Path) -> Result<String, String> {
 /// A module whose file does not exist is left out; `check` reports it at the
 /// `import`. Only unreadable files are errors here.
 pub fn load_project(entry: &Path) -> Result<SourceFile, String> {
+    load_project_with(entry, "")
+}
+
+/// Names of the test functions of a source text: top-level `fn test_*()`
+/// declarations without parameters and without a return type, in source order.
+pub fn test_functions(text: &str) -> Vec<String> {
+    let (program, _) = brique_parser::parse(text);
+    program
+        .funcs
+        .iter()
+        .filter(|f| f.name.name.starts_with("test_") && f.params.is_empty() && f.ret.is_none())
+        .map(|f| f.name.name.clone())
+        .collect()
+}
+
+/// Like [`load_project`], with `suffix` appended to the entry file's text
+/// (used by `brique test` to add a call to one test function).
+pub fn load_project_with(entry: &Path, suffix: &str) -> Result<SourceFile, String> {
     let root = entry.parent().unwrap_or_else(|| Path::new("."));
     let mut files = vec![(
         entry.display().to_string(),
@@ -64,6 +82,7 @@ pub fn load_project(entry: &Path) -> Result<SourceFile, String> {
         }
         next += 1;
     }
+    files[0].2.push_str(suffix);
     Ok(SourceFile::from_parts(files))
 }
 
