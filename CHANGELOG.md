@@ -7,7 +7,13 @@ release may change the language.
 ## [Unreleased]
 
 ### Added
-- `assert(cond)` and `assert(cond, "message")` statements, in the VM and the
+- `brique repl`: interactive session on the VM. The session keeps the accepted
+  source and re-runs it for every input, showing only the new output (programs
+  are deterministic); a failing input is rejected and changes nothing; a bare
+  expression is printed and not kept. It is O(n) per input in the session
+  length, and the only state is the source text (no `:load`, history or line
+  editing yet).
+- `assert(cond) and `assert(cond, "message")` statements, in the VM and the
   native backend (new instruction `ASSERT_FAIL`, bytecode format version 9, so
   `.bbc` files of version 8 are rejected; new error kind `AssertionFailed`).
   Fixtures under `tests/`.
