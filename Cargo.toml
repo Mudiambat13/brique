@@ -11,6 +11,7 @@ members = [
     "crates/brique-vm",
     "crates/brique-compiler",
     "crates/brique-native",
+    "crates/brique-ffi",
     "crates/brique-formatter",
     "crates/brique-doc",
     "crates/brique-lsp",
@@ -38,6 +39,7 @@ brique-bytecode = { path = "crates/brique-bytecode" }
 brique-vm = { path = "crates/brique-vm" }
 brique-compiler = { path = "crates/brique-compiler" }
 brique-native = { path = "crates/brique-native" }
+brique-ffi = { path = "crates/brique-ffi" }
 brique-formatter = { path = "crates/brique-formatter" }
 brique-doc = { path = "crates/brique-doc" }
 brique-lsp = { path = "crates/brique-lsp" }
