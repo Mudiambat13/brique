@@ -1,0 +1,16 @@
+[package]
+name = "brique-ffi"
+description = "BRIQUE foreign function interface: load C libraries and call scalar functions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# With `brique-native`, one of the only two crates that may contain `unsafe`.
+# It is confined to `src/call.rs`; everything else is `deny`.
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+brique-types.workspace = true
+libloading = "0.8"

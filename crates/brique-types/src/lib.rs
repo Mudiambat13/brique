@@ -375,6 +375,48 @@ impl IoFn {
     }
 }
 
+/// A C type allowed in an `extern fn` declaration. Only scalars: there are no
+/// pointers or strings at the FFI boundary yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CType {
+    /// 64-bit signed integer (`int64_t`, `long` on 64-bit Unix); Brique `Int`
+    Int = 0,
+    /// 32-bit signed integer (C `int`), sign-extended to Brique `Int`
+    Int32 = 1,
+    /// 64-bit float (`double`); Brique `Float`
+    Float = 2,
+    /// `void`, only as a return type; Brique `Unit`
+    Unit = 3,
+}
+
+impl CType {
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_code(code: u8) -> Option<CType> {
+        [CType::Int, CType::Int32, CType::Float, CType::Unit]
+            .get(usize::from(code))
+            .copied()
+    }
+
+    /// The name used in source code (`Int32` exists only in `extern` items).
+    pub fn name(self) -> &'static str {
+        match self {
+            CType::Int => "Int",
+            CType::Int32 => "Int32",
+            CType::Float => "Float",
+            CType::Unit => "Unit",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<CType> {
+        [CType::Int, CType::Int32, CType::Float, CType::Unit]
+            .into_iter()
+            .find(|t| t.name() == name)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,5 +490,16 @@ mod tests {
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
         assert_eq!(IoFn::from_code(5), None);
+    }
+
+    #[test]
+    fn ctype_codes_and_names_round_trip() {
+        for c in 0..4 {
+            let t = CType::from_code(c).unwrap();
+            assert_eq!(t.code(), c);
+            assert_eq!(CType::from_name(t.name()), Some(t));
+        }
+        assert_eq!(CType::from_code(4), None);
+        assert_eq!(CType::from_name("Bool"), None);
     }
 }
