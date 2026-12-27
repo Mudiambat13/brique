@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! magic        4 bytes   "BQBC"
-//! version      u16 LE    FORMAT_VERSION (13 since the `IO` instruction; 12 added `MATH`; 11 added `LIST`; 10 added `STR`; 9 added `ASSERT_FAIL`; 8 added fused instructions)
+//! version      u16 LE    FORMAT_VERSION (14 since `externs` and `CALL_EXTERN`; 13 added `IO`; 12 added `MATH`; 11 added `LIST`; 10 added `STR`; 9 added `ASSERT_FAIL`; 8 added fused instructions)
 //! reserved     u16 LE    must be 0 (flags / target info, none defined yet)
 //! const_count  u32 LE
 //!   const*     tag u8 (1 = string) · len u32 · UTF-8 bytes
@@ -20,10 +20,10 @@
 
 use std::fmt;
 
-use crate::{Const, EnumDef, Function, LineEntry, Module, StructDef, VariantDef};
+use crate::{CType, Const, EnumDef, ExternDef, Function, LineEntry, Module, StructDef, VariantDef};
 
 pub const MAGIC: [u8; 4] = *b"BQBC";
-pub const FORMAT_VERSION: u16 = 13;
+pub const FORMAT_VERSION: u16 = 14;
 
 const TAG_STR: u8 = 1;
 
@@ -158,6 +158,28 @@ impl Module {
             }
         }
 
+        out.extend_from_slice(&len32(self.externs.len(), "extern table")?.to_le_bytes());
+        for x in &self.externs {
+            match &x.lib {
+                Some(l) => {
+                    out.push(1);
+                    out.extend_from_slice(&len32(l.len(), "library name")?.to_le_bytes());
+                    out.extend_from_slice(l.as_bytes());
+                }
+                None => out.push(0),
+            }
+            out.extend_from_slice(&len32(x.name.len(), "extern name")?.to_le_bytes());
+            out.extend_from_slice(x.name.as_bytes());
+            out.push(
+                u8::try_from(x.params.len())
+                    .map_err(|_| DecodeError::TooLarge("extern parameters"))?,
+            );
+            for p in &x.params {
+                out.push(p.code());
+            }
+            out.push(x.ret.code());
+        }
+
         out.extend_from_slice(&len32(self.functions.len(), "function table")?.to_le_bytes());
         for f in &self.functions {
             out.extend_from_slice(&len32(f.name.len(), "function name")?.to_le_bytes());
@@ -227,6 +249,31 @@ impl Module {
             enums.push(EnumDef { name, variants });
         }
 
+        let nextern = r.count(7)?;
+        let mut externs = Vec::with_capacity(nextern);
+        for _ in 0..nextern {
+            let lib = match r.u8()? {
+                0 => None,
+                1 => Some(r.string()?),
+                t => return Err(DecodeError::BadConstTag(t)),
+            };
+            let name = r.string()?;
+            let np = r.u8()?;
+            let mut params = Vec::with_capacity(usize::from(np));
+            for _ in 0..np {
+                let c = r.u8()?;
+                params.push(CType::from_code(c).ok_or(DecodeError::BadConstTag(c))?);
+            }
+            let c = r.u8()?;
+            let ret = CType::from_code(c).ok_or(DecodeError::BadConstTag(c))?;
+            externs.push(ExternDef {
+                lib,
+                name,
+                params,
+                ret,
+            });
+        }
+
         let nfunc = r.count(20)?;
         let mut functions = Vec::with_capacity(nfunc);
         for _ in 0..nfunc {
@@ -256,6 +303,7 @@ impl Module {
         }
         Ok(Module {
             constants,
+            externs,
             structs,
             enums,
             functions,
@@ -269,6 +317,20 @@ mod tests {
 
     fn sample() -> Module {
         Module {
+            externs: vec![
+                ExternDef {
+                    lib: None,
+                    name: "abs".into(),
+                    params: vec![CType::Int32],
+                    ret: CType::Int32,
+                },
+                ExternDef {
+                    lib: Some("libm.so.6".into()),
+                    name: "hypot".into(),
+                    params: vec![CType::Float, CType::Float],
+                    ret: CType::Float,
+                },
+            ],
             constants: vec![Const::Str("héllo".into()), Const::Str(String::new())],
             enums: vec![crate::EnumDef {
                 name: "Dé".into(),

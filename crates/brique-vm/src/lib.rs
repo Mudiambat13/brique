@@ -31,6 +31,9 @@ pub struct Limits {
     pub max_call_depth: usize,
     /// Maximum number of elements in any one list.
     pub max_collection_len: usize,
+    /// Whether `extern fn` calls may run. Foreign code can do anything, so
+    /// this is off unless the user asks (`--allow-ffi`).
+    pub allow_ffi: bool,
 }
 
 impl Default for Limits {
@@ -40,6 +43,7 @@ impl Default for Limits {
             max_string_len: 16 * 1024 * 1024,
             max_call_depth: 10_000,
             max_collection_len: 10_000_000,
+            allow_ffi: false,
         }
     }
 }
@@ -67,6 +71,8 @@ pub enum RuntimeErrorKind {
     /// compiler; possible for hand-crafted bytecode.
     TypeMismatch,
     Io,
+    /// A foreign function call was refused or could not be bound.
+    Ffi,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,12 +421,13 @@ pub fn run<W: Write>(
         pc: 0,
     }];
     let mut steps: u64 = 0;
+    let mut ffi = Ffi::new(m.externs.len());
     // Vectors from finished frames, reused so calls do not hit the allocator.
     let mut spare: Vec<Vec<Value>> = Vec::new();
     loop {
         let depth = frames.len();
         let top = frames.last_mut().expect("frames is never empty here");
-        match top.exec(m, out, limits, &mut steps)? {
+        match top.exec(m, out, limits, &mut steps, &mut ffi)? {
             Exit::Halt => return Ok(()),
             Exit::Call(index) => {
                 let at = top.pc - 1; // instruction index
@@ -519,6 +526,21 @@ impl Decoded {
     }
 }
 
+/// Foreign functions bound so far (lazily, on first call).
+struct Ffi {
+    loader: brique_ffi::Loader,
+    bound: Vec<Option<brique_ffi::Function>>,
+}
+
+impl Ffi {
+    fn new(externs: usize) -> Ffi {
+        Ffi {
+            loader: brique_ffi::Loader::new(),
+            bound: (0..externs).map(|_| None).collect(),
+        }
+    }
+}
+
 struct Frame<'a> {
     func: &'a Function,
     dec: &'a Decoded,
@@ -547,6 +569,7 @@ impl Frame<'_> {
         out: &mut W,
         limits: Limits,
         steps: &mut u64,
+        ffi: &mut Ffi,
     ) -> Result<Exit, RuntimeError> {
         loop {
             let pc = self.pc;
@@ -801,6 +824,7 @@ impl Frame<'_> {
                 Op::Str(f) => self.str_call(f, at, limits)?,
                 Op::ListFn(f) => self.list_call(f, at, limits)?,
                 Op::Math(f) => self.math_call(f, at)?,
+                Op::CallExtern(i) => self.extern_call(module, i, at, limits, ffi)?,
                 Op::Io(f) => self.io_call(f, at, limits, out)?,
                 Op::AssertFail(i) => {
                     let msg = match module.constants.get(i as usize) {
@@ -1185,6 +1209,55 @@ impl Frame<'_> {
             Value::List(rc) => Ok(Rc::try_unwrap(rc).unwrap_or_else(|rc| (*rc).clone())),
             _ => Err(self.mismatch(at, "expected a List operand")),
         }
+    }
+
+    /// `CALL_EXTERN`: call a C function declared with `extern fn`.
+    fn extern_call(
+        &mut self,
+        module: &Module,
+        index: u32,
+        at: usize,
+        limits: Limits,
+        ffi: &mut Ffi,
+    ) -> Result<(), RuntimeError> {
+        use brique_ffi::{Arg, Ret};
+        let def = &module.externs[index as usize]; // verified in range
+        if !limits.allow_ffi {
+            return Err(self.fail(
+                at,
+                RuntimeErrorKind::Ffi,
+                format!(
+                    "call to foreign function `{}` refused: foreign calls are disabled (run with --allow-ffi)",
+                    def.name
+                ),
+            ));
+        }
+        if ffi.bound[index as usize].is_none() {
+            let f = ffi
+                .loader
+                .bind(def.lib.as_deref(), &def.name, &def.params, def.ret)
+                .map_err(|e| self.fail(at, RuntimeErrorKind::Ffi, e))?;
+            ffi.bound[index as usize] = Some(f);
+        }
+        let mut args = Vec::with_capacity(def.params.len());
+        for _ in &def.params {
+            args.push(match self.pop(at)? {
+                Value::Int(n) => Arg::I(n),
+                Value::Float(x) => Arg::F(x),
+                _ => return Err(self.mismatch(at, "foreign call arguments must be Int or Float")),
+            });
+        }
+        args.reverse();
+        let f = ffi.bound[index as usize].as_ref().expect("bound above");
+        let r = f
+            .call(&args)
+            .map_err(|e| self.fail(at, RuntimeErrorKind::Ffi, e))?;
+        self.stack.push(match r {
+            Ret::Int(n) => Value::Int(n),
+            Ret::Float(x) => Value::Float(x),
+            Ret::Unit => Value::Unit,
+        });
+        Ok(())
     }
 
     /// The input/output functions (`IO` instruction).
@@ -1672,6 +1745,7 @@ mod tests {
             b.emit(*op);
         }
         let m = Module {
+            externs: vec![],
             constants: consts,
             structs: vec![],
             enums: vec![],
@@ -1831,6 +1905,7 @@ mod tests {
         b.patch_jump(jf, else_at);
         b.patch_jump(j, end);
         let m = verify(Module {
+            externs: vec![],
             constants: vec![],
             structs: vec![],
             enums: vec![],
@@ -1855,6 +1930,7 @@ mod tests {
         let j = b.emit(Op::Jump(0));
         b.patch_jump(j, top);
         let m = verify(Module {
+            externs: vec![],
             constants: vec![],
             structs: vec![],
             enums: vec![],
@@ -1939,6 +2015,7 @@ mod tests {
             lines: vec![LineEntry { offset: 0, line: 3 }],
         };
         verify(Module {
+            externs: vec![],
             constants: vec![],
             structs: vec![],
             enums: vec![],
@@ -2052,6 +2129,7 @@ mod tests {
             lines: vec![],
         };
         let m = verify(Module {
+            externs: vec![],
             constants: vec![],
             structs: vec![],
             enums: vec![],
@@ -2285,6 +2363,7 @@ mod tests {
         b.emit(Op::ListPush(0));
         b.emit(Op::Jump(top as u32));
         let m = Module {
+            externs: vec![],
             constants: vec![],
             structs: vec![],
             enums: vec![],

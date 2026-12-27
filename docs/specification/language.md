@@ -101,6 +101,39 @@ Standard output is flushed before `read_line` waits, so prompts appear first.
 Errors are run-time errors; there is no `Result` type yet. A user function with
 one of these names takes precedence.
 
+### Foreign functions (`extern`)
+
+```
+extern fn labs(x: Int) -> Int;                       // symbol from the C library
+extern "libm.so.6" fn hypot(a: Float, b: Float) -> Float;
+```
+
+An `extern fn` declares a function implemented in C. It is called like any
+other function (and can be `pub`, and imported from a module). The optional
+string names the library to load (anything `dlopen` accepts); without it the
+symbol is looked up in the running process, which includes the C library but
+not necessarily libm (name it explicitly).
+
+Only scalars cross the boundary:
+
+| Declared | C type | Seen from Brique as |
+|---|---|---|
+| `Int` | `int64_t` / `long` | `Int` |
+| `Int32` | `int` | `Int` (sign-extended on return) |
+| `Float` | `double` | `Float` |
+| `Unit` (return only) | `void` | `Unit` |
+
+At most 4 parameters; no strings, pointers, `Bool`, structs or variadic
+functions (`printf`).
+
+**Safety.** Brique cannot check that a C function really has the declared
+signature, and foreign code can do anything. `extern` is therefore your
+promise, and calls are refused at run time (error kind `Ffi`) unless the
+program runs with `brique run --allow-ffi`. A call with a wrong declaration is
+undefined behaviour. The native backend (`--native`) does not support `extern`.
+`extern` is not a keyword: it starts a declaration only before `fn` or a
+string.
+
 ### Maps and sets
 
 Keys (and set elements) must be `Int`, `String` or `Bool`. Both collections are

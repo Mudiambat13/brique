@@ -1,12 +1,14 @@
-# Bytecode and VM (format version 13)
+# Bytecode and VM (format version 14)
 
 ## `.bbc` container
 
 All integers little-endian.
 
 ```
-"BQBC"  u16 version(=3)  u16 reserved(=0)
+"BQBC"  u16 version(=14)  u16 reserved(=0)
 u32 const_count   { u8 tag(=1 string)  u32 len  utf8 bytes }*
+u32 extern_count  { u8 has_lib [u32 len lib] · u32 len name · u8 nparams ·
+                    u8 param_type* · u8 ret_type }*      (types: Int 0, Int32 1, Float 2, Unit 3)
 u32 func_count    { u32 name_len name · u32 arity · u32 local_count
                     u32 code_len code · u32 line_count { u32 offset · u32 line }* }*
 ```
@@ -72,6 +74,7 @@ remaining input are rejected.
 | INC_LOCAL | A0 | u32 slot, i32 delta | (adds `delta` to an Int local, checked) |
 | ADD_IMM / SUB_IMM / MUL_IMM | A1 / A2 / A3 | i64 | int → int |
 | DIV_IMM / REM_IMM | A4 / A5 | i64 (never 0) | int → int |
+| CALL_EXTERN | AF | u32 extern index | a₀ … aₙ₋₁ → result (calls C; the VM refuses unless `Limits::allow_ffi`) |
 | IO | AE | u8 function | like STR for input/output: ReadLine 0 (0 args), ReadFile 1, WriteFile 2, AppendFile 3 (both push Unit), FileExists 4 |
 | MATH | AD | u8 function | like STR for math: AbsInt 0, AbsFloat 1, Sqrt 2, Pow 3, Floor 4, Ceil 5, Round 6, MinInt 7, MaxInt 8, MinFloat 9, MaxFloat 10, Sin 11, Cos 12, Tan 13, Ln 14, Exp 15 |
 | LIST | AC | u8 function | like STR for lists: Sort 0, Reverse 1, SumInt 2, SumFloat 3, MinInt 4, MaxInt 5, MinFloat 6, MaxFloat 7, Range 8, Slice 9 |
@@ -90,7 +93,7 @@ comparisons, `NEG` and `NOT` (never an operation that would fail at run time).
 Because the step limit counts
 executed instructions, optimized code uses fewer steps than unoptimized code.
 The VM predecodes each function once into an instruction array. Versions 7 to 10
-files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`).
+files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table).
 
 Enums have a table like structs (name, and variants with payload sizes), placed
 between the struct table and the function table. Payload values are read with

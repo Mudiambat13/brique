@@ -37,8 +37,21 @@ pub struct StructDef {
     pub fields: Vec<String>,
 }
 
+/// The C side of an `extern fn`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternSig {
+    pub lib: Option<String>,
+    /// Symbol name (the function's name without its module prefix).
+    pub symbol: String,
+    pub params: Vec<brique_types::CType>,
+    pub ret: brique_types::CType,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
+    /// `Some` for an `extern fn`: the body is empty and the emitter generates a
+    /// wrapper that calls C.
+    pub ext: Option<ExternSig>,
     pub name: String,
     /// Parameters occupy local slots `0..arity`.
     pub arity: u32,

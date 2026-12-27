@@ -1,0 +1,2 @@
+// error: `extern` return types must be `Int`, `Int32`, `Float` or `Unit`, found `Bool`
+extern fn isatty(fd: Int32) -> Bool;

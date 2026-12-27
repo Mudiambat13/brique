@@ -7,6 +7,14 @@ release may change the language.
 ## [Unreleased]
 
 ### Added
+- Foreign function interface, scalar only: `extern "lib" fn name(a: Float) ->
+  Float;` binds a C function (`Int` = `int64_t`, `Int32` = `int`, `Float` =
+  `double`, `Unit` = `void`; at most 4 parameters; no strings or pointers).
+  New crate `brique-ffi` (`libloading`) holds the `unsafe`; the bytecode gets a
+  module-level extern table and one instruction `CALL_EXTERN`: format version
+  14. Foreign code can do anything, so calls are refused unless the program is
+  run with `--allow-ffi`. The VM only; the native backend refuses. Not done:
+  strings, pointers, callbacks, variadic functions, `Bool`.
 - Input/output library: `read_line()` (standard input without the line
   terminator, `""` at end of input), `read_file(path)`, `write_file(path,
   text)`, `append_file(path, text)`, `file_exists(path)`. One new instruction

@@ -113,8 +113,9 @@ the call-depth limit is capped at 10,000, and strings are only freed when the
 run ends (at most 256 MiB of string data per run). On this machine `fib(32)` takes
 0.017 s instead of 0.6 s on the VM. The backend needs Rust 1.97+; build with
 `--no-default-features` on an older toolchain to leave it out. It lives in
-`brique-native`, the only crate allowed to contain `unsafe` (confined to one
-file, `ffi.rs`).
+`brique-native`, one of the two crates allowed to contain `unsafe` (confined to
+one file, `ffi.rs`); the other is `brique-ffi` (`call.rs`), which runs `extern fn`
+calls (VM only, `--allow-ffi`).
 
 `brique build` (native compilation), `new`, `clean`,
 `add` and `remove` from the specification are **not implemented yet**.
@@ -142,7 +143,8 @@ crates/
   brique-bytecode     instruction set, .bbc format, verifier
   brique-vm           reference virtual machine
   brique-compiler     driver: source -> verified bytecode
-  brique-native       Cranelift JIT backend (subset), the only crate with `unsafe`
+  brique-native       Cranelift JIT backend (subset), with `unsafe` in `ffi.rs`
+  brique-ffi          calls scalar C functions for `extern fn`, with `unsafe` in `call.rs`
   brique-formatter    `brique fmt`: token-based formatter that keeps comments
   brique-doc          `brique doc`: Markdown from `///` comments
   brique-lsp          `brique lsp`: language server (JSON-RPC and JSON written by hand)

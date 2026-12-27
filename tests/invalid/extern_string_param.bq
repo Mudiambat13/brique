@@ -1,0 +1,2 @@
+// error: `extern` parameters must be `Int`, `Int32` or `Float`, found `String`
+extern fn puts(s: String) -> Int32;

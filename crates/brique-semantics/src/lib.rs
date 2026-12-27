@@ -724,6 +724,9 @@ impl Checker {
     fn function(&mut self, f: &ast::FnDecl, decl_index: usize) -> Option<hir::Function> {
         let sig = self.decl_sigs[decl_index].clone()?;
         let errors_before = self.diags.len();
+        if let Some(x) = &f.ext {
+            return self.extern_function(f, x, &sig, errors_before);
+        }
         self.scopes = vec![HashMap::new()];
         self.next_slot = 0;
         self.loop_depth = 0;
@@ -774,12 +777,79 @@ impl Checker {
             return None;
         }
         Some(hir::Function {
+            ext: None,
             name: f.name.name.clone(),
             arity: f.params.len() as u32,
             params: sig.params.clone(),
             local_count: self.next_slot,
             ret: sig.ret,
             body,
+        })
+    }
+
+    /// An `extern fn` has no body; only its C types need checking.
+    fn extern_function(
+        &mut self,
+        f: &ast::FnDecl,
+        x: &ast::ExternDecl,
+        sig: &Sig,
+        errors_before: usize,
+    ) -> Option<hir::Function> {
+        use brique_types::CType;
+        let mut params = Vec::new();
+        for t in &x.param_types {
+            match CType::from_name(&t.name) {
+                Some(c) if c != CType::Unit => params.push(c),
+                _ => self.error(
+                    Diagnostic::error(
+                        format!(
+                            "`extern` parameters must be `Int`, `Int32` or `Float`, found `{}`",
+                            t.name
+                        ),
+                        t.span,
+                    )
+                    .with_note(
+                        "`Int` is a 64-bit integer, `Int32` a C `int`, `Float` a C `double`",
+                    ),
+                ),
+            }
+        }
+        let ret = match &x.ret {
+            None => CType::Unit,
+            Some(t) => CType::from_name(&t.name).unwrap_or_else(|| {
+                self.error(Diagnostic::error(
+                    format!(
+                        "`extern` return types must be `Int`, `Int32`, `Float` or `Unit`, found `{}`",
+                        t.name
+                    ),
+                    t.span,
+                ));
+                CType::Unit
+            }),
+        };
+        if params.len() > 4 {
+            self.error(Diagnostic::error(
+                "an `extern` function can have at most 4 parameters",
+                f.name.span,
+            ));
+        }
+        if self.diags.len() != errors_before || !sig.ok {
+            return None;
+        }
+        let name = &f.name.name;
+        Some(hir::Function {
+            ext: Some(hir::ExternSig {
+                lib: x.lib.clone(),
+                symbol: name.rsplit("::").next().unwrap_or(name).to_string(),
+                params,
+                ret,
+            }),
+            name: name.clone(),
+            arity: f.params.len() as u32,
+            params: sig.params.clone(),
+            local_count: f.params.len() as u32,
+            ret: sig.ret.clone(),
+            body: Vec::new(),
         })
     }
 
