@@ -86,6 +86,7 @@ pub mod opcode {
     pub const LIST_FN: u8 = 0xAC;
     pub const MATH: u8 = 0xAD;
     pub const IO: u8 = 0xAE;
+    pub const CALL_EXTERN: u8 = 0xAF;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -242,6 +243,9 @@ pub enum Op {
     Math(brique_types::MathFn),
     /// An input/output function; same stack convention as `Str`.
     Io(brique_types::IoFn),
+    /// Call the foreign function `externs[i]`: pops its parameters, pushes
+    /// its result (`Unit` for `void`).
+    CallExtern(u32),
     Halt,
 }
 
@@ -315,7 +319,8 @@ impl Op {
             | Op::MapSet(_)
             | Op::SetAdd(_)
             | Op::Remove(_)
-            | Op::Call(_) => 5,
+            | Op::Call(_)
+            | Op::CallExtern(_) => 5,
             Op::MakeTuple(_)
             | Op::TupleGet(_)
             | Op::Str(_)
@@ -360,6 +365,7 @@ impl Op {
             Op::JumpIfFalse(t) => with_u32(out, JUMP_IF_FALSE, t),
             Op::JumpIfTrue(t) => with_u32(out, JUMP_IF_TRUE, t),
             Op::Call(i) => with_u32(out, CALL, i),
+            Op::CallExtern(i) => with_u32(out, CALL_EXTERN, i),
             Op::ListPush(i) => with_u32(out, LIST_PUSH, i),
             Op::ListSet(i) => with_u32(out, LIST_SET, i),
             Op::MakeTuple(n) => {
@@ -497,6 +503,7 @@ impl Op {
             JUMP_IF_FALSE => Op::JumpIfFalse(u32_at(code, pc + 1)?),
             JUMP_IF_TRUE => Op::JumpIfTrue(u32_at(code, pc + 1)?),
             CALL => Op::Call(u32_at(code, pc + 1)?),
+            CALL_EXTERN => Op::CallExtern(u32_at(code, pc + 1)?),
             LIST_PUSH => Op::ListPush(u32_at(code, pc + 1)?),
             LIST_SET => Op::ListSet(u32_at(code, pc + 1)?),
             MAKE_TUPLE => Op::MakeTuple(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
@@ -614,7 +621,8 @@ impl Op {
             | Op::NewList
             | Op::NewMap
             | Op::NewSet
-            | Op::Call(_) => (0, 1),
+            | Op::Call(_)
+            | Op::CallExtern(_) => (0, 1),
             Op::StoreLocal(_) | Op::Pop | Op::Print | Op::Return | Op::ListPush(_) => (1, 0),
             Op::ListSet(_) | Op::MapSet(_) => (2, 0),
             Op::SetAdd(_) | Op::Remove(_) => (1, 0),
@@ -735,6 +743,7 @@ mod tests {
             Op::PushString(7),
             Op::PushUnit,
             Op::Call(2),
+            Op::CallExtern(1),
             Op::Return,
             Op::Trap,
             Op::NewList,

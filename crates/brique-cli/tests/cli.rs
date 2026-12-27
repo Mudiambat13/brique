@@ -925,3 +925,49 @@ fn io_library_reads_stdin_and_files() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn extern_functions_need_allow_ffi() {
+    let p = root().join("tests/ffi/libc_libm.bq");
+    let expected = fs::read_to_string(p.with_extension("expected")).unwrap();
+
+    let refused = brique().arg("run").arg(&p).output().unwrap();
+    assert_eq!(refused.status.code(), Some(3), "{}", stderr(&refused));
+    assert!(
+        stderr(&refused).contains("--allow-ffi"),
+        "{}",
+        stderr(&refused)
+    );
+
+    let ok = brique()
+        .args(["run", "--allow-ffi"])
+        .arg(&p)
+        .output()
+        .unwrap();
+    assert_eq!(ok.status.code(), Some(0), "{}", stderr(&ok));
+    assert_eq!(stdout(&ok), expected);
+}
+
+#[test]
+fn extern_functions_survive_a_bytecode_round_trip() {
+    let dir = std::env::temp_dir().join(format!("brique_ffi_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let src = root().join("tests/ffi/libc_libm.bq");
+    let bbc = dir.join("ffi.bbc");
+    let built = brique()
+        .args(["compile"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&bbc)
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(0), "{}", stderr(&built));
+    let run = brique()
+        .args(["run", "--allow-ffi"])
+        .arg(&bbc)
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "7\n9000000000\n5.0\n24.0\n");
+    fs::remove_dir_all(&dir).unwrap();
+}

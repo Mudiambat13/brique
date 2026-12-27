@@ -5,11 +5,11 @@ use std::collections::HashMap;
 
 use brique_ast::{BinaryOp, UnaryOp};
 use brique_bytecode::{
-    CodeBuilder, Const, EnumDef, Function, LineEntry, Module, Op, StructDef, VariantDef,
+    CodeBuilder, Const, EnumDef, ExternDef, Function, LineEntry, Module, Op, StructDef, VariantDef,
     MAX_LOCALS, MAX_STACK_DEPTH,
 };
 use brique_diagnostics::{Diagnostic, SourceFile, Span};
-use brique_semantics::hir::{Conversion, Expr, ExprKind, Program, Stmt, StmtKind};
+use brique_semantics::hir::{Conversion, Expr, ExprKind, ExternSig, Program, Stmt, StmtKind};
 use brique_types::Type;
 
 pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> {
@@ -49,6 +49,8 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
         lines: Vec::new(),
         loops: Vec::new(),
         arities,
+        externs: Vec::new(),
+        extern_arities: Vec::new(),
         depth: 0,
         last_span: Span::default(),
         error: None,
@@ -57,6 +59,10 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
     let mut functions = Vec::with_capacity(program.functions.len() + 1);
     functions.push(e.function("main", 0, program.local_count, None, &program.body));
     for f in &program.functions {
+        if let Some(x) = &f.ext {
+            functions.push(e.extern_wrapper(f, x));
+            continue;
+        }
         functions.push(e.function(
             &f.name,
             f.arity,
@@ -80,6 +86,7 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
     }
     Ok(Module {
         constants: e.constants,
+        externs: e.externs,
         structs,
         enums,
         functions,
@@ -96,6 +103,9 @@ struct Emitter<'a> {
     loops: Vec<LoopCtx>,
     /// Arity per bytecode function index.
     arities: Vec<u32>,
+    /// Foreign functions declared so far, and their parameter counts.
+    externs: Vec<ExternDef>,
+    extern_arities: Vec<u32>,
     /// Operand-stack depth at the current emission point (statically known,
     /// because every statement starts and ends with an empty stack).
     depth: u32,
@@ -127,6 +137,9 @@ impl Emitter<'_> {
         if let Op::Call(i) = op {
             pops = self.arities.get(i as usize).copied().unwrap_or(0);
         }
+        if let Op::CallExtern(i) = op {
+            pops = self.extern_arities.get(i as usize).copied().unwrap_or(0);
+        }
         self.depth = self.depth.saturating_sub(pops) + pushes;
         if self.depth > MAX_STACK_DEPTH {
             let span = self.last_span;
@@ -139,6 +152,34 @@ impl Emitter<'_> {
             self.depth = 0; // report once, keep going
         }
         self.code.emit(op)
+    }
+
+    /// An `extern fn` becomes an ordinary function that pushes its parameters
+    /// and calls C, so call sites need no special case.
+    fn extern_wrapper(&mut self, f: &brique_semantics::hir::Function, x: &ExternSig) -> Function {
+        self.code = CodeBuilder::new();
+        self.lines = Vec::new();
+        self.depth = 0;
+        let idx = self.externs.len() as u32;
+        self.externs.push(ExternDef {
+            lib: x.lib.clone(),
+            name: x.symbol.clone(),
+            params: x.params.clone(),
+            ret: x.ret,
+        });
+        self.extern_arities.push(f.arity);
+        for i in 0..f.arity {
+            self.op(Op::LoadLocal(i));
+        }
+        self.op(Op::CallExtern(idx));
+        self.op(Op::Return);
+        Function {
+            name: f.name.clone(),
+            arity: f.arity,
+            local_count: f.arity,
+            code: std::mem::take(&mut self.code).finish(),
+            lines: Vec::new(),
+        }
     }
 
     /// Emit one whole function and return it.

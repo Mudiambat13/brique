@@ -139,6 +139,9 @@ pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
     main_sig.params.push(AbiParam::new(ptr));
     sigs.push(main_sig);
     for f in &program.functions {
+        if f.ext.is_some() {
+            return unsupported(&format!("foreign function `{}`", f.name), 0);
+        }
         let mut sig = module.make_signature();
         sig.params.push(AbiParam::new(ptr));
         for p in &f.params {

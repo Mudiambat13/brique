@@ -1,0 +1,8 @@
+extern fn labs(x: Int) -> Int;
+extern fn abs(x: Int32) -> Int32;
+extern "libm.so.6" fn hypot(a: Float, b: Float) -> Float;
+extern "libm.so.6" fn ldexp(x: Float, e: Int32) -> Float;
+print(abs(-7));
+print(labs(-9000000000));
+print(hypot(3.0, 4.0));
+print(ldexp(1.5, 4));

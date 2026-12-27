@@ -78,6 +78,14 @@ pub fn verify(module: Module) -> Result<VerifiedModule, VerifyError> {
             )));
         }
     }
+    for x in &module.externs {
+        if x.name.is_empty() || x.params.len() > 4 || x.params.contains(&crate::CType::Unit) {
+            return Err(module_err(format!(
+                "extern `{}` must have a name, at most 4 parameters and no `Unit` parameter",
+                x.name
+            )));
+        }
+    }
     for d in &module.enums {
         if d.variants.is_empty() || d.variants.len() > crate::MAX_FIELDS {
             return Err(module_err(format!(
@@ -130,6 +138,10 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
             Op::PushString(i) | Op::AssertFail(i) => match module.constants.get(i as usize) {
                 Some(Const::Str(_)) => {}
                 None => return Err((Some(pc), format!("constant index {i} out of range"))),
+            },
+            Op::CallExtern(i) => match module.externs.get(i as usize) {
+                Some(_) => {}
+                None => return Err((Some(pc), format!("extern index {i} out of range"))),
             },
             Op::Call(i) => match module.functions.get(i as usize) {
                 None => return Err((Some(pc), format!("function index {i} out of range"))),
@@ -216,6 +228,9 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
             // index already validated in pass 1
             pops = module.functions[i as usize].arity;
         }
+        if let Op::CallExtern(i) = op {
+            pops = module.externs[i as usize].params.len() as u32;
+        }
         if pops > depth {
             return Err((Some(offset), "operand stack underflow".into()));
         }
@@ -276,6 +291,7 @@ mod tests {
 
     fn module_with(code: Vec<u8>, locals: u32, consts: Vec<Const>) -> Module {
         Module {
+            externs: vec![],
             constants: consts,
             structs: vec![],
             enums: vec![],
@@ -547,6 +563,7 @@ mod tests {
             b.finish()
         };
         Module {
+            externs: vec![],
             constants: vec![],
             structs: vec![],
             enums: vec![],
@@ -584,6 +601,28 @@ mod tests {
             2,
         );
         assert!(verify(m).is_ok());
+    }
+
+    #[test]
+    fn extern_calls_are_checked() {
+        use crate::{CType, ExternDef};
+        let ext = |params: Vec<CType>| ExternDef {
+            lib: None,
+            name: "abs".into(),
+            params,
+            ret: CType::Int32,
+        };
+        // index out of range
+        let mut m = module_with(build(&[Op::CallExtern(0), Op::Pop, Op::Halt]), 0, vec![]);
+        assert!(err(m.clone()).contains("extern index 0 out of range"));
+        // too few operands for the declared parameters
+        m.externs = vec![ext(vec![CType::Int32])];
+        assert!(err(m.clone()).contains("underflow"));
+        // `Unit` parameter and too many parameters are malformed
+        m.externs = vec![ext(vec![CType::Unit])];
+        assert!(err(m.clone()).contains("must have a name"));
+        m.externs = vec![ext(vec![CType::Int; 5])];
+        assert!(err(m).contains("at most 4 parameters"));
     }
 
     #[test]

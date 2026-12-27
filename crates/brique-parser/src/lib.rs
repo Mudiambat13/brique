@@ -54,10 +54,12 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
         let public = p.at(&TokenKind::Pub);
         if public {
             p.advance();
-            if !matches!(
-                p.cur().kind,
-                TokenKind::Fn | TokenKind::Enum | TokenKind::Struct
-            ) {
+            if !p.is_extern()
+                && !matches!(
+                    p.cur().kind,
+                    TokenKind::Fn | TokenKind::Enum | TokenKind::Struct
+                )
+            {
                 let span = p.cur().span;
                 p.diags.push(
                     Diagnostic::error(
@@ -73,7 +75,9 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
                 continue;
             }
         }
-        let res = if p.at(&TokenKind::Fn) {
+        let res = if p.is_extern() {
+            p.extern_decl(public).map(|f| funcs.push(f))
+        } else if p.at(&TokenKind::Fn) {
             p.fn_decl(public).map(|f| funcs.push(f))
         } else if p.at(&TokenKind::Enum) {
             p.enum_decl(public).map(|d| enums.push(d))
@@ -571,7 +575,66 @@ impl Parser {
         (name, span)
     }
 
+    /// `extern` is not a keyword: it starts a declaration only when followed
+    /// by `fn` or a library name.
+    fn is_extern(&self) -> bool {
+        matches!(&self.cur().kind, TokenKind::Ident(n) if n == "extern")
+            && matches!(self.peek_kind(1), TokenKind::Fn | TokenKind::Str(_))
+    }
+
+    fn extern_decl(&mut self, public: bool) -> PResult<FnDecl> {
+        let start = self.advance().span.start; // `extern`
+        let lib = if let TokenKind::Str(s) = &self.cur().kind {
+            let s = s.clone();
+            self.advance();
+            Some(s)
+        } else {
+            None
+        };
+        if !self.at(&TokenKind::Fn) {
+            let found = self.cur().kind.describe();
+            let span = self.cur().span;
+            return self.err(Diagnostic::error(
+                format!("expected `fn` after the library name, found {found}"),
+                span,
+            ));
+        }
+        let mut f = self.fn_decl_inner(public, true)?;
+        f.span = Span::new(start, f.span.end);
+        f.ext = Some(ExternDecl {
+            lib,
+            param_types: f
+                .params
+                .iter()
+                .map(|p| Ident {
+                    name: p.ty.name.clone(),
+                    span: p.ty.span,
+                })
+                .collect(),
+            ret: f.ret.as_ref().map(|r| Ident {
+                name: r.name.clone(),
+                span: r.span,
+            }),
+        });
+        // `Int32` exists only at the C boundary; Brique code sees `Int`.
+        for p in &mut f.params {
+            if p.ty.name == "Int32" {
+                p.ty.name = "Int".into();
+            }
+        }
+        if f.ret.as_ref().is_some_and(|r| r.name == "Int32") {
+            if let Some(r) = f.ret.as_mut() {
+                r.name = "Int".into();
+            }
+        }
+        Ok(f)
+    }
+
     fn fn_decl(&mut self, public: bool) -> PResult<FnDecl> {
+        self.fn_decl_inner(public, false)
+    }
+
+    fn fn_decl_inner(&mut self, public: bool, is_extern: bool) -> PResult<FnDecl> {
         let start = self.advance().span.start; // `fn`
         let name = self.ident("as the function name")?;
         self.expect(TokenKind::LParen, " after the function name")?;
@@ -599,12 +662,21 @@ impl Parser {
         } else {
             None
         };
-        self.enter()?;
-        let body = self.block();
-        self.leave();
-        let body = body?;
+        let body = if is_extern {
+            self.expect_semi(" after an `extern` declaration")?;
+            Block {
+                stmts: Vec::new(),
+                span: Span::new(self.prev_end(), self.prev_end()),
+            }
+        } else {
+            self.enter()?;
+            let body = self.block();
+            self.leave();
+            body?
+        };
         Ok(FnDecl {
             public,
+            ext: None,
             name,
             params,
             ret,

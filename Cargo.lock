@@ -156,6 +156,7 @@ name = "brique-vm"
 version = "0.8.0"
 dependencies = [
  "brique-bytecode",
+ "brique-ffi",
 ]
 
 [[package]]

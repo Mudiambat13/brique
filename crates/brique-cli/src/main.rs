@@ -40,6 +40,8 @@ COMMANDS:
     run [OPTIONS] <file>           Compile (if needed), verify and run a .bq or .bbc program
                                    --max-steps N   instruction limit (default 1000000000)
                                    --max-depth N   nested call limit (default 10000)
+                                   --allow-ffi     let `extern fn` call C code (off by default:
+                                                   foreign code can do anything)
                                    --native        run as machine code (JIT, Cranelift) instead of
                                                    the VM; supports Int/Float/Bool programs only
     check [file.bq]                Parse and type-check without running
@@ -187,6 +189,7 @@ fn parse_run_args(args: &[String]) -> u8 {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--native" => native = true,
+            "--allow-ffi" => limits.allow_ffi = true,
             "--max-steps" => match it.next().map(|v| v.parse::<u64>()) {
                 Some(Ok(n)) if n > 0 => limits.max_steps = n,
                 _ => return usage_error("`--max-steps` needs a positive integer"),

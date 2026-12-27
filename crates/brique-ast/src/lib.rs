@@ -129,9 +129,24 @@ pub enum PatKind {
     },
 }
 
+/// `extern "lib" fn name(a: Float) -> Float;` — a function implemented in C.
+/// Parameter and return types are the C types as written (`Int`, `Int32`,
+/// `Float`, `Unit`); the matching `FnDecl::params` use `Int` for `Int32`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternDecl {
+    /// Library name or path; `None` means the running process.
+    pub lib: Option<String>,
+    /// C type names of the parameters, as written.
+    pub param_types: Vec<Ident>,
+    /// C return type name as written; `None` means `Unit`.
+    pub ret: Option<Ident>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
     pub public: bool,
+    /// `Some` for an `extern` declaration; then `body` is empty.
+    pub ext: Option<ExternDecl>,
     pub name: Ident,
     pub params: Vec<Param>,
     /// `None` means the function returns `Unit`.

@@ -10,7 +10,7 @@ mod format;
 mod op;
 mod verify;
 
-pub use brique_types::{IoFn, ListFn, MathFn, StrFn};
+pub use brique_types::{CType, IoFn, ListFn, MathFn, StrFn};
 pub use format::{DecodeError, FORMAT_VERSION, MAGIC};
 pub use op::{CodeBuilder, DecodeOpError, Op};
 pub use verify::{verify, VerifiedModule, VerifyError, MAX_LOCALS, MAX_STACK_DEPTH};
@@ -73,9 +73,20 @@ pub struct VariantDef {
 /// Most fields a struct (or members a tuple) may have.
 pub const MAX_FIELDS: usize = 255;
 
+/// A foreign (C) function declared with `extern fn`. Called with `CALL_EXTERN`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternDef {
+    /// Library to load (`None`: the running process, which covers libc).
+    pub lib: Option<String>,
+    pub name: String,
+    pub params: Vec<CType>,
+    pub ret: CType,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Module {
     pub constants: Vec<Const>,
+    pub externs: Vec<ExternDef>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
     /// Function 0 is the entry point (`main`, arity 0).
