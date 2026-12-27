@@ -7,7 +7,7 @@ variant        = identifier , [ "(" , type , { "," , type } , [ "," ] , ")" ] ;
 
 struct_decl    = "struct" , identifier , "{" , [ param , { "," , param } , [ "," ] ] , "}" ;
 
-function       = "fn" , identifier , "(" , [ param , { "," , param } , [ "," ] ] , ")" ,
+function       = [ "async" ] , "fn" , identifier , "(" , [ param , { "," , param } , [ "," ] ] , ")" ,
                  [ "->" , type ] , block ;     (* top level only *)
 param          = identifier , ":" , type ;
 
@@ -47,7 +47,7 @@ type           = identifier , [ "<" , type , { "," , type } , ">" ]   (* List<T>
 
 expression     = binary ;                (* precedence table below *)
 binary         = unary , { binary_op , unary } ;
-unary          = ( "-" | "!" ) , unary | postfix ;
+unary          = ( "-" | "!" | "await" ) , unary | postfix ;
 postfix        = primary , { "[" , expression , "]" | "." , integer | "." , identifier } ;
 primary        = integer | float | string | "true" | "false"
                | identifier
@@ -77,4 +77,4 @@ escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
 comment        = "//" , { any - newline } | "/*" , { any } , "*/" ;
 
 (* Reserved, not yet usable:
-   const trait impl import async await            *)
+   const trait impl                               *)

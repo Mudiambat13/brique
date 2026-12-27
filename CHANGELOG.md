@@ -7,6 +7,21 @@ release may change the language.
 ## [Unreleased]
 
 ### Added
+- Cooperative async tasks (single thread, no parallelism): `async fn f(..) -> T`
+  makes a call create a task and return a `Task<T>`; `await t` suspends the
+  running task until `t` is done and produces its `T` (awaiting again returns
+  the same result); `yield_now()` lets the other tasks run. `async` and `await`
+  become keywords (they were reserved). Tasks run only while another task is
+  blocked in `await` or yields, first in first out, so output order is
+  deterministic; tasks still unfinished when the program ends are dropped, and a
+  run-time error in any task stops the program. Task handles cannot be compared
+  with `==`. Limits: 100,000 unfinished tasks, 1,000,000 call frames across
+  tasks. `brique test` awaits async tests, and `brique doc` shows `async fn` and
+  `extern fn` declarations. New instructions `SPAWN`, `AWAIT`, `YIELD` and a task
+  scheduler in the VM: bytecode format version 15. `await` works anywhere (the
+  main program is a task too). VM only; the native backend refuses. Not done:
+  timers/`sleep`, channels, I/O that does not block the whole program, real
+  threads.
 - Foreign function interface, scalar only: `extern "lib" fn name(a: Float) ->
   Float;` binds a C function (`Int` = `int64_t`, `Int32` = `int`, `Float` =
   `double`, `Unit` = `void`; at most 4 parameters; no strings or pointers).
@@ -34,7 +49,7 @@ release may change the language.
   <function>`: bytecode format version 11 (`.bbc` files of version 10 are
   rejected). Names can be redefined by the user, whose function wins. Not
   supported by the native backend. Not done: sorting lists of other element
-  types or with a custom order, `min`/`max` of two numbers.
+  types or with a custom order.
 - String library: `len`, `contains`, `starts_with`, `ends_with`, `find`,
   `substr`, `to_upper`, `to_lower`, `trim`, `replace`, `split`, `join`,
   `to_string`, `parse_int`, `is_int` (see `docs/specification/language.md`).

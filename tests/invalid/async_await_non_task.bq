@@ -1,0 +1,3 @@
+// error: `await` expects a `Task`, found `Int`
+let x = 1;
+print(await x);

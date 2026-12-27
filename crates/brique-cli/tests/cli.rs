@@ -971,3 +971,23 @@ fn extern_functions_survive_a_bytecode_round_trip() {
     assert_eq!(stdout(&run), "7\n9000000000\n5.0\n24.0\n");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn async_test_functions_are_awaited() {
+    let dir = std::env::temp_dir().join(format!("brique_atest_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("t.bq"),
+        "async fn test_ok() { assert(true); }\n\
+         async fn test_fails() { assert(1 == 2); }\n",
+    )
+    .unwrap();
+    let out = brique().arg("test").arg(&dir).output().unwrap();
+    assert_ne!(out.status.code(), Some(0), "{}", stdout(&out));
+    assert!(
+        stdout(&out).contains("1 passed, 1 failed"),
+        "{}",
+        stdout(&out)
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}

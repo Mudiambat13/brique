@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! magic        4 bytes   "BQBC"
-//! version      u16 LE    FORMAT_VERSION (14 since `externs` and `CALL_EXTERN`; 13 added `IO`; 12 added `MATH`; 11 added `LIST`; 10 added `STR`; 9 added `ASSERT_FAIL`; 8 added fused instructions)
+//! version      u16 LE    FORMAT_VERSION (15 since `SPAWN`/`AWAIT`/`YIELD`; 14 added `externs` and `CALL_EXTERN`; 13 added `IO`; 12 added `MATH`; 11 added `LIST`; 10 added `STR`; 9 added `ASSERT_FAIL`; 8 added fused instructions)
 //! reserved     u16 LE    must be 0 (flags / target info, none defined yet)
 //! const_count  u32 LE
 //!   const*     tag u8 (1 = string) · len u32 · UTF-8 bytes
@@ -23,7 +23,7 @@ use std::fmt;
 use crate::{CType, Const, EnumDef, ExternDef, Function, LineEntry, Module, StructDef, VariantDef};
 
 pub const MAGIC: [u8; 4] = *b"BQBC";
-pub const FORMAT_VERSION: u16 = 14;
+pub const FORMAT_VERSION: u16 = 15;
 
 const TAG_STR: u8 = 1;
 

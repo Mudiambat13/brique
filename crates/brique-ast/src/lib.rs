@@ -147,6 +147,8 @@ pub struct FnDecl {
     pub public: bool,
     /// `Some` for an `extern` declaration; then `body` is empty.
     pub ext: Option<ExternDecl>,
+    /// `async fn`: calling it starts a task and returns a `Task<T>`.
+    pub is_async: bool,
     pub name: Ident,
     pub params: Vec<Param>,
     /// `None` means the function returns `Unit`.
@@ -261,6 +263,8 @@ pub struct Expr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
+    /// `await task`: wait for a `Task<T>` and produce its `T`.
+    Await(Box<Expr>),
     Int(i64),
     Float(f64),
     Bool(bool),

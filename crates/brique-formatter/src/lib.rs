@@ -146,6 +146,8 @@ fn is_keyword(k: &TokenKind) -> bool {
         TokenKind::Let
             | TokenKind::Var
             | TokenKind::Fn
+            | TokenKind::Async
+            | TokenKind::Await
             | TokenKind::Return
             | TokenKind::If
             | TokenKind::Else
@@ -349,7 +351,7 @@ pub fn format(source: &str) -> Result<String, FormatError> {
         let mut generic_close = false;
         if let (TokenKind::Lt, Some(p)) = (kind, &prev) {
             if let TokenKind::Ident(n) = &p.kind {
-                if matches!(n.as_str(), "List" | "Map" | "Set") {
+                if matches!(n.as_str(), "List" | "Map" | "Set" | "Task") {
                     generic_open = true;
                     generic_depth += 1;
                 }
@@ -446,6 +448,12 @@ mod tests {
 
     fn f(s: &str) -> String {
         format(s).unwrap()
+    }
+
+    #[test]
+    fn task_type_brackets_stay_tight() {
+        let src = "let t: List<Task<Int>> = [];\nfn f(a: Task<List<Task<Unit>>>) {}\n";
+        assert_eq!(format(src).unwrap(), src);
     }
 
     #[test]

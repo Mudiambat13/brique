@@ -1,0 +1,2 @@
+// error: `yield_now` takes 0 arguments, but 1 was supplied
+yield_now(1);

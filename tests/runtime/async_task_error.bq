@@ -1,0 +1,7 @@
+// runtime-error: division by zero
+async fn boom(x: Int) -> Int {
+    return 10 / x;
+}
+let t = boom(0);
+print("before");
+print(await t);

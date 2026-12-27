@@ -1,0 +1,2 @@
+// error: `Task` takes exactly 1 type argument, but 2 were supplied
+fn f(t: Task<Int, Int>) {}

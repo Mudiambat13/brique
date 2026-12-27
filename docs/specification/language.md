@@ -134,6 +134,38 @@ undefined behaviour. The native backend (`--native`) does not support `extern`.
 `extern` is not a keyword: it starts a declaration only before `fn` or a
 string.
 
+### Tasks (`async`, `await`)
+
+```
+async fn worker(name: String, n: Int) -> Int { ... yield_now(); ... }
+
+let a = worker("a", 3);        // creates a task, returns a `Task<Int>`
+print(await a);                // waits for it, produces the `Int`
+```
+
+Tasks are cooperative and run on one thread: there is no parallelism and no
+preemption. Calling an `async fn` creates a task but does not run it. A task
+runs only while the running task is blocked in `await` or calls `yield_now()`.
+Runnable tasks then run in the order they became runnable (first in, first
+out), so the output order is deterministic. The main program is itself a task,
+so `await` is allowed anywhere, not only in `async fn`. `await` on a finished
+task returns its (copied) result, so a task can be awaited more than once.
+
+- `Task<T>` is a type like any other (`List<Task<Int>>`, parameters, ...). It
+  prints as `<task>`. `==` and `!=` are rejected on a task and on any value
+  that holds one.
+- A task that is never awaited may never finish: when the main program ends,
+  unfinished tasks are dropped.
+- A run-time error in any task stops the whole program.
+- Limits: 100,000 unfinished tasks, 10,000,000 tasks in total (results are kept
+  until the program ends) and 1,000,000 call frames across all tasks.
+- A task can only await tasks it created or was handed, so tasks cannot wait
+  for each other in a circle. The VM still reports a deadlock as a run-time
+  error (only reachable with hand-made bytecode).
+- Blocking calls such as `read_line` block every task.
+- `brique test` awaits `async fn test_*` functions.
+- The native backend does not support tasks.
+
 ### Maps and sets
 
 Keys (and set elements) must be `Int`, `String` or `Bool`. Both collections are

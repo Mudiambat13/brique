@@ -44,8 +44,10 @@ pub fn run_file(path: &Path) -> Vec<(String, Outcome)> {
     }
     tests
         .into_iter()
-        .map(|name| {
-            let file = match load_project_with(path, &format!("\n{name}();\n")) {
+        .map(|test| {
+            let name = test.name;
+            let wait = if test.is_async { "await " } else { "" };
+            let file = match load_project_with(path, &format!("\n{wait}{name}();\n")) {
                 Ok(f) => f,
                 Err(m) => return (format!("{display}::{name}"), Outcome::Fail(m)),
             };

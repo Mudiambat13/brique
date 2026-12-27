@@ -1,0 +1,5 @@
+// error: operator `!=` cannot compare `Job`: task handles have no equality
+struct Job { id: Int, work: Task<Int> }
+async fn f() -> Int { return 1; }
+let a = Job { id: 1, work: f() };
+print(a != a);

@@ -35,15 +35,31 @@ pub fn load_project(entry: &Path) -> Result<SourceFile, String> {
     load_project_with(entry, "")
 }
 
+/// A `fn test_*()` found by [`test_functions`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestFn {
+    pub name: String,
+    /// `async fn`: it has to be awaited, or its body never runs.
+    pub is_async: bool,
+}
+
 /// Names of the test functions of a source text: top-level `fn test_*()`
 /// declarations without parameters and without a return type, in source order.
-pub fn test_functions(text: &str) -> Vec<String> {
+pub fn test_functions(text: &str) -> Vec<TestFn> {
     let (program, _) = brique_parser::parse(text);
     program
         .funcs
         .iter()
-        .filter(|f| f.name.name.starts_with("test_") && f.params.is_empty() && f.ret.is_none())
-        .map(|f| f.name.name.clone())
+        .filter(|f| {
+            f.name.name.starts_with("test_")
+                && f.params.is_empty()
+                && f.ret.is_none()
+                && f.ext.is_none()
+        })
+        .map(|f| TestFn {
+            name: f.name.name.clone(),
+            is_async: f.is_async,
+        })
         .collect()
 }
 
@@ -838,6 +854,74 @@ if answer == 42 {
         };
         let e = run(&m, &mut Vec::new(), limits).unwrap_err();
         assert_eq!(e.kind, RuntimeErrorKind::CollectionTooLarge);
+    }
+
+    fn run_limited(src: &str, limits: Limits) -> Result<String, RuntimeErrorKind> {
+        let m = compile_verified(&SourceFile::new("t.bq", src)).unwrap();
+        let mut out = Vec::new();
+        run(&m, &mut out, limits).map_err(|e| e.kind)?;
+        Ok(String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn tasks_run_in_the_order_they_became_runnable() {
+        let src = "async fn w(n: String) { print(n + \"1\"); yield_now(); print(n + \"2\"); } \
+                   let a = w(\"a\"); let b = w(\"b\"); let c = w(\"c\"); \
+                   await a; await b; await c;";
+        assert_eq!(run_src(src).unwrap(), "a1\nb1\nc1\na2\nb2\nc2\n");
+        // several tasks waiting for one task all get its result, in order
+        let src = "async fn one() -> Int { yield_now(); return 7; } \
+                   async fn w(t: Task<Int>, n: Int) { print(await t + n); } \
+                   let t = one(); let a = w(t, 1); let b = w(t, 2); \
+                   await b; await a; print(await t);";
+        assert_eq!(run_src(src).unwrap(), "8\n9\n7\n");
+        // a task nobody waits for never runs; yielding alone is a no-op
+        let src = "async fn lost() { print(\"never\"); } let t = lost(); print(1);";
+        assert_eq!(run_src(src).unwrap(), "1\n");
+        assert_eq!(run_src("yield_now(); print(2);").unwrap(), "2\n");
+    }
+
+    #[test]
+    fn many_tasks_are_scheduled_in_linear_time() {
+        // Quadratic scheduling would take minutes here.
+        let src = "async fn id(x: Int) -> Int { return x; } \
+                   var sum = 0; for i in 0..200000 { sum += await id(i); } print(sum);";
+        assert_eq!(run_src(src).unwrap(), "19999900000\n");
+    }
+
+    #[test]
+    fn task_limits_stop_runaway_spawning() {
+        let limits = Limits {
+            max_tasks: 100,
+            ..Limits::default()
+        };
+        // unfinished tasks pile up
+        let src = "async fn idle() {} loop { let t = idle(); }";
+        assert_eq!(
+            run_limited(src, limits),
+            Err(RuntimeErrorKind::TooManyTasks)
+        );
+        // unbounded recursion through tasks
+        let src = "async fn f(n: Int) -> Int { return await f(n + 1); } print(await f(0));";
+        assert_eq!(
+            run_limited(src, limits),
+            Err(RuntimeErrorKind::TooManyTasks)
+        );
+        // finished tasks do not count as unfinished
+        let src = "async fn idle() {} for i in 0..1000 { await idle(); } print(1);";
+        assert_eq!(run_limited(src, limits), Ok("1\n".into()));
+        // frames held by waiting tasks are bounded as a whole
+        let limits = Limits {
+            max_total_frames: 500,
+            ..Limits::default()
+        };
+        let src = "async fn deep(n: Int) { if n == 0 { yield_now(); } else { down(n - 1); } } \
+                   fn down(n: Int) { if n == 0 { yield_now(); } else { down(n - 1); } } \
+                   let a = deep(300); let b = deep(300); await a; await b;";
+        assert_eq!(
+            run_limited(src, limits),
+            Err(RuntimeErrorKind::CallDepthExceeded)
+        );
     }
 
     #[test]

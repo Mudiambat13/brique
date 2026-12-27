@@ -139,6 +139,11 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                 Some(Const::Str(_)) => {}
                 None => return Err((Some(pc), format!("constant index {i} out of range"))),
             },
+            Op::Spawn(i) => match module.functions.get(i as usize) {
+                Some(_) if i != 0 => {}
+                Some(_) => return Err((Some(pc), "cannot spawn the entry function".into())),
+                None => return Err((Some(pc), format!("function index {i} out of range"))),
+            },
             Op::CallExtern(i) => match module.externs.get(i as usize) {
                 Some(_) => {}
                 None => return Err((Some(pc), format!("extern index {i} out of range"))),
@@ -224,6 +229,9 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
         }
         let (offset, op) = ops[idx];
         let (mut pops, pushes) = op.stack_effect();
+        if let Op::Spawn(i) = op {
+            pops = module.functions[i as usize].arity;
+        }
         if let Op::Call(i) = op {
             // index already validated in pass 1
             pops = module.functions[i as usize].arity;
@@ -643,6 +651,21 @@ mod tests {
             0,
         );
         assert!(err(m).contains("entry function cannot be called"));
+        // spawning the entry function, or a missing one
+        let m = two_functions(
+            &[Op::Spawn(0), Op::Pop, Op::Halt],
+            &[Op::PushUnit, Op::Return],
+            0,
+            0,
+        );
+        assert!(err(m).contains("cannot spawn the entry function"));
+        let m = two_functions(
+            &[Op::Spawn(9), Op::Pop, Op::Halt],
+            &[Op::PushUnit, Op::Return],
+            0,
+            0,
+        );
+        assert!(err(m).contains("function index 9 out of range"));
         // too few arguments on the stack for the callee's arity
         let m = two_functions(
             &[Op::PushInt(1), Op::Call(1), Op::Pop, Op::Halt],
