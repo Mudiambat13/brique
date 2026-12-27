@@ -59,6 +59,9 @@ release may change the language.
   function wins. Characters are Unicode scalar values. Not supported by the
   native backend yet (refused with exit code 6).
 
+### Fixed
+- `brique fmt` wrote `{ x, .. }` as `{ x,..}` and `pair.1[0]` as `pair.1 [0]`.
+
 ## [0.8.0] - 2026-12-26
 
 "Tools". Scope: `brique fmt`, `brique test` (with `assert` and `test_*`

@@ -202,6 +202,9 @@ fn need_space(p: &Prev, c: &Cur) -> bool {
     }
     match (&p.kind, c.kind) {
         (T::LParen | T::LBracket, _) => return false,
+        // `..` as the "other fields" of a struct pattern is spaced, unlike the
+        // `..` of a range.
+        (T::Comma | T::LBrace, T::DotDot) | (T::DotDot, T::RBrace) => return true,
         (_, T::RParen | T::RBracket | T::Comma | T::Semi) => return false,
         (T::Dot | T::ColonColon | T::DotDot, _) => return false,
         (_, T::Dot | T::ColonColon | T::DotDot | T::Colon) => return false,
@@ -213,7 +216,9 @@ fn need_space(p: &Prev, c: &Cur) -> bool {
             return !call;
         }
         (_, T::LBracket) => {
-            let index = matches!(p.kind, T::Ident(_) | T::RParen | T::RBracket) || p.generic_close;
+            // an `Int` before `[` is a tuple field: `pair.1[0]`
+            let index = matches!(p.kind, T::Ident(_) | T::Int(_) | T::RParen | T::RBracket)
+                || p.generic_close;
             return !index;
         }
         _ => {}
@@ -448,6 +453,13 @@ mod tests {
 
     fn f(s: &str) -> String {
         format(s).unwrap()
+    }
+
+    #[test]
+    fn rest_patterns_and_tuple_field_indexing() {
+        let src = "match p { Point { x: 0, .. } => 1, Point { .. } => 2 }\n\
+                   print(mixed.4[0]);\nfor i in 0..n {}\n";
+        assert_eq!(format(src).unwrap(), src);
     }
 
     #[test]
