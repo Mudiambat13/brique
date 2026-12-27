@@ -926,6 +926,8 @@ fn io_library_reads_stdin_and_files() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+// the fixture names `libm.so.6`
+#[cfg(target_os = "linux")]
 #[test]
 fn extern_functions_need_allow_ffi() {
     let p = root().join("tests/ffi/libc_libm.bq");
@@ -948,6 +950,7 @@ fn extern_functions_need_allow_ffi() {
     assert_eq!(stdout(&ok), expected);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn extern_functions_survive_a_bytecode_round_trip() {
     let dir = std::env::temp_dir().join(format!("brique_ffi_{}", std::process::id()));

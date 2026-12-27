@@ -4,14 +4,15 @@ BRIQUE is a statically typed programming language implemented in Rust. This
 repository is a Cargo monorepo containing the compiler, bytecode format,
 verifier and virtual machine.
 
-**Status: 0.8.0 "Tools"** — `fmt`, `test`, `repl`, `doc`, `lsp` and a VS Code extension, on top of 0.7.0's `brique run --native` (Cranelift JIT, scalar subset) and 0.6.0: a bytecode optimizer (constant folding, fused
-instructions) and a predecoded VM, on top of the 0.5.0 modules (`import`, `pub`) and
-`brique.toml` projects and of the 0.4.0 language: `Float`, `List<T>`, tuples, `for`
-loops, structs, enums, `match` (statement and expression, struct patterns),
-`Map` and `Set`, recursive types, nested assignment and warnings. Only what
-is listed below exists. The
-rest of the [roadmap](#roadmap) (native backend, package manager, standard
-library, LSP, …) is planned, not implemented.
+**Status: 0.9.0 "Runtime & stdlib"** — string, list, math and input/output
+functions, scalar calls into C (`extern fn`) and cooperative async tasks, on top
+of the 0.8.0 tools (`fmt`, `test`, `repl`, `doc`, `lsp`, a VS Code extension),
+0.7.0's `brique run --native` (Cranelift JIT, scalar subset), the 0.6.0
+optimizer and predecoded VM, the 0.5.0 modules (`import`, `pub`, `brique.toml`
+projects) and the 0.4.0 language: `Float`, `List<T>`, tuples, `for` loops,
+structs, enums, `match`, `Map` and `Set`, recursive types, nested assignment and
+warnings. Only what is listed below exists; the rest of the
+[roadmap](#roadmap) is planned, not implemented.
 
 ## What works
 
@@ -26,6 +27,13 @@ library, LSP, …) is planned, not implemented.
 * Functions: parameters, return values, recursion (mutual too), calls before
   declaration, `Unit` functions, call frames with a depth limit
 * `print(...)`
+* Standard library: strings (`split`, `join`, `replace`, `to_string`,
+  `parse_int`, …), lists (`sort`, `sum`, `range`, `slice`, …), math (`sqrt`,
+  `pow`, `floor`, …) and I/O (`read_line`, `read_file`, `write_file`, …)
+* Cooperative tasks: `async fn`, `await`, `yield_now()` (one thread, no
+  parallelism, no timers or channels)
+* Calls into C: `extern "lib" fn` with `Int`, `Int32`, `Float` and `Unit` only,
+  refused unless run with `--allow-ffi` (tested on Linux only)
 * Pipeline: lexer → Pratt parser → AST → type checker → typed HIR → bytecode →
   verifier → VM
 * Compile-time diagnostics with line, column and source excerpt; parser error
@@ -34,8 +42,8 @@ library, LSP, …) is planned, not implemented.
   before they run
 * VM resource limits (instruction count, string size)
 
-Not yet implemented (reserved words are rejected with a clear message):
-traits, parallel async (tasks are cooperative, single-threaded), the other numeric types, string interpolation.
+Not yet implemented: traits, parallelism, a `Result` type (I/O errors stop the
+program), the other numeric types, string interpolation, the package manager.
 
 ## Projects
 
@@ -86,7 +94,7 @@ while i < 10 {
 
 | Command | Purpose |
 |---|---|
-| `brique run [--native] [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run (`--native`: JIT, see below) |
+| `brique run [--native] [--allow-ffi] [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run (`--native`: JIT, see below) |
 | `brique check <file.bq>` | parse and type-check only |
 | `brique compile <file.bq> [-o out.bbc]` | write verified bytecode |
 | `brique lsp` | language server over stdin/stdout (Language Server Protocol): live diagnostics (errors and warnings) of the open file, with imported modules read from disk. No hover, go-to-definition or completion yet |
@@ -161,9 +169,9 @@ added in the milestone that needs it.
 
 ## Roadmap
 
-0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types (in progress: `Float` ✅ lists/tuples ✅ structs ✅ enums/match ✅ maps/sets ✅) ·
+0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types ✅ ·
 0.5.0 modules ✅ · 0.6.0 optimizer and faster VM ✅ (a real typed IR is not done) · 0.7.0 native (Cranelift) ✅ scalar subset only · 0.8.0 developer
-tools ✅ (LSP: diagnostics only) · 0.9.0 runtime & stdlib · 1.0.0 stable.
+tools ✅ (LSP: diagnostics only) · 0.9.0 runtime & stdlib ✅ (VM only; FFI scalars only; async cooperative only) · 1.0.0 stable.
 
 ## Documentation
 
