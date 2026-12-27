@@ -280,6 +280,7 @@ impl Function {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn calls_libc_in_the_process() {
         let mut l = Loader::new();
@@ -307,6 +308,7 @@ mod tests {
         assert_eq!(ldexp.call(&[Arg::F(1.5), Arg::I(4)]), Ok(Ret::Float(24.0)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn rejects_bad_calls_and_missing_symbols() {
         let mut l = Loader::new();

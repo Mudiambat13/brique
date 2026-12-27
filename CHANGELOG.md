@@ -6,6 +6,13 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-27
+
+Runtime and standard library. The bytecode format is now version 15: `.bbc`
+files from 0.8.0 (format 9) must be recompiled. Everything in this release runs
+on the VM only; `--native` still covers the same scalar subset. FFI is tested
+on Linux only.
+
 ### Added
 - Cooperative async tasks (single thread, no parallelism): `async fn f(..) -> T`
   makes a call create a task and return a `Task<T>`; `await t` suspends the
