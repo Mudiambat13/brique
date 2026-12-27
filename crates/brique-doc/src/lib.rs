@@ -112,16 +112,31 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
             _ => {}
         }
         let starts_item = depth == 0
-            && matches!(
+            && (matches!(
                 t.kind,
-                TokenKind::Pub | TokenKind::Fn | TokenKind::Struct | TokenKind::Enum
-            );
-        if !starts_item || (i > 0 && prev_is_pub(&tokens, i)) {
+                TokenKind::Pub
+                    | TokenKind::Async
+                    | TokenKind::Fn
+                    | TokenKind::Struct
+                    | TokenKind::Enum
+            ) || is_extern(&tokens, i));
+        // `pub`, `async` or `extern "lib"` already started this item.
+        if !starts_item {
             i += 1;
             continue;
         }
         let public = t.kind == TokenKind::Pub;
-        let kw = if public { i + 1 } else { i };
+        let mut kw = if public { i + 1 } else { i };
+        let mut external = false;
+        if tokens.get(kw).is_some_and(|k| k.kind == TokenKind::Async) {
+            kw += 1;
+        } else if is_extern(&tokens, kw) {
+            external = true;
+            kw += 1;
+            if matches!(tokens[kw].kind, TokenKind::Str(_)) {
+                kw += 1;
+            }
+        }
         let Some(kind) = tokens.get(kw).and_then(|k| match k.kind {
             TokenKind::Fn => Some(ItemKind::Function),
             TokenKind::Struct => Some(ItemKind::Struct),
@@ -140,7 +155,11 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
         let doc_text = doc_lines(gap, "///").join("\n");
         // extent: function signature stops before the body `{`; struct/enum
         // run to the matching `}`
-        let (end_tok, next) = extent(&tokens, kw, &kind);
+        let (end_tok, next) = if external {
+            extern_extent(&tokens, kw)
+        } else {
+            extent(&tokens, kw, &kind)
+        };
         let slice = &src[t.span.start..tokens[end_tok].span.end];
         doc.items.push(Item {
             kind,
@@ -154,8 +173,22 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
     doc
 }
 
-fn prev_is_pub(tokens: &[Token], i: usize) -> bool {
-    tokens[i - 1].kind == TokenKind::Pub
+/// `extern` is not a keyword; it modifies only `fn` or a library name.
+fn is_extern(tokens: &[Token], i: usize) -> bool {
+    matches!(tokens.get(i).map(|t| &t.kind), Some(TokenKind::Ident(n)) if n == "extern")
+        && matches!(
+            tokens.get(i + 1).map(|t| &t.kind),
+            Some(TokenKind::Fn | TokenKind::Str(_))
+        )
+}
+
+/// An `extern` declaration has no body: it ends at its `;`.
+fn extern_extent(tokens: &[Token], kw: usize) -> (usize, usize) {
+    let mut j = kw;
+    while j + 1 < tokens.len() && !matches!(tokens[j].kind, TokenKind::Semi | TokenKind::Eof) {
+        j += 1;
+    }
+    (j, j + 1)
 }
 
 /// Index of the last token of the declaration's text, and where to resume.
@@ -244,6 +277,37 @@ mod tests {
     use super::*;
 
     const SRC: &str = "//! Math helpers.\n//! Second line.\n\n/// Adds two numbers.\n/// Wraps on nothing: overflow is an error.\npub fn add(a: Int, b:Int)->Int {\n    return a + b;\n}\n\n// not a doc comment\nfn hidden() {}\n\n/// A point.\nstruct Point { x: Int, y: Int }\n\n/// Cardinal directions.\npub enum Dir {\n    North,\n    South,\n}\n\n/// Separated by a blank line: not attached.\n\nfn orphan() {}\n\nprint(1);\n";
+
+    #[test]
+    fn async_and_extern_declarations_keep_their_modifiers() {
+        let m = document(
+            "m",
+            "/// Waits.\npub async fn a() {}\n\
+             /// C abs.\nextern fn labs(x: Int) -> Int;\n\
+             pub extern \"libm.so.6\" fn cbrt(x: Float) -> Float;\n\
+             async fn b() -> Int { return 1; }\n",
+        );
+        let seen: Vec<(&str, bool, &str)> = m
+            .items
+            .iter()
+            .map(|i| (i.name.as_str(), i.public, i.signature.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("a", true, "pub async fn a()"),
+                ("labs", false, "extern fn labs(x: Int) -> Int;"),
+                (
+                    "cbrt",
+                    true,
+                    "pub extern \"libm.so.6\" fn cbrt(x: Float) -> Float;"
+                ),
+                ("b", false, "async fn b() -> Int"),
+            ]
+        );
+        assert_eq!(m.items[0].doc, "Waits.");
+        assert_eq!(m.items[1].doc, "C abs.");
+    }
 
     #[test]
     fn finds_items_signatures_and_docs() {

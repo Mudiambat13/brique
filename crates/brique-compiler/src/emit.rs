@@ -134,6 +134,9 @@ impl Emitter<'_> {
     /// the verifier would reject is reported as an ordinary compile error.
     fn op(&mut self, op: Op) -> usize {
         let (mut pops, pushes) = op.stack_effect();
+        if let Op::Spawn(i) = op {
+            pops = self.arities.get(i as usize).copied().unwrap_or(0);
+        }
         if let Op::Call(i) = op {
             pops = self.arities.get(i as usize).copied().unwrap_or(0);
         }
@@ -567,6 +570,22 @@ impl Emitter<'_> {
                     Conversion::IntToFloat => Op::IntToFloat,
                     Conversion::FloatToInt => Op::FloatToInt,
                 });
+            }
+            ExprKind::Spawn { func, args } => {
+                for a in args {
+                    self.expr(a);
+                }
+                self.mark(e.span);
+                self.op(Op::Spawn(*func));
+            }
+            ExprKind::Await(inner) => {
+                self.expr(inner);
+                self.mark(e.span);
+                self.op(Op::Await);
+            }
+            ExprKind::Yield => {
+                self.mark(e.span);
+                self.op(Op::Yield);
             }
             ExprKind::Call { func, args } => {
                 for a in args {

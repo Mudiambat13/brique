@@ -57,7 +57,7 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
             if !p.is_extern()
                 && !matches!(
                     p.cur().kind,
-                    TokenKind::Fn | TokenKind::Enum | TokenKind::Struct
+                    TokenKind::Fn | TokenKind::Async | TokenKind::Enum | TokenKind::Struct
                 )
             {
                 let span = p.cur().span;
@@ -77,6 +77,8 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
         }
         let res = if p.is_extern() {
             p.extern_decl(public).map(|f| funcs.push(f))
+        } else if p.at(&TokenKind::Async) {
+            p.async_decl(public).map(|f| funcs.push(f))
         } else if p.at(&TokenKind::Fn) {
             p.fn_decl(public).map(|f| funcs.push(f))
         } else if p.at(&TokenKind::Enum) {
@@ -222,6 +224,7 @@ impl Parser {
                 | TokenKind::Break
                 | TokenKind::Continue
                 | TokenKind::Fn
+                | TokenKind::Async
                 | TokenKind::Struct
                 | TokenKind::Enum
                 | TokenKind::Match
@@ -258,6 +261,7 @@ impl Parser {
         let span = self.cur().span;
         let (what, kw) = match self.cur().kind {
             TokenKind::Fn => ("functions", "fn"),
+            TokenKind::Async => ("functions", "async fn"),
             TokenKind::Struct => ("structs", "struct"),
             _ => ("enums", "enum"),
         };
@@ -280,7 +284,9 @@ impl Parser {
             TokenKind::Match => self.match_stmt(),
             TokenKind::Break | TokenKind::Continue => self.jump_stmt(),
             TokenKind::Return => self.return_stmt(),
-            TokenKind::Fn | TokenKind::Struct | TokenKind::Enum => self.top_level_only(),
+            TokenKind::Fn | TokenKind::Async | TokenKind::Struct | TokenKind::Enum => {
+                self.top_level_only()
+            }
             TokenKind::LBrace => {
                 let b = self.block()?;
                 Ok(Stmt {
@@ -630,6 +636,22 @@ impl Parser {
         Ok(f)
     }
 
+    fn async_decl(&mut self, public: bool) -> PResult<FnDecl> {
+        let start = self.advance().span.start; // `async`
+        if !self.at(&TokenKind::Fn) {
+            let found = self.cur().kind.describe();
+            let span = self.cur().span;
+            return self.err(Diagnostic::error(
+                format!("expected `fn` after `async`, found {found}"),
+                span,
+            ));
+        }
+        let mut f = self.fn_decl(public)?;
+        f.is_async = true;
+        f.span = Span::new(start, f.span.end);
+        Ok(f)
+    }
+
     fn fn_decl(&mut self, public: bool) -> PResult<FnDecl> {
         self.fn_decl_inner(public, false)
     }
@@ -677,6 +699,7 @@ impl Parser {
         Ok(FnDecl {
             public,
             ext: None,
+            is_async: false,
             name,
             params,
             ret,
@@ -1044,6 +1067,15 @@ impl Parser {
             TokenKind::LBracket => self.list_atom(tok.span),
             TokenKind::LBrace if !self.no_struct => self.brace_atom(tok.span),
             TokenKind::Match => self.match_expr(tok.span),
+            TokenKind::Await => {
+                self.advance();
+                let operand = self.expr_bp(Self::PREFIX_BP)?;
+                let span = tok.span.merge(operand.span);
+                Ok(Expr {
+                    kind: ExprKind::Await(Box::new(operand)),
+                    span,
+                })
+            }
             TokenKind::Minus | TokenKind::Bang => {
                 self.advance();
                 let op = if tok.kind == TokenKind::Minus {
@@ -1640,6 +1672,7 @@ mod tests {
     /// S-expression rendering to assert precedence/associativity.
     fn sexp(e: &Expr) -> String {
         match &e.kind {
+            ExprKind::Await(x) => format!("(await {})", sexp(x)),
             ExprKind::Int(n) => n.to_string(),
             ExprKind::Float(n) => format!("{n:?}"),
             ExprKind::List(es) => {

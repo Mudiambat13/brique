@@ -5,7 +5,7 @@ use brique_diagnostics::{Diagnostic, Span};
 
 /// Words reserved by the language design but not implemented in this version.
 /// Reserving them now keeps programs written today valid tomorrow.
-pub const RESERVED: &[&str] = &["const", "trait", "impl", "async", "await"];
+pub const RESERVED: &[&str] = &["const", "trait", "impl"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
@@ -13,6 +13,8 @@ pub enum TokenKind {
     Let,
     Var,
     Fn,
+    Async,
+    Await,
     Return,
     If,
     Else,
@@ -97,6 +99,8 @@ impl TokenKind {
             TokenKind::Import => "`import`".into(),
             TokenKind::Pub => "`pub`".into(),
             TokenKind::Loop => "`loop`".into(),
+            TokenKind::Async => "`async`".into(),
+            TokenKind::Await => "`await`".into(),
             TokenKind::Break => "`break`".into(),
             TokenKind::Continue => "`continue`".into(),
             TokenKind::PlusEq => "`+=`".into(),
@@ -283,6 +287,8 @@ impl Lexer<'_> {
             "match" => TokenKind::Match,
             "in" => TokenKind::In,
             "loop" => TokenKind::Loop,
+            "async" => TokenKind::Async,
+            "await" => TokenKind::Await,
             "break" => TokenKind::Break,
             "continue" => TokenKind::Continue,
             "if" => TokenKind::If,

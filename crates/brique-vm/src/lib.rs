@@ -11,7 +11,7 @@
 //! * `String` is immutable UTF-8; `+` concatenates, bounded by
 //!   [`Limits::max_string_len`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
@@ -31,6 +31,10 @@ pub struct Limits {
     pub max_call_depth: usize,
     /// Maximum number of elements in any one list.
     pub max_collection_len: usize,
+    /// Maximum number of unfinished tasks, including the entry function.
+    pub max_tasks: usize,
+    /// Maximum number of call frames held by all tasks together.
+    pub max_total_frames: usize,
     /// Whether `extern fn` calls may run. Foreign code can do anything, so
     /// this is off unless the user asks (`--allow-ffi`).
     pub allow_ffi: bool,
@@ -43,6 +47,8 @@ impl Default for Limits {
             max_string_len: 16 * 1024 * 1024,
             max_call_depth: 10_000,
             max_collection_len: 10_000_000,
+            max_tasks: 100_000,
+            max_total_frames: 1_000_000,
             allow_ffi: false,
         }
     }
@@ -73,6 +79,10 @@ pub enum RuntimeErrorKind {
     Io,
     /// A foreign function call was refused or could not be bound.
     Ffi,
+    /// Too many tasks were created.
+    TooManyTasks,
+    /// Every task is waiting for another task.
+    Deadlock,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +110,8 @@ impl std::error::Error for RuntimeError {}
 #[derive(Debug, Clone)]
 enum Value {
     Unit,
+    /// Handle of an `async fn` call: index into the scheduler's task table.
+    Task(usize),
     Int(i64),
     Float(f64),
     Bool(bool),
@@ -323,6 +335,7 @@ fn write_value<W: Write>(
         Value::Str(s) if nested => write!(out, "{:?}", &**s),
         Value::Str(s) => write!(out, "{s}"),
         Value::Unit => write!(out, "()"),
+        Value::Task(_) => write!(out, "<task>"),
         Value::List(items) => {
             out.write_all(b"[")?;
             for (i, x) in items.iter().enumerate() {
@@ -424,6 +437,8 @@ pub fn run<W: Write>(
     let mut ffi = Ffi::new(m.externs.len());
     // Vectors from finished frames, reused so calls do not hit the allocator.
     let mut spare: Vec<Vec<Value>> = Vec::new();
+    // `frames` are those of the running task; the scheduler keeps the others.
+    let mut sched = Scheduler::new();
     loop {
         let depth = frames.len();
         let top = frames.last_mut().expect("frames is never empty here");
@@ -441,22 +456,37 @@ pub fn run<W: Write>(
                         ),
                     ));
                 }
-                let callee = &m.functions[index as usize]; // verified in range
-                let arity = callee.arity as usize;
-                let Some(split) = top.stack.len().checked_sub(arity) else {
-                    return Err(top.fail(at, RuntimeErrorKind::TypeMismatch, "missing arguments"));
-                };
-                let mut locals = spare.pop().unwrap_or_default();
-                locals.extend(top.stack.drain(split..));
-                locals.resize(callee.local_count as usize, Value::Unit);
-                let stack = spare.pop().unwrap_or_default();
-                frames.push(Frame {
-                    func: callee,
-                    dec: &decoded[index as usize],
-                    stack,
-                    locals,
-                    pc: 0,
-                });
+                if depth + sched.parked_frames >= limits.max_total_frames {
+                    return Err(top.fail(
+                        at,
+                        RuntimeErrorKind::CallDepthExceeded,
+                        format!(
+                            "too many call frames across tasks (limit is {})",
+                            limits.max_total_frames
+                        ),
+                    ));
+                }
+                let i = index as usize; // verified in range
+                let callee = top.callee_frame(&m.functions[i], &decoded[i], &mut spare, at)?;
+                frames.push(callee);
+            }
+            Exit::Spawn(index) => {
+                let at = top.pc - 1;
+                if sched.live >= limits.max_tasks || sched.tasks.len() >= limits.max_collection_len
+                {
+                    return Err(top.fail(
+                        at,
+                        RuntimeErrorKind::TooManyTasks,
+                        format!(
+                            "too many tasks (limit is {} unfinished, {} in total)",
+                            limits.max_tasks, limits.max_collection_len
+                        ),
+                    ));
+                }
+                let i = index as usize; // verified in range
+                let first = top.callee_frame(&m.functions[i], &decoded[i], &mut spare, at)?;
+                let handle = sched.spawn(first);
+                top.stack.push(Value::Task(handle));
             }
             Exit::Return(value) => {
                 if let Some(mut done) = frames.pop() {
@@ -467,10 +497,138 @@ pub fn run<W: Write>(
                 }
                 match frames.last_mut() {
                     Some(caller) => caller.stack.push(value),
-                    None => return Ok(()), // the entry function returned
+                    // the entry function returned
+                    None if sched.current == 0 => return Ok(()),
+                    None => {
+                        sched.finish(value);
+                        if !sched.resume(&mut frames) {
+                            return Err(deadlock(m));
+                        }
+                    }
+                }
+            }
+            Exit::Await(handle) => match sched.tasks.get_mut(handle) {
+                Some(TaskSlot::Done(v)) => top.stack.push(v.clone()),
+                Some(TaskSlot::Live { waiters, .. }) => {
+                    waiters.push(sched.current);
+                    sched.park(&mut frames);
+                    if !sched.resume(&mut frames) {
+                        return Err(deadlock(m));
+                    }
+                }
+                None => return Err(top.mismatch(top.pc - 1, "`await` of an unknown task")),
+            },
+            Exit::Yield => {
+                top.stack.push(Value::Unit);
+                // With nobody else runnable the task simply carries on.
+                if !sched.ready.is_empty() {
+                    sched.ready.push_back(sched.current);
+                    sched.park(&mut frames);
+                    sched.resume(&mut frames);
                 }
             }
         }
+    }
+}
+
+fn deadlock(module: &Module) -> RuntimeError {
+    RuntimeError {
+        kind: RuntimeErrorKind::Deadlock,
+        message: "deadlock: every task is waiting for another task".into(),
+        function: module.functions[0].name.clone(),
+        line: None,
+    }
+}
+
+enum TaskSlot<'a> {
+    /// Not finished. `frames` is empty while the task is the running one.
+    Live {
+        frames: Vec<Frame<'a>>,
+        /// Tasks blocked in `await` on this one, in the order they blocked.
+        waiters: Vec<usize>,
+    },
+    /// Finished; the result is kept for later `await`s.
+    Done(Value),
+}
+
+/// Cooperative scheduler. Task 0 is the entry function.
+struct Scheduler<'a> {
+    /// One slot per task ever created; a handle is an index here.
+    tasks: Vec<TaskSlot<'a>>,
+    /// Runnable tasks other than the running one, oldest first.
+    ready: VecDeque<usize>,
+    current: usize,
+    /// Number of unfinished tasks.
+    live: usize,
+    /// Call frames held by tasks that are not running.
+    parked_frames: usize,
+}
+
+impl<'a> Scheduler<'a> {
+    fn new() -> Self {
+        Scheduler {
+            tasks: vec![TaskSlot::Live {
+                frames: Vec::new(),
+                waiters: Vec::new(),
+            }],
+            ready: VecDeque::new(),
+            current: 0,
+            live: 1,
+            parked_frames: 0,
+        }
+    }
+
+    /// Queue a new task starting with `first`; returns its handle.
+    fn spawn(&mut self, first: Frame<'a>) -> usize {
+        let handle = self.tasks.len();
+        self.tasks.push(TaskSlot::Live {
+            frames: vec![first],
+            waiters: Vec::new(),
+        });
+        self.ready.push_back(handle);
+        self.live += 1;
+        self.parked_frames += 1;
+        handle
+    }
+
+    /// The running task ends with `value`: give it to the tasks waiting for it
+    /// and make them runnable.
+    fn finish(&mut self, value: Value) {
+        let slot = std::mem::replace(&mut self.tasks[self.current], TaskSlot::Done(value.clone()));
+        self.live -= 1;
+        let TaskSlot::Live { waiters, .. } = slot else {
+            return;
+        };
+        for w in waiters {
+            if let TaskSlot::Live { frames, .. } = &mut self.tasks[w] {
+                if let Some(f) = frames.last_mut() {
+                    f.stack.push(value.clone());
+                }
+            }
+            self.ready.push_back(w);
+        }
+    }
+
+    /// Set the running task aside, keeping its frames.
+    fn park(&mut self, running: &mut Vec<Frame<'a>>) {
+        if let TaskSlot::Live { frames, .. } = &mut self.tasks[self.current] {
+            self.parked_frames += running.len();
+            *frames = std::mem::take(running);
+        }
+    }
+
+    /// Make the oldest runnable task the running one; `false` if there is none.
+    /// Only unfinished tasks are ever queued.
+    fn resume(&mut self, running: &mut Vec<Frame<'a>>) -> bool {
+        let Some(next) = self.ready.pop_front() else {
+            return false;
+        };
+        if let TaskSlot::Live { frames, .. } = &mut self.tasks[next] {
+            *running = std::mem::take(frames);
+        }
+        self.parked_frames -= running.len();
+        self.current = next;
+        true
     }
 }
 
@@ -479,6 +637,9 @@ enum Exit {
     Halt,
     Call(u32),
     Return(Value),
+    Spawn(u32),
+    Await(usize),
+    Yield,
 }
 
 /// A function's code decoded once: one `Op` per instruction, with jump
@@ -538,6 +699,32 @@ impl Ffi {
             loader: brique_ffi::Loader::new(),
             bound: (0..externs).map(|_| None).collect(),
         }
+    }
+}
+
+impl<'a> Frame<'a> {
+    /// The frame of a call to `function`, with its arguments moved off this
+    /// frame's stack.
+    fn callee_frame(
+        &mut self,
+        function: &'a Function,
+        dec: &'a Decoded,
+        spare: &mut Vec<Vec<Value>>,
+        at: usize,
+    ) -> Result<Frame<'a>, RuntimeError> {
+        let Some(split) = self.stack.len().checked_sub(function.arity as usize) else {
+            return Err(self.mismatch(at, "missing arguments"));
+        };
+        let mut locals = spare.pop().unwrap_or_default();
+        locals.extend(self.stack.drain(split..));
+        locals.resize(function.local_count as usize, Value::Unit);
+        Ok(Frame {
+            func: function,
+            dec,
+            stack: spare.pop().unwrap_or_default(),
+            locals,
+            pc: 0,
+        })
     }
 }
 
@@ -817,6 +1004,12 @@ impl Frame<'_> {
                     self.stack.push(Value::Int(f as i64));
                 }
                 Op::Call(i) => return Ok(Exit::Call(i)),
+                Op::Spawn(i) => return Ok(Exit::Spawn(i)),
+                Op::Await => match self.pop(at)? {
+                    Value::Task(id) => return Ok(Exit::Await(id)),
+                    _ => return Err(self.mismatch(at, "`await` needs a task")),
+                },
+                Op::Yield => return Ok(Exit::Yield),
                 Op::Return => {
                     let v = self.pop(at)?;
                     return Ok(Exit::Return(v));

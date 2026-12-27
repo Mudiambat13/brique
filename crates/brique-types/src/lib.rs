@@ -26,6 +26,8 @@ pub enum Type {
     Map(Box<Type>, Box<Type>),
     /// `Set<T>`: ordered; `T` is `Int`, `String` or `Bool`.
     Set(Box<Type>),
+    /// `Task<T>`: a handle to an `async fn` call that will produce a `T`.
+    Task(Box<Type>),
 }
 
 impl Type {
@@ -90,6 +92,7 @@ impl fmt::Display for Type {
             Type::Struct(name) | Type::Enum(name) => f.write_str(name),
             Type::Map(k, v) => write!(f, "Map<{k}, {v}>"),
             Type::Set(t) => write!(f, "Set<{t}>"),
+            Type::Task(t) => write!(f, "Task<{t}>"),
             Type::Tuple(ts) => {
                 f.write_str("(")?;
                 for (i, t) in ts.iter().enumerate() {

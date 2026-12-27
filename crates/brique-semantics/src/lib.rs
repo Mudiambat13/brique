@@ -113,6 +113,8 @@ struct Sig {
     index: u32,
     params: Vec<Type>,
     ret: Type,
+    /// `async fn`: a call creates a task and has type `Task<ret>`.
+    is_async: bool,
     /// `false` when a written type was invalid; calls are then accepted
     /// silently because the error was already reported.
     ok: bool,
@@ -712,6 +714,7 @@ impl Checker {
                 index: i as u32 + 1,
                 params,
                 ret,
+                is_async: f.is_async,
                 ok,
             };
             self.fns.insert(name.clone(), sig.clone());
@@ -1727,6 +1730,23 @@ impl Checker {
                 return None;
             }
             return Some(Type::Tuple(members));
+        }
+        if t.name == "Task" {
+            if t.args.len() != 1 {
+                self.error(
+                    Diagnostic::error(
+                        format!(
+                            "`Task` takes exactly 1 type argument, but {} were supplied",
+                            t.args.len()
+                        ),
+                        t.span,
+                    )
+                    .with_note("write it as `Task<Int>`, `Task<Unit>`, ..."),
+                );
+                return None;
+            }
+            let inner = self.resolve_type(&t.args[0])?;
+            return Some(Type::Task(Box::new(inner)));
         }
         if t.name == "List" {
             if t.args.len() != 1 {
@@ -3447,6 +3467,21 @@ impl Checker {
                     ty,
                 )
             }
+            AE::Await(inner) => {
+                let inner = self.expr(inner)?;
+                let Type::Task(t) = &inner.ty else {
+                    self.error(
+                        Diagnostic::error(
+                            format!("`await` expects a `Task`, found `{}`", inner.ty),
+                            span,
+                        )
+                        .with_note("calling an `async fn` produces a `Task<T>`"),
+                    );
+                    return None;
+                };
+                let ty = (**t).clone();
+                (hir::ExprKind::Await(Box::new(inner)), ty)
+            }
             AE::Unary { op, operand } => {
                 let operand = self.expr(operand)?;
                 let ty = match (op, &operand.ty) {
@@ -3479,6 +3514,23 @@ impl Checker {
                 };
                 let r = self.expr_with(rhs, side.as_ref());
                 let (l, r) = (l?, r?);
+                if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
+                    && l.ty == r.ty
+                    && self.holds_task(&l.ty, &mut HashSet::new())
+                {
+                    self.error(
+                        Diagnostic::error(
+                            format!(
+                                "operator `{}` cannot compare `{}`: task handles have no equality",
+                                op.symbol(),
+                                l.ty
+                            ),
+                            span,
+                        )
+                        .with_note("`await` the tasks and compare their results"),
+                    );
+                    return None;
+                }
                 let Some(ty) = binary_type(*op, &l.ty, &r.ty) else {
                     self.error(
                         Diagnostic::error(
@@ -3506,6 +3558,33 @@ impl Checker {
             AE::Call { callee, args } => return self.call_expr(callee, args, span),
         };
         Some(hir::Expr { kind, ty, span })
+    }
+
+    /// Whether a value of type `ty` can hold a task handle.
+    fn holds_task(&self, ty: &Type, seen: &mut HashSet<String>) -> bool {
+        match ty {
+            Type::Task(_) => true,
+            Type::List(t) | Type::Set(t) => self.holds_task(t, seen),
+            Type::Map(k, v) => self.holds_task(k, seen) || self.holds_task(v, seen),
+            Type::Tuple(ts) => ts.iter().any(|t| self.holds_task(t, seen)),
+            // `seen` stops the walk on recursive types.
+            Type::Struct(n) => {
+                seen.insert(n.clone())
+                    && self
+                        .structs
+                        .get(n)
+                        .is_some_and(|s| s.fields.iter().any(|(_, t)| self.holds_task(t, seen)))
+            }
+            Type::Enum(n) => {
+                seen.insert(n.clone())
+                    && self.enums.get(n).is_some_and(|e| {
+                        e.variants
+                            .iter()
+                            .any(|(_, ts)| ts.iter().any(|t| self.holds_task(t, seen)))
+                    })
+            }
+            _ => false,
+        }
     }
 
     /// Library functions on strings. `None` means "not a string library
@@ -3936,6 +4015,24 @@ impl Checker {
         if let Some(r) = self.io_lib(&callee.name, &mut checked, sig.is_some(), span) {
             return r;
         }
+        if callee.name == "yield_now" && sig.is_none() {
+            if !checked.is_empty() {
+                self.error(Diagnostic::error(
+                    format!(
+                        "`yield_now` takes 0 arguments, but {} {} supplied",
+                        checked.len(),
+                        if checked.len() == 1 { "was" } else { "were" }
+                    ),
+                    span,
+                ));
+                return None;
+            }
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Yield,
+                ty: Type::Unit,
+                span,
+            });
+        }
         match callee.name.as_str() {
             "print" => {
                 self.error(
@@ -4097,6 +4194,16 @@ impl Checker {
         }
         if !good {
             return None;
+        }
+        if sig.is_async {
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Spawn {
+                    func: sig.index,
+                    args: hir_args,
+                },
+                ty: Type::Task(Box::new(sig.ret)),
+                span,
+            });
         }
         Some(hir::Expr {
             kind: hir::ExprKind::Call {

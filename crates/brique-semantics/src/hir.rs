@@ -242,6 +242,16 @@ pub enum ExprKind {
         f: brique_types::MathFn,
         args: Vec<Expr>,
     },
+    /// Call of an `async fn`: creates a task and yields its `Task<T>` handle.
+    Spawn {
+        /// Index in the module's function table.
+        func: u32,
+        args: Vec<Expr>,
+    },
+    /// `await t`: suspend until the task finishes, then produce its result.
+    Await(Box<Expr>),
+    /// `yield_now()`: let other tasks run; produces `Unit`.
+    Yield,
     Call {
         /// Index in the module's function table.
         func: u32,

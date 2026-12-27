@@ -87,6 +87,9 @@ pub mod opcode {
     pub const MATH: u8 = 0xAD;
     pub const IO: u8 = 0xAE;
     pub const CALL_EXTERN: u8 = 0xAF;
+    pub const SPAWN: u8 = 0xB0;
+    pub const AWAIT: u8 = 0xB1;
+    pub const YIELD: u8 = 0xB2;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -246,6 +249,13 @@ pub enum Op {
     /// Call the foreign function `externs[i]`: pops its parameters, pushes
     /// its result (`Unit` for `void`).
     CallExtern(u32),
+    /// Create a task running function `i` with the popped arguments; push its
+    /// handle. The task starts when another task waits or yields.
+    Spawn(u32),
+    /// Pop a task handle; suspend until it finishes; push its result.
+    Await,
+    /// Let other tasks run, then push `Unit`.
+    Yield,
     Halt,
 }
 
@@ -320,7 +330,8 @@ impl Op {
             | Op::SetAdd(_)
             | Op::Remove(_)
             | Op::Call(_)
-            | Op::CallExtern(_) => 5,
+            | Op::CallExtern(_)
+            | Op::Spawn(_) => 5,
             Op::MakeTuple(_)
             | Op::TupleGet(_)
             | Op::Str(_)
@@ -366,6 +377,9 @@ impl Op {
             Op::JumpIfTrue(t) => with_u32(out, JUMP_IF_TRUE, t),
             Op::Call(i) => with_u32(out, CALL, i),
             Op::CallExtern(i) => with_u32(out, CALL_EXTERN, i),
+            Op::Spawn(i) => with_u32(out, SPAWN, i),
+            Op::Await => out.push(AWAIT),
+            Op::Yield => out.push(YIELD),
             Op::ListPush(i) => with_u32(out, LIST_PUSH, i),
             Op::ListSet(i) => with_u32(out, LIST_SET, i),
             Op::MakeTuple(n) => {
@@ -504,6 +518,9 @@ impl Op {
             JUMP_IF_TRUE => Op::JumpIfTrue(u32_at(code, pc + 1)?),
             CALL => Op::Call(u32_at(code, pc + 1)?),
             CALL_EXTERN => Op::CallExtern(u32_at(code, pc + 1)?),
+            SPAWN => Op::Spawn(u32_at(code, pc + 1)?),
+            AWAIT => Op::Await,
+            YIELD => Op::Yield,
             LIST_PUSH => Op::ListPush(u32_at(code, pc + 1)?),
             LIST_SET => Op::ListSet(u32_at(code, pc + 1)?),
             MAKE_TUPLE => Op::MakeTuple(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
@@ -622,7 +639,10 @@ impl Op {
             | Op::NewMap
             | Op::NewSet
             | Op::Call(_)
-            | Op::CallExtern(_) => (0, 1),
+            | Op::CallExtern(_)
+            | Op::Spawn(_)
+            | Op::Yield => (0, 1),
+            Op::Await => (1, 1),
             Op::StoreLocal(_) | Op::Pop | Op::Print | Op::Return | Op::ListPush(_) => (1, 0),
             Op::ListSet(_) | Op::MapSet(_) => (2, 0),
             Op::SetAdd(_) | Op::Remove(_) => (1, 0),
@@ -744,6 +764,9 @@ mod tests {
             Op::PushUnit,
             Op::Call(2),
             Op::CallExtern(1),
+            Op::Spawn(3),
+            Op::Await,
+            Op::Yield,
             Op::Return,
             Op::Trap,
             Op::NewList,

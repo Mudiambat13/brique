@@ -1,0 +1,4 @@
+// error: operator `==` cannot compare `Task<Int>`: task handles have no equality
+async fn f() -> Int { return 1; }
+let a = f();
+print(a == a);

@@ -33,15 +33,15 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.brique", "match": "\\b(if|else|while|for|in|loop|break|continue|return|match)\\b" },
-        { "name": "keyword.declaration.brique", "match": "\\b(let|var|fn|struct|enum|import|pub)\\b" },
+        { "name": "keyword.control.brique", "match": "\\b(if|else|while|for|in|loop|break|continue|return|match|await)\\b" },
+        { "name": "keyword.declaration.brique", "match": "\\b(let|var|fn|struct|enum|import|pub|async)\\b" },
         { "name": "constant.language.boolean.brique", "match": "\\b(true|false)\\b" },
-        { "name": "invalid.illegal.reserved.brique", "match": "\\b(const|trait|impl|async|await)\\b" }
+        { "name": "invalid.illegal.reserved.brique", "match": "\\b(const|trait|impl)\\b" }
       ]
     },
     "types": {
       "name": "support.type.brique",
-      "match": "\\b(Int|Float|Bool|String|Unit|List|Map|Set)\\b"
+      "match": "\\b(Int|Float|Bool|String|Unit|List|Map|Set|Task)\\b"
     },
     "builtins": {
       "name": "support.function.builtin.brique",

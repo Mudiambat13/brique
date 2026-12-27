@@ -658,6 +658,9 @@ impl Gen<'_, '_> {
             ExprKind::List(_) | ExprKind::Index { .. } | ExprKind::Len(_) => {
                 return unsupported("lists", line)
             }
+            ExprKind::Spawn { .. } | ExprKind::Await(_) | ExprKind::Yield => {
+                return unsupported("async tasks", line)
+            }
             ExprKind::StrCall { .. } => return unsupported("string library functions", line),
             ExprKind::ListCall { .. } => return unsupported("list library functions", line),
             ExprKind::IoCall { .. } => return unsupported("input/output functions", line),
