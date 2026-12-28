@@ -1,11 +1,11 @@
-# Bytecode and VM (format version 16)
+# Bytecode and VM (format version 17)
 
 ## `.bbc` container
 
 All integers little-endian.
 
 ```
-"BQBC"  u16 version(=16)  u16 reserved(=0)
+"BQBC"  u16 version(=17)  u16 reserved(=0)
 u32 const_count   { u8 tag(=1 string)  u32 len  utf8 bytes }*
 u32 extern_count  { u8 has_lib [u32 len lib] · u32 len name · u8 nparams ·
                     u8 param_type* · u8 ret_type }*      (types: Int 0, Int32 1, Float 2, Unit 3)
@@ -82,7 +82,7 @@ remaining input are rejected.
 | IO | AE | u8 function | like STR for input/output: ReadLine 0 (0 args), ReadFile 1, WriteFile 2, AppendFile 3 (all four push a `Result`; `Ok` holds Unit for the last two), FileExists 4 (pushes Bool) |
 | MATH | AD | u8 function | like STR for math: AbsInt 0, AbsFloat 1, Sqrt 2, Pow 3, Floor 4, Ceil 5, Round 6, MinInt 7, MaxInt 8, MinFloat 9, MaxFloat 10, Sin 11, Cos 12, Tan 13, Ln 14, Exp 15 |
 | LIST | AC | u8 function | like STR for lists: Sort 0, Reverse 1, SumInt 2, SumFloat 3, MinInt 4, MaxInt 5, MinFloat 6, MaxFloat 7, Range 8, Slice 9 |
-| STR | AB | u8 function | pops the function's arguments (first one deepest), pushes the result: Len 0, Contains 1, StartsWith 2, EndsWith 3, Find 4, Substr 5, ToUpper 6, ToLower 7, Trim 8, Replace 9, Split 10, Join 11, IntToStr 12, FloatToStr 13, BoolToStr 14, ParseInt 15, IsInt 16 |
+| STR | AB | u8 function | pops the function's arguments (first one deepest), pushes the result: Len 0, Contains 1, StartsWith 2, EndsWith 3, Find 4, Substr 5, ToUpper 6, ToLower 7, Trim 8, Replace 9, Split 10, Join 11, IntToStr 12, FloatToStr 13, BoolToStr 14, ParseInt 15 (pushes a `Result`), IsInt 16 |
 | ASSERT_FAIL | AA | u32 const | (raises the run-time error `AssertionFailed` with the string constant as message; emitted after `JUMP_IF_TRUE ok` by `assert`) |
 | JUMP_IF_NOT_LT / LE / GT / GE | A6 / A7 / A8 / A9 | u32 target | a b → (jumps if the comparison is false) |
 
@@ -97,7 +97,7 @@ comparisons, `NEG` and `NOT` (never an operation that would fail at run time).
 Because the step limit counts
 executed instructions, optimized code uses fewer steps than unoptimized code.
 The VM predecodes each function once into an instruction array. Versions 7 to 10
-files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`, 16 `UNWRAP`, the `Result` enum and `IO` returning it).
+files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`, 16 `UNWRAP`, the `Result` enum and `IO` returning it, 17 `STR` ParseInt returning it).
 
 Enums have a table like structs (name, and variants with payload sizes), placed
 between the struct table and the function table. Payload values are read with
@@ -107,8 +107,8 @@ jumps.
 
 The built-in `Result` is an ordinary enum that the compiler always puts at index
 0 (`Ok` is variant 0, `Err` is variant 1); user enums follow. The verifier
-rejects a module that uses a `Result`-returning `IO` function unless enum 0 has
-that shape. `?` also has no instruction of its own: the result is kept in a
+rejects a module that uses a `Result`-returning `IO` or `STR` function unless
+enum 0 has that shape. `?` also has no instruction of its own: the result is kept in a
 hidden local, and on `Err` the function pops whatever the unfinished expression
 had on the stack and returns the result.
 

@@ -30,8 +30,8 @@ warnings. Only what is listed below exists; the rest of the
 * Standard library: strings (`split`, `join`, `replace`, `to_string`,
   `parse_int`, …), lists (`sort`, `sum`, `range`, `slice`, …), math (`sqrt`,
   `pow`, `floor`, …) and I/O (`read_line`, `read_file`, `write_file`, …)
-* `Result<T, E>` with `Ok`, `Err`, `match` and `?`: I/O failures are values the
-  program can handle
+* `Result<T, E>` with `Ok`, `Err`, `match` and `?`: I/O failures and invalid
+  number input are values the program can handle
 * Cooperative tasks: `async fn`, `await`, `yield_now()` (one thread, no
   parallelism, no timers or channels)
 * Calls into C: `extern "lib" fn` with `Int`, `Int32`, `Float` and `Unit` only,
@@ -178,7 +178,7 @@ tools ✅ (LSP: diagnostics only) · 0.9.0 runtime & stdlib ✅ (VM only; FFI sc
 
 ## Documentation
 
-* [Language reference (0.4.0-dev)](docs/specification/language.md)
+* [Language reference](docs/specification/language.md)
 * [Grammar (EBNF)](docs/specification/grammar.ebnf)
 * [Architecture](docs/architecture/overview.md)
 * [Bytecode and VM](docs/runtime/bytecode.md)

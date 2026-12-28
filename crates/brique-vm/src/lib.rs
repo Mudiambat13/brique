@@ -1914,18 +1914,13 @@ impl Frame<'_> {
             }
             StrFn::ParseInt => {
                 let s = self.pop_str(at)?;
-                match s.parse::<i64>() {
-                    Ok(n) => self.stack.push(Value::Int(n)),
-                    Err(_) => {
-                        let shown: String = s.chars().take(40).collect();
-                        let dots = if s.chars().count() > 40 { "..." } else { "" };
-                        return Err(self.fail(
-                            at,
-                            RuntimeErrorKind::InvalidConversion,
-                            format!("cannot parse \"{shown}{dots}\" as Int"),
-                        ));
-                    }
-                }
+                let result = s.parse::<i64>().map(Value::Int).map_err(|_| {
+                    // quote only the start of a long input
+                    let shown: String = s.chars().take(40).collect();
+                    let dots = if shown.len() < s.len() { "..." } else { "" };
+                    format!("cannot parse \"{shown}{dots}\" as Int")
+                });
+                self.push_result(result);
             }
             StrFn::IsInt => {
                 let s = self.pop_str(at)?;

@@ -536,8 +536,8 @@ immutable; every function returns a new value.
 | `split(s, sep)` | `List<String>`; an empty `sep` splits into characters; consecutive separators give empty strings |
 | `join(parts, sep)` | `String` from a `List<String>` |
 | `to_string(x)` | text of an `Int`, `Float` (printed like `print`) or `Bool` |
-| `parse_int(s)` | `Int`; the run-time error `cannot parse "..." as Int` unless `s` is an optionally signed decimal number that fits |
-| `is_int(s)` | `Bool`: whether `parse_int(s)` would succeed |
+| `parse_int(s)` | `Result<Int, String>`; `Ok` when `s` is an optionally signed decimal number that fits, otherwise `Err("cannot parse \"...\" as Int")` |
+| `is_int(s)` | `Bool`: whether `parse_int(s)` would be `Ok` |
 
 `len` and `contains` are built in like their list versions. The other names are
 ordinary library names: a function you define with the same name takes

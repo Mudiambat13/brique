@@ -3987,7 +3987,11 @@ impl Checker {
             "replace" => (F::Replace, vec![s.clone(), s.clone(), s], Type::String),
             "split" => (F::Split, vec![s.clone(), s], strs),
             "join" => (F::Join, vec![strs, s], Type::String),
-            "parse_int" => (F::ParseInt, vec![s], Type::Int),
+            "parse_int" => (
+                F::ParseInt,
+                vec![s],
+                Type::Result(Box::new(Type::Int), Box::new(Type::String)),
+            ),
             "is_int" => (F::IsInt, vec![s], Type::Bool),
             "to_string" => match first_ty {
                 Some(Type::Int) => (F::IntToStr, vec![Type::Int], Type::String),

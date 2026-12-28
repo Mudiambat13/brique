@@ -19,5 +19,9 @@ false
 1
 inner in
 outer out
+Ok(42)
+Err("cannot parse \"4 2\" as Int")
+Err("cannot parse \"99999999999999999999\" as Int")
+-1
 Ok(3)
 Err("not positive")

@@ -6,7 +6,7 @@ release may change the language.
 
 ## [Unreleased]
 
-The bytecode format is now version 16: `.bbc` files from 0.9.0 must be
+The bytecode format is now version 17: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
@@ -22,6 +22,8 @@ recompiled.
   `append_file` return `Result<Unit, String>`. To keep the previous behaviour
   for files, wrap the call in `unwrap(..)`.
 - **Breaking:** at end of input `read_line` returns `Err` instead of `""`.
+- **Breaking:** `parse_int` returns `Result<Int, String>` instead of stopping
+  the program on invalid text; `unwrap(parse_int(s))` keeps the old behaviour.
 - **Breaking:** `Result` is now a built-in type name.
 
 ## [0.9.0] - 2026-12-27
