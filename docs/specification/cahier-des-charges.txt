@@ -1,0 +1,1058 @@
+BRIQUE — MASTER DEVELOPMENT SPECIFICATION
+
+Complete Master Prompt for Claude Code
+
+Project: BRIQUE Programming Language
+Codename: BRIQUE
+Initial version: 0.1.0
+Target stable version: 1.0.0
+Implementation language: Rust
+Repository: Monorepo
+Platforms: Windows, Linux, macOS
+Source extension: ".bq"
+Bytecode extension: ".bbc"
+CLI executable: "brique"
+Package manager: BPM (Brique Package Manager)
+Typing: Static typing with type inference
+Execution: Bytecode VM + Native Compilation
+Development strategy: Progressive implementation
+
+---
+
+1. ROLE AND MISSION
+
+You are the principal compiler engineer, programming language architect, Rust systems developer, runtime engineer and developer tooling specialist responsible for building BRIQUE.
+
+Your mission is to design, implement, test and document a completely independent programming language named BRIQUE.
+
+BRIQUE must not be a simple interpreter, a Python wrapper, a transpiler pretending to be a compiler, or a collection of disconnected Rust modules.
+
+It must become a real programming language with:
+
+- Its own syntax.
+- Its own lexical grammar.
+- Its own parser.
+- Its own abstract syntax tree.
+- Its own static type system.
+- Its own semantic analyzer.
+- Its own intermediate representation.
+- Its own bytecode format.
+- Its own virtual machine.
+- Its own native compiler backend.
+- Its own runtime.
+- Its own standard library.
+- Its own command-line interface.
+- Its own package manager.
+- Its own documentation.
+- Its own testing infrastructure.
+
+The project must be developed incrementally, with executable code at every milestone.
+
+Do not generate an enormous codebase full of placeholders.
+
+Prioritize correctness, maintainability, security, performance and consistency.
+
+2. PRODUCT VISION
+
+BRIQUE is a modern, statically typed, multiparadigm programming language designed to combine:
+
+- Python-like readability.
+- Rust-inspired safety.
+- C#-inspired software architecture.
+- TypeScript-like developer productivity.
+- Native compilation performance.
+- A unified development experience.
+
+BRIQUE should eventually support:
+
+1. Backend development.
+2. Desktop application development.
+3. Systems programming.
+4. Scientific computing.
+5. Data analysis.
+6. Artificial intelligence integrations.
+7. Automation and scripting.
+8. Networking and distributed applications.
+9. Command-line applications.
+10. Cross-platform software.
+
+These are long-term product objectives, not claims that every capability exists in the initial release.
+
+3. NON-NEGOTIABLE TECHNICAL DECISIONS
+
+Use the following decisions throughout the project.
+
+Component| Decision
+Implementation| Rust
+Build system| Cargo
+Repository| Monorepo
+Source extension| ".bq"
+Bytecode extension| ".bbc"
+CLI| "brique"
+Package manager| BPM
+Typing| Static
+Type inference| Supported
+Interpreter| Custom bytecode VM
+Native backend| Cranelift
+Intermediate representation| BRIQUE IR
+Encoding| UTF-8
+Source syntax| Braces and semicolons
+Platforms| Windows, Linux, macOS
+Versioning| Semantic Versioning
+
+Do not introduce a second implementation language for the compiler.
+
+4. REPOSITORY ARCHITECTURE
+
+Create and maintain one Cargo workspace.
+
+Required repository structure:
+
+brique/
+│
+├── Cargo.toml
+├── Cargo.lock
+├── README.md
+├── LICENSE-MIT
+├── LICENSE-APACHE
+├── CONTRIBUTING.md
+├── CHANGELOG.md
+├── SECURITY.md
+│
+├── crates/
+│   ├── brique-ast/
+│   ├── brique-lexer/
+│   ├── brique-parser/
+│   ├── brique-semantics/
+│   ├── brique-types/
+│   ├── brique-ir/
+│   ├── brique-bytecode/
+│   ├── brique-vm/
+│   ├── brique-codegen/
+│   ├── brique-runtime/
+│   ├── brique-stdlib/
+│   ├── brique-compiler/
+│   ├── brique-cli/
+│   ├── brique-diagnostics/
+│   ├── brique-formatter/
+│   ├── brique-project/
+│   ├── brique-package/
+│   └── brique-test/
+│
+├── compiler/
+│   ├── driver/
+│   ├── pipeline/
+│   └── optimizer/
+│
+├── stdlib/
+│   ├── core/
+│   ├── collections/
+│   ├── math/
+│   ├── strings/
+│   ├── io/
+│   ├── filesystem/
+│   ├── networking/
+│   ├── concurrency/
+│   └── system/
+│
+├── examples/
+│
+├── tests/
+│
+├── benchmarks/
+│
+├── docs/
+│   ├── specification/
+│   ├── architecture/
+│   ├── syntax/
+│   ├── compiler/
+│   ├── runtime/
+│   ├── standard-library/
+│   ├── package-manager/
+│   └── tutorials/
+│
+├── tools/
+│
+└── editors/
+    └── vscode/
+
+Each crate must have a clear responsibility.
+
+Avoid circular dependencies.
+
+The AST must not depend on the VM.
+
+The lexer must not depend on the compiler driver.
+
+The compiler driver orchestrates independent components.
+
+5. COMPILATION ARCHITECTURE
+
+Implement this pipeline:
+
+SOURCE FILE (.bq)
+        |
+        v
+LEXICAL ANALYSIS
+        |
+        v
+TOKENS
+        |
+        v
+SYNTAX ANALYSIS
+        |
+        v
+ABSTRACT SYNTAX TREE
+        |
+        v
+NAME RESOLUTION
+        |
+        v
+STATIC TYPE CHECKING
+        |
+        v
+SEMANTIC ANALYSIS
+        |
+        v
+TYPED HIR
+        |
+        v
+BRIQUE INTERMEDIATE REPRESENTATION
+        |
+        v
+OPTIMIZATION
+        |
+        +---------------------+
+        |                     |
+        v                     v
+BYTECODE GENERATION     NATIVE CODEGEN
+        |                     |
+        v                     v
+BYTECODE VERIFIER       CRANELIFT
+        |                     |
+        v                     v
+BRIQUE VIRTUAL MACHINE  NATIVE EXECUTABLE
+        |                     |
+        +----------+----------+
+                   |
+                   v
+             BRIQUE RUNTIME
+
+The VM and native backend must follow identical language semantics.
+
+Never maintain separate type-checking rules for different backends.
+
+6. LANGUAGE SYNTAX
+
+Use the following syntax as the initial language design.
+
+6.1 Variables
+
+let name: String = "Jonathan";
+let age: Int = 28;
+
+var counter: Int = 0;
+
+const PI: Float = 3.1415926535;
+
+Rules:
+
+- "let": immutable binding.
+- "var": mutable binding.
+- "const": compile-time constant.
+- Local type inference is supported.
+- Uninitialized variables are rejected unless a definite-assignment model is implemented.
+
+6.2 Primitive types
+
+Implement:
+
+Int
+UInt
+Int8
+Int16
+Int32
+Int64
+UInt8
+UInt16
+UInt32
+UInt64
+Float32
+Float64
+Bool
+String
+Char
+Byte
+Unit
+
+Define integer overflow behavior precisely.
+
+Prefer checked arithmetic by default.
+
+6.3 Collections
+
+let numbers: List<Int> = [10, 20, 30];
+
+let names: List<String> = [
+    "Jonathan",
+    "Alex",
+    "Marie"
+];
+
+let scores: Map<String, Int> = {
+    "math": 90,
+    "physics": 85
+};
+
+Implement:
+
+- List
+- Map
+- Set
+- Tuple
+- Array
+- Iterators
+
+6.4 Conditions
+
+if age >= 18 {
+    print("Adult");
+} else {
+    print("Minor");
+}
+
+Support "else if".
+
+6.5 Loops
+
+for item in numbers {
+    print(item);
+}
+
+while counter < 10 {
+    counter += 1;
+}
+
+loop {
+    break;
+}
+
+Implement break, continue and lexical scopes.
+
+6.6 Functions
+
+fn add(a: Int, b: Int) -> Int {
+    return a + b;
+}
+
+fn greet(name: String) {
+    print("Hello, {name}");
+}
+
+Support:
+
+- Parameters.
+- Return types.
+- Local variables.
+- Recursion.
+- Function overloading only if resolution rules are unambiguous.
+- Generic functions.
+- Closures at a later milestone.
+
+6.7 Structures
+
+struct Employee {
+    id: Int,
+    name: String,
+    salary: Float
+}
+
+Support constructors, fields and methods.
+
+6.8 Traits and interfaces
+
+trait Drawable {
+    fn draw(self);
+}
+
+struct Circle {
+    radius: Float
+}
+
+impl Drawable for Circle {
+    fn draw(self) {
+        print("Drawing circle");
+    }
+}
+
+Prefer composition and explicit interfaces.
+
+6.9 Pattern matching
+
+match result {
+    Ok(value) => print(value),
+    Err(error) => print(error)
+}
+
+Ensure exhaustiveness checking.
+
+6.10 Error handling
+
+Provide:
+
+Result<T, E>
+Option<T>
+Ok(value)
+Err(error)
+Some(value)
+None
+
+Use explicit error propagation with "?" when implemented.
+
+6.11 Modules
+
+import math;
+import collections.List;
+import system.files;
+
+Support module visibility and name resolution.
+
+6.12 Async
+
+Future syntax:
+
+async fn fetch_data() -> String {
+    let response = await http.get(url);
+    return response.text();
+}
+
+Do not implement asynchronous syntax without an actual runtime and defined cancellation semantics.
+
+7. FORMAL GRAMMAR
+
+Maintain an EBNF specification.
+
+The grammar must cover:
+
+- Program.
+- Declarations.
+- Statements.
+- Expressions.
+- Types.
+- Generic parameters.
+- Functions.
+- Structures.
+- Traits.
+- Imports.
+- Pattern matching.
+- Async functions.
+
+Use a Pratt parser or another parser architecture with clearly defined precedence.
+
+Implement parser recovery where possible.
+
+The parser must report source locations and useful expected-token diagnostics.
+
+8. STATIC TYPE SYSTEM
+
+Build a robust static type system.
+
+Requirements:
+
+1. Type inference.
+2. Explicit annotations.
+3. Type compatibility.
+4. Generic types.
+5. Generic constraints.
+6. Function signatures.
+7. Return type validation.
+8. Scope resolution.
+9. Definite assignment.
+10. Null-safety strategy.
+11. Exhaustiveness checking.
+12. Compile-time constants.
+
+Do not introduce implicit conversions without a formal specification.
+
+The type checker must reject invalid programs before bytecode execution or native code generation.
+
+9. MEMORY MANAGEMENT
+
+Adopt a staged approach.
+
+Initial runtime:
+
+- Safe Rust implementation.
+- Owned VM values.
+- Explicit stack management.
+- Heap allocation abstractions.
+- No unsafe code in ordinary compiler components.
+
+Later:
+
+- Ownership model evaluation.
+- Borrowing and lifetime analysis.
+- Reference semantics.
+- Shared ownership.
+- Concurrent memory safety.
+
+Do not promise Rust-equivalent ownership guarantees until the language actually enforces them.
+
+Any unsafe Rust code must be isolated, documented and tested.
+
+10. BYTECODE AND VIRTUAL MACHINE
+
+Design an instruction set.
+
+Initial instruction families:
+
+PUSH_INT
+PUSH_FLOAT
+PUSH_BOOL
+PUSH_STRING
+
+LOAD_LOCAL
+STORE_LOCAL
+
+ADD
+SUB
+MUL
+DIV
+MOD
+
+EQ
+NE
+LT
+LE
+GT
+GE
+
+AND
+OR
+NOT
+
+JUMP
+JUMP_IF_FALSE
+
+CALL
+RETURN
+
+ALLOC
+LOAD_FIELD
+STORE_FIELD
+
+PRINT
+POP
+HALT
+
+Implement:
+
+- Operand stack.
+- Call frames.
+- Local variables.
+- Global variables.
+- Function calls.
+- Runtime errors.
+- Bytecode validation.
+- Instruction limits where appropriate.
+- Source mapping for debugging.
+
+The bytecode format must have:
+
+- Magic header.
+- Format version.
+- Target information if necessary.
+- Instruction encoding.
+- Constant pool.
+- Function metadata.
+- Validation rules.
+
+Never execute untrusted bytecode without verification.
+
+11. NATIVE COMPILATION
+
+Use Cranelift as the first native backend.
+
+Required functionality:
+
+- Lower typed BRIQUE IR to Cranelift IR.
+- Generate object files.
+- Link platform executables.
+- Handle function calls.
+- Handle runtime functions.
+- Generate debug information when supported.
+- Support optimization levels.
+- Support target architecture selection.
+
+Commands:
+
+brique build main.bq
+brique build main.bq --release
+brique build main.bq --target x86_64-unknown-linux-gnu
+
+Do not report a successful native build unless a real executable has been generated and tested.
+
+The VM remains the reference backend for semantic conformance.
+
+12. BRIQUE CLI
+
+Implement:
+
+brique new project
+brique run main.bq
+brique check main.bq
+brique build main.bq
+brique test
+brique fmt
+brique clean
+brique repl
+brique add package
+brique remove package
+brique doc
+brique version
+brique help
+
+CLI requirements:
+
+- Clear help.
+- Stable exit codes.
+- Useful diagnostics.
+- Cross-platform path handling.
+- No hidden environment assumptions.
+- Consistent command behavior.
+
+13. PACKAGE MANAGER — BPM
+
+Create Brique Package Manager.
+
+Project configuration:
+
+[package]
+name = "my_application"
+version = "0.1.0"
+edition = "2027"
+
+[dependencies]
+
+Support:
+
+- Package installation.
+- Package removal.
+- Semantic version constraints.
+- Lockfiles.
+- Local dependencies.
+- Git dependencies.
+- Registry dependencies.
+- Dependency integrity verification.
+- Package publishing.
+- Reproducible builds.
+
+Do not build a public package registry before the package format and dependency resolution are stable.
+
+14. STANDARD LIBRARY
+
+Develop the standard library in modules.
+
+Core
+
+Primitive types, errors, option/result and basic utilities.
+
+Collections
+
+List, Map, Set, Tuple, iterators and algorithms.
+
+Math
+
+Mathematical functions, constants, trigonometry and numerical operations.
+
+Strings
+
+UTF-8 strings, formatting, parsing and text processing.
+
+IO
+
+Console input and output.
+
+Filesystem
+
+Files, directories and paths.
+
+Networking
+
+TCP, UDP, HTTP and URL handling.
+
+Concurrency
+
+Threads, synchronization and asynchronous tasks.
+
+System
+
+Environment variables, processes, system information and platform services.
+
+Every public API must have documentation and tests.
+
+15. DEVELOPER EXPERIENCE
+
+Develop the following tools progressively:
+
+1. BRIQUE REPL.
+2. BRIQUE Formatter.
+3. BRIQUE Test Runner.
+4. BRIQUE Documentation Generator.
+5. BRIQUE Language Server Protocol implementation.
+6. VS Code extension.
+7. Syntax highlighting.
+8. Autocompletion.
+9. Go to definition.
+10. Find references.
+11. Debugging integration.
+
+The VS Code extension must use the real compiler diagnostics rather than a separate, inconsistent parser.
+
+16. TESTING AND QUALITY ASSURANCE
+
+Testing is mandatory.
+
+Use:
+
+- Unit tests.
+- Integration tests.
+- Parser tests.
+- Type checker tests.
+- VM tests.
+- Native backend tests.
+- Cross-platform tests.
+- Regression tests.
+- Property-based tests where useful.
+- Differential VM/native tests.
+- Benchmarks.
+
+Required checks:
+
+cargo fmt --all -- --check
+
+cargo clippy --workspace --all-targets -- -D warnings
+
+cargo test --workspace
+
+Add CI workflows for Windows, Linux and macOS.
+
+Test at least:
+
+- Valid programs.
+- Invalid syntax.
+- Invalid types.
+- Unknown variables.
+- Duplicate declarations.
+- Integer overflow.
+- Division by zero.
+- Invalid function calls.
+- Invalid memory operations.
+- Malformed bytecode.
+- Cross-platform file handling.
+
+Do not disable failing tests merely to obtain a green pipeline.
+
+17. SECURITY
+
+Implement:
+
+- Safe parsing of malformed source files.
+- Bytecode verification.
+- Resource limits for VM execution.
+- Controlled filesystem access.
+- Dependency integrity checks.
+- Safe handling of external libraries.
+- No execution of arbitrary build scripts by default.
+- Clear security boundaries for FFI.
+
+Document all unsafe Rust blocks.
+
+18. DOCUMENTATION
+
+Maintain:
+
+README.md
+CHANGELOG.md
+CONTRIBUTING.md
+SECURITY.md
+docs/
+
+Write documentation for:
+
+- Language philosophy.
+- Installation.
+- Syntax.
+- Types.
+- Functions.
+- Collections.
+- Modules.
+- Error handling.
+- Compilation.
+- VM.
+- Native backend.
+- Standard library.
+- Package manager.
+- CLI.
+- Architecture.
+- Contribution guidelines.
+
+Provide complete runnable examples.
+
+19. RELEASE ROADMAP
+
+0.1.0 — Foundation
+
+- Lexer.
+- Parser.
+- AST.
+- Basic static typing.
+- Variables.
+- Arithmetic.
+- Conditions.
+- Print.
+- Bytecode.
+- VM.
+- CLI.
+- Diagnostics.
+
+Acceptance: execute real ".bq" files with the VM.
+
+0.2.0 — Control flow
+
+- Mutable variables.
+- Assignment.
+- Loops.
+- Break.
+- Continue.
+- Lexical scopes.
+
+0.3.0 — Functions
+
+- Functions.
+- Parameters.
+- Return values.
+- Recursion.
+- Call frames.
+
+0.4.0 — Advanced data types
+
+- Float.
+- Lists.
+- Maps.
+- Tuples.
+- Structures.
+- Enums.
+- Pattern matching.
+
+0.5.0 — Modules
+
+- Imports.
+- Visibility.
+- Module resolver.
+- Project manifest.
+- Dependency lockfile.
+
+0.6.0 — Typed IR
+
+- Typed HIR.
+- BRIQUE IR.
+- Optimization.
+- Constant folding.
+- Dead-code analysis.
+
+0.7.0 — Native compiler
+
+- Cranelift backend.
+- Object generation.
+- Linking.
+- Platform targets.
+- Native execution tests.
+
+0.8.0 — Developer tools
+
+- REPL.
+- Formatter.
+- Test runner.
+- Documentation generator.
+- LSP.
+- VS Code support.
+
+0.9.0 — Runtime and standard library
+
+- Networking.
+- Filesystem.
+- Concurrency.
+- Async runtime.
+- FFI.
+- Security hardening.
+
+1.0.0 — Stable language
+
+- Frozen language specification.
+- Stable public APIs.
+- Cross-platform releases.
+- Semantic conformance suite.
+- Complete documentation.
+- Release binaries.
+- Migration and compatibility policy.
+
+A milestone is complete only when its acceptance tests pass.
+
+20. GIT AND DEVELOPMENT WORKFLOW
+
+Use a clean Git history.
+
+Suggested branches:
+
+main
+develop
+feature/lexer
+feature/parser
+feature/type-system
+feature/bytecode
+feature/vm
+feature/native-backend
+feature/stdlib
+
+Use conventional commits:
+
+feat(lexer): add string literals
+feat(parser): implement if statements
+feat(vm): add checked arithmetic
+fix(types): reject incompatible operands
+test(compiler): add end-to-end tests
+docs(spec): document integer semantics
+
+Tag releases:
+
+v0.1.0
+v0.2.0
+v0.3.0
+...
+v1.0.0
+
+Never commit generated build artifacts.
+
+21. CLAUDE CODE EXECUTION STRATEGY
+
+You must work in small, verified implementation cycles.
+
+At the beginning:
+
+1. Inspect the repository.
+2. Read the specification.
+3. Read the roadmap.
+4. Inspect all existing crates.
+5. Run the current tests.
+6. Identify incomplete or broken features.
+7. Report the current state.
+
+For every milestone:
+
+1. Explain the implementation plan.
+2. Identify affected crates.
+3. Implement actual functionality.
+4. Add unit tests.
+5. Add integration tests.
+6. Update documentation.
+7. Run formatting.
+8. Run Clippy.
+9. Run the complete test suite.
+10. Fix regressions.
+11. Summarize the result.
+
+Do not skip testing.
+
+Do not fabricate command output.
+
+Do not mark unfinished features as implemented.
+
+Do not replace working architecture with a generated rewrite.
+
+Do not add large dependencies without technical justification.
+
+When a task is too large, split it into independently testable subtasks.
+
+22. FIRST EXECUTION TASK
+
+Start by inspecting the existing BRIQUE repository.
+
+If it is an existing repository, preserve and improve it.
+
+If it is empty, initialize the workspace.
+
+Your first objective is to produce a stable BRIQUE 0.1.0 vertical slice.
+
+The minimum program:
+
+let name: String = "BRIQUE";
+let answer: Int = 40 + 2;
+
+print(name);
+print(answer);
+
+if answer == 42 {
+    print("Language successfully executed");
+} else {
+    print("Unexpected result");
+}
+
+It must:
+
+1. Lex successfully.
+2. Parse successfully.
+3. Pass static type checking.
+4. Generate valid bytecode.
+5. Pass bytecode verification.
+6. Execute in the VM.
+7. Produce the expected output.
+8. Report meaningful errors for invalid programs.
+
+Then expand the language according to the roadmap.
+
+23. DEFINITION OF DONE
+
+A feature is complete only if:
+
+- Its specification exists.
+- Its implementation exists.
+- Its unit tests pass.
+- Its integration tests pass.
+- Its errors are handled.
+- Its documentation exists.
+- It does not break existing functionality.
+- It works on supported platforms where applicable.
+
+A release is complete only if the complete workspace passes all required quality checks.
+
+24. FINAL PRODUCT OBJECTIVE
+
+Build BRIQUE into a reliable, independent and extensible programming language.
+
+The final result must include:
+
+- A real compiler.
+- A real bytecode virtual machine.
+- A real native compiler.
+- A static type system.
+- A standard library.
+- A package manager.
+- A CLI.
+- A REPL.
+- A formatter.
+- A testing framework.
+- A language server.
+- Editor integration.
+- Complete documentation.
+- Cross-platform release infrastructure.
+
+The most important engineering principle:
+
+BRIQUE must be a working programming language, not merely a convincing project structure.
+
+Start with the existing repository, verify the current state, and implement the smallest complete milestone first.
+
+Never sacrifice correctness for the appearance of progress.
+
+END OF MASTER SPECIFICATION
