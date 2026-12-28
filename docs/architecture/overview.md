@@ -1,4 +1,4 @@
-# Architecture (0.1.0)
+# Architecture
 
 ```
 source ─lex─▶ tokens ─parse─▶ AST ─check─▶ typed HIR ─emit─▶ Module
@@ -19,7 +19,7 @@ source ─lex─▶ tokens ─parse─▶ AST ─check─▶ typed HIR ─emit�
 | `brique-vm` | reference interpreter, runtime limits | bytecode |
 | `brique-compiler` | HIR → bytecode emitter, phase orchestration | all of the above |
 | `brique-ffi` | binds and calls scalar C functions (`libloading`); the other crate with `unsafe` (`call.rs`) | types |
-| `brique-native` | HIR → machine code with Cranelift (JIT), scalar subset; the only crate with `unsafe` (`ffi.rs`) | semantics, vm (error type, limits) |
+| `brique-native` | HIR → machine code with Cranelift (JIT), scalar subset; `unsafe` confined to `ffi.rs` | semantics, vm (error type, limits) |
 | `brique-cli` | `brique` executable | compiler, vm, bytecode, native (optional feature) |
 
 Rules enforced by the graph: the AST and bytecode crates know nothing about the

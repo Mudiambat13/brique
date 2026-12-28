@@ -165,16 +165,16 @@ examples/  tests/     sample programs and end-to-end fixtures
 ```
 
 Crates from the master specification that have no code yet (`brique-ir`,
-`brique-codegen`, `brique-runtime`, `brique-stdlib`, `brique-formatter`,
-`brique-project`, `brique-package`, `brique-test`, `compiler/`, `stdlib/`,
-`editors/`, `benchmarks/`) are deliberately not created as empty shells; each is
+`brique-codegen`, `brique-runtime`, `brique-stdlib`, `brique-project`,
+`brique-package`, `brique-test`, `compiler/`, `stdlib/`, `benchmarks/`,
+`tools/`) are deliberately not created as empty shells; each is
 added in the milestone that needs it.
 
 ## Roadmap
 
 0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types ✅ ·
-0.5.0 modules ✅ · 0.6.0 optimizer and faster VM ✅ (a real typed IR is not done) · 0.7.0 native (Cranelift) ✅ scalar subset only · 0.8.0 developer
-tools ✅ (LSP: diagnostics only) · 0.9.0 runtime & stdlib ✅ (VM only; FFI scalars only; async cooperative only) · 1.0.0 stable.
+0.5.0 modules ✅ (no lockfile) · 0.6.0 optimizer and faster VM ✅ (a real typed IR is not done) · 0.7.0 native (Cranelift) ⚠️ JIT only, scalar subset (no executables) · 0.8.0 developer
+tools ✅ (LSP: diagnostics only) · 0.9.0 runtime & stdlib ✅ (VM only; no networking; FFI scalars only; async cooperative only) · 1.0.0 stable.
 
 ## Documentation
 

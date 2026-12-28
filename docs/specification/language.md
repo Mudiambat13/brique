@@ -48,9 +48,10 @@ print(len(ys));                  // number of elements
   parameter, a return type, an assignment target, or the other side of `==`.
   Without one it is an error.
 * `push(xs, v);` and `xs[i] = v;` require `xs` to be a plain `var` variable
-  holding a list. They cannot target a `let`, a parameter or an expression
-  such as `a[0][1] = v` (nested element assignment is not supported yet), and
-  compound forms like `xs[i] += 1` are rejected; write `xs[i] = xs[i] + 1`.
+  holding a list. They cannot target a `let` or a parameter. Element
+  assignment also works through nesting and fields (`g[0][1] = v`,
+  `p.items[0] = v`), but `push` takes a list variable only, and compound forms
+  like `xs[i] += 1` are rejected; write `xs[i] = xs[i] + 1`.
 * Indexing outside `0..len` (including negative indexes) is a runtime error.
   A list may hold at most 10,000,000 elements. Tuple field numbers are checked
   at compile time.

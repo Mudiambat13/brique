@@ -26,6 +26,14 @@ recompiled.
   the program on invalid text; `unwrap(parse_int(s))` keeps the old behaviour.
 - **Breaking:** `Result` is now a built-in type name.
 
+### Fixed
+- The `brique` command no longer panics (exit code 101) when its output pipe is
+  closed, as in `brique help | head -1`.
+- CI now also runs on pushes to `master`.
+- `SECURITY.md` still described 0.1.0 (no file access, no FFI, no `unsafe`); it
+  now states that programs are not sandboxed. Other stale statements in the
+  docs and in `brique help` are corrected.
+
 ## [0.9.0] - 2026-12-27
 
 Runtime and standard library. The bytecode format is now version 15: `.bbc`
