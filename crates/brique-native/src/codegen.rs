@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use brique_ast::{BinaryOp, UnaryOp};
 use brique_diagnostics::SourceFile;
 use brique_semantics::hir::{self, Conversion, Expr, ExprKind, Stmt, StmtKind};
-use brique_types::Type;
+use brique_types::{StrFn, Type};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Value};
 use cranelift_codegen::settings::{self, Configurable};
@@ -84,6 +84,9 @@ struct Helpers {
     fail_assert: FuncRef,
     fmod: FuncRef,
     concat: FuncRef,
+    int_to_str: FuncRef,
+    float_to_str: FuncRef,
+    bool_to_str: FuncRef,
     str_eq: FuncRef,
 }
 
@@ -133,6 +136,9 @@ pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
     jb.symbol("rt_fail_assert", ffi::rt_fail_assert as *const u8);
     jb.symbol("rt_fmod", ffi::rt_fmod as *const u8);
     jb.symbol("rt_concat", ffi::rt_concat as *const u8);
+    jb.symbol("rt_int_to_str", ffi::rt_int_to_str as *const u8);
+    jb.symbol("rt_float_to_str", ffi::rt_float_to_str as *const u8);
+    jb.symbol("rt_bool_to_str", ffi::rt_bool_to_str as *const u8);
     jb.symbol("rt_str_eq", ffi::rt_str_eq as *const u8);
     let mut module = JITModule::new(jb);
     let ptr = module.target_config().pointer_type();
@@ -298,6 +304,9 @@ fn declare_helpers(
         fail_assert: import("rt_fail_assert", &[ptr, i, i, i], None)?,
         fmod: import("rt_fmod", &[f, f], Some(f))?,
         concat: import("rt_concat", &[ptr, i, i, i, i], Some(i))?,
+        int_to_str: import("rt_int_to_str", &[ptr, i, i, i], Some(i))?,
+        float_to_str: import("rt_float_to_str", &[ptr, f, i, i], Some(i))?,
+        bool_to_str: import("rt_bool_to_str", &[ptr, i, i, i], Some(i))?,
         str_eq: import("rt_str_eq", &[ptr, i, i], Some(i))?,
     })
 }
@@ -314,6 +323,45 @@ impl Gen<'_, '_> {
         let v = self.b.declare_var(k.ir());
         self.vars.insert((slot, k), v);
         v
+    }
+
+    /// Calls a helper that returns a new string (or records an error).
+    fn string_call(&mut self, helper: FuncRef, values: &[Value], line: usize) -> Value {
+        let (line, func) = (self.iconst(line as i64), self.iconst(i64::from(self.func)));
+        let mut args = vec![self.ctx];
+        args.extend_from_slice(values);
+        args.extend([line, func]);
+        let inst = self.b.ins().call(helper, &args);
+        let result = self.b.inst_results(inst)[0];
+        self.propagate_error();
+        result
+    }
+
+    /// Interpolation: the parts joined left to right.
+    fn join_parts(&mut self, parts: &[Expr], line: usize) -> Res<Value> {
+        let Some((first, rest)) = parts.split_first() else {
+            return unsupported("an empty string join", line);
+        };
+        let mut joined = self.value(first)?;
+        for part in rest {
+            let next = self.value(part)?;
+            joined = self.string_call(self.h.concat, &[joined, next], line);
+        }
+        Ok(joined)
+    }
+
+    /// `to_string` of an `Int`, `Float` or `Bool`.
+    fn text_of(&mut self, arg: &Expr, line: usize) -> Res<Value> {
+        let v = self.value(arg)?;
+        Ok(match arg.ty {
+            Type::Int => self.string_call(self.h.int_to_str, &[v], line),
+            Type::Float => self.string_call(self.h.float_to_str, &[v], line),
+            Type::Bool => {
+                let wide = self.b.ins().uextend(types::I64, v);
+                self.string_call(self.h.bool_to_str, &[wide], line)
+            }
+            _ => return unsupported("converting this value to text", line),
+        })
     }
 
     fn iconst(&mut self, v: i64) -> Value {
@@ -667,6 +715,12 @@ impl Gen<'_, '_> {
             ExprKind::Spawn { .. } | ExprKind::Await(_) | ExprKind::Yield => {
                 return unsupported("async tasks", line)
             }
+            ExprKind::Concat(parts) => return self.join_parts(parts, line).map(Some),
+            ExprKind::Show(_) => return unsupported("interpolating this value", line),
+            ExprKind::StrCall {
+                f: StrFn::IntToStr | StrFn::FloatToStr | StrFn::BoolToStr,
+                args,
+            } if args.len() == 1 => return self.text_of(&args[0], line).map(Some),
             ExprKind::StrCall { .. } => return unsupported("string library functions", line),
             ExprKind::ListCall { .. } => return unsupported("list library functions", line),
             ExprKind::IoCall { .. } => return unsupported("input/output functions", line),

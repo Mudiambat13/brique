@@ -161,6 +161,10 @@ pub enum ExprKind {
     Str(String),
     /// The `Unit` value, as in `Ok()`.
     Unit,
+    /// Two or more `String` values joined left to right (or just one).
+    Concat(Vec<Expr>),
+    /// Any printable value as the text `print` would write.
+    Show(Box<Expr>),
     Local(u32),
     /// `[a, b]`; the expression's type is `List<T>`.
     List(Vec<Expr>),

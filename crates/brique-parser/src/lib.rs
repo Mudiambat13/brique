@@ -5,7 +5,7 @@
 
 use brique_ast::*;
 use brique_diagnostics::{Diagnostic, Span};
-use brique_lexer::{lex_at, Token, TokenKind};
+use brique_lexer::{lex_at, StrPart, Token, TokenKind};
 use std::collections::HashSet;
 
 /// Maximum syntactic nesting (blocks, parentheses, operator chains). Bounds the
@@ -1046,6 +1046,34 @@ impl Parser {
         }
     }
 
+    /// The holes of a string, each parsed as one expression.
+    #[inline(never)]
+    fn interpolation(&mut self, parts: Vec<StrPart>, span: Span) -> PResult<Expr> {
+        let mut out = Vec::with_capacity(parts.len());
+        for part in parts {
+            out.push(match part {
+                StrPart::Lit(text) => InterpPart::Lit(text),
+                StrPart::Code(tokens) => InterpPart::Expr(self.hole(tokens)?),
+            });
+        }
+        Ok(Expr {
+            kind: ExprKind::Interp(out),
+            span,
+        })
+    }
+
+    fn hole(&mut self, tokens: Vec<Token>) -> PResult<Expr> {
+        let outer = std::mem::replace(&mut self.tokens, tokens);
+        let pos = std::mem::replace(&mut self.pos, 0);
+        let result = self.nested_expr().and_then(|e| {
+            self.expect(TokenKind::RBrace, " to close this `{` in the string")?;
+            Ok(e)
+        });
+        self.tokens = outer;
+        self.pos = pos;
+        result
+    }
+
     fn atom(&mut self) -> PResult<Expr> {
         let tok = self.cur().clone();
         match tok.kind {
@@ -1069,6 +1097,10 @@ impl Parser {
                     kind: ExprKind::Str(s),
                     span: tok.span,
                 })
+            }
+            TokenKind::Interp(parts) => {
+                self.advance();
+                self.interpolation(parts, tok.span)
             }
             TokenKind::True | TokenKind::False => {
                 self.advance();
@@ -1593,6 +1625,10 @@ impl Parser {
                 self.advance();
                 simple(PatKind::Str(s), tok.span)
             }
+            TokenKind::Interp(_) => self.err(Diagnostic::error(
+                "patterns cannot use interpolation (write `{{` for a literal brace)",
+                tok.span,
+            )),
             TokenKind::Float(_) => self.err(
                 Diagnostic::error(
                     "floating-point literals cannot be used as patterns",
@@ -1727,6 +1763,16 @@ mod tests {
             ExprKind::Try(x) => format!("(? {})", sexp(x)),
             ExprKind::Int(n) => n.to_string(),
             ExprKind::Float(n) => format!("{n:?}"),
+            ExprKind::Interp(parts) => {
+                let a: Vec<_> = parts
+                    .iter()
+                    .map(|p| match p {
+                        InterpPart::Lit(s) => format!("{s:?}"),
+                        InterpPart::Expr(e) => sexp(e),
+                    })
+                    .collect();
+                format!("(str {})", a.join(" "))
+            }
             ExprKind::List(es) => {
                 let a: Vec<_> = es.iter().map(sexp).collect();
                 format!("[{}]", a.join(", "))
@@ -2459,5 +2505,14 @@ mod tests {
         assert!(!diags
             .iter()
             .any(|d| d.message.contains("nested too deeply")));
+    }
+
+    #[test]
+    fn string_holes_are_parsed_as_expressions() {
+        assert_eq!(
+            expr_of(r#""a{1 + 2}{"b{c}"}""#),
+            r#"(str "a" (+ 1 2) (str "b" c))"#
+        );
+        assert_eq!(expr_of(r#""{{x}}""#), r#""{x}""#);
     }
 }

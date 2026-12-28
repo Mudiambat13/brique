@@ -315,16 +315,16 @@ struct Defs<'a> {
 /// Longest error text quoted in the message of a failed `unwrap`.
 const MAX_UNWRAP_MESSAGE: usize = 300;
 
-/// Keeps only the first [`MAX_UNWRAP_MESSAGE`] bytes written to it, so that
-/// formatting a huge error value stays cheap.
-struct BoundedText<'a>(&'a mut Vec<u8>);
+/// Keeps only the first `.1` bytes written to it, so that formatting a huge
+/// value stays cheap.
+struct BoundedText<'a>(&'a mut Vec<u8>, usize);
 
 impl Write for BoundedText<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let room = MAX_UNWRAP_MESSAGE.saturating_sub(self.0.len());
+        let room = self.1.saturating_sub(self.0.len());
         if room == 0 {
             // stops the walk over a large value early
-            return Err(std::io::Error::other("message is long enough"));
+            return Err(std::io::Error::other("the text is long enough"));
         }
         self.0.extend_from_slice(&buf[..buf.len().min(room)]);
         Ok(buf.len().min(room))
@@ -926,6 +926,36 @@ impl Frame<'_> {
                     s.push_str(&b);
                     self.stack.push(Value::Str(Rc::from(s)));
                 }
+                Op::Show => {
+                    let v = self.pop(at)?;
+                    let mut text = Vec::new();
+                    // one byte over the limit tells "too long" from "exactly full"
+                    let room = limits.max_string_len.saturating_add(1);
+                    // the only possible error is the bound, checked just below
+                    let _ = write_value(
+                        &mut BoundedText(&mut text, room),
+                        &Defs {
+                            structs: &module.structs,
+                            enums: &module.enums,
+                        },
+                        &v,
+                        false,
+                        0,
+                    );
+                    if text.len() > limits.max_string_len {
+                        return Err(self.fail(
+                            at,
+                            RuntimeErrorKind::StringTooLong,
+                            format!(
+                                "string exceeds the limit of {} bytes",
+                                limits.max_string_len
+                            ),
+                        ));
+                    }
+                    // `write_value` only emits whole `&str` pieces
+                    let text = String::from_utf8_lossy(&text);
+                    self.stack.push(Value::Str(Rc::from(&*text)));
+                }
                 Op::Eq | Op::Ne => {
                     let b = self.pop(at)?;
                     let a = self.pop(at)?;
@@ -1505,7 +1535,8 @@ impl Frame<'_> {
     fn unwrap_failed(&self, at: usize, defs: &Defs, error: &Value) -> RuntimeError {
         let mut text = Vec::new();
         // writing to a `Vec` cannot fail
-        let _ = write_value(&mut BoundedText(&mut text), defs, error, false, 0);
+        let mut bounded = BoundedText(&mut text, MAX_UNWRAP_MESSAGE);
+        let _ = write_value(&mut bounded, defs, error, false, 0);
         let mut text = String::from_utf8_lossy(&text).into_owned();
         if text.len() >= MAX_UNWRAP_MESSAGE {
             text.push_str("...");

@@ -175,6 +175,7 @@ fn ends_value(k: &TokenKind, generic_close: bool) -> bool {
                 | TokenKind::Int(_)
                 | TokenKind::Float(_)
                 | TokenKind::Str(_)
+                | TokenKind::Interp(_)
                 | TokenKind::True
                 | TokenKind::False
                 | TokenKind::RParen
@@ -440,9 +441,12 @@ fn verify(src: &str, before: &[Token], formatted: &str) -> Result<(), FormatErro
             "formatted text does not lex".to_string(),
         ));
     }
-    let a: Vec<&TokenKind> = before.iter().map(|t| &t.kind).collect();
-    let b: Vec<&TokenKind> = after.iter().map(|t| &t.kind).collect();
-    if a != b {
+    let same = before.len() == after.len()
+        && before
+            .iter()
+            .zip(&after)
+            .all(|(a, b)| a.kind.same_as(&b.kind));
+    if !same {
         return Err(FormatError::Internal("tokens changed".to_string()));
     }
     if all_comments(src, before) != all_comments(formatted, &after) {
@@ -538,5 +542,12 @@ mod tests {
             format("let s = \"oops;\n"),
             Err(FormatError::Syntax(_))
         ));
+    }
+
+    #[test]
+    fn interpolated_strings_are_kept_as_written() {
+        let src = "let s = \"a { x +  1 } {{b}} {\"c{d}\"}\";\nlet t=-1;\n";
+        let out = f(src);
+        assert!(out.contains("\"a { x +  1 } {{b}} {\"c{d}\"}\""), "{out}");
     }
 }

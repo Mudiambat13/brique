@@ -1,0 +1,3 @@
+// error: must be a plain string literal
+let a = 1;
+assert(a == 1, "a is {a}");

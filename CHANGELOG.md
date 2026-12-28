@@ -6,13 +6,14 @@ release may change the language.
 
 ## [Unreleased]
 
-The bytecode format is now version 17: `.bbc` files from 0.9.0 must be
+The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
 - `Result<T, E>` with `Ok(..)` / `Err(..)`, `match` patterns, the `?` operator
   and `is_ok`, `is_err`, `unwrap`, `unwrap_or`.
 - A warning for a statement that ignores a `Result`.
+- String interpolation: `"Hello, {name}"`, with any expression in the braces.
 - `brique test` runs `test_*` functions that return a `Result` and fails them
   on `Err`.
 
@@ -25,11 +26,15 @@ recompiled.
 - **Breaking:** `parse_int` returns `Result<Int, String>` instead of stopping
   the program on invalid text; `unwrap(parse_int(s))` keeps the old behaviour.
 - **Breaking:** `Result` is now a built-in type name.
+- **Breaking:** `{` and `}` in string literals are now interpolation; write
+  `{{` and `}}` for literal braces.
 
 ### Fixed
 - The `brique` command no longer panics (exit code 101) when its output pipe is
   closed, as in `brique help | head -1`.
 - CI now also runs on pushes to `master`.
+- After syntax errors, later valid code could be rejected as "nested too
+  deeply".
 - `SECURITY.md` still described 0.1.0 (no file access, no FFI, no `unsafe`); it
   now states that programs are not sandboxed. Other stale statements in the
   docs and in `brique help` are corrected.

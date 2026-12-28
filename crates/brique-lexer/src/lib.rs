@@ -42,6 +42,8 @@ pub enum TokenKind {
     Int(i64),
     Float(f64),
     Str(String),
+    /// A string literal with `{...}` holes.
+    Interp(Vec<StrPart>),
     // punctuation
     LParen,
     RParen,
@@ -81,6 +83,24 @@ pub enum TokenKind {
 
 impl TokenKind {
     /// Human-readable description used in "expected X, found Y" messages.
+    /// Equality that ignores where the tokens inside string holes sit.
+    pub fn same_as(&self, other: &TokenKind) -> bool {
+        match (self, other) {
+            (TokenKind::Interp(a), TokenKind::Interp(b)) => {
+                a.len() == b.len()
+                    && a.iter().zip(b).all(|pair| match pair {
+                        (StrPart::Lit(x), StrPart::Lit(y)) => x == y,
+                        (StrPart::Code(x), StrPart::Code(y)) => {
+                            x.len() == y.len()
+                                && x.iter().zip(y).all(|(x, y)| x.kind.same_as(&y.kind))
+                        }
+                        _ => false,
+                    })
+            }
+            _ => self == other,
+        }
+    }
+
     pub fn describe(&self) -> String {
         match self {
             TokenKind::Let => "`let`".into(),
@@ -118,7 +138,7 @@ impl TokenKind {
             TokenKind::Ident(n) => format!("identifier `{n}`"),
             TokenKind::Int(n) => format!("integer `{n}`"),
             TokenKind::Float(n) => format!("float `{n:?}`"),
-            TokenKind::Str(_) => "string literal".into(),
+            TokenKind::Str(_) | TokenKind::Interp(_) => "string literal".into(),
             TokenKind::LParen => "`(`".into(),
             TokenKind::RParen => "`)`".into(),
             TokenKind::LBrace => "`{`".into(),
@@ -150,6 +170,62 @@ impl TokenKind {
     }
 }
 
+/// One piece of a string literal that has holes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StrPart {
+    /// Literal text, escapes already applied.
+    Lit(String),
+    /// The tokens of one `{...}` hole, followed by `}` and `Eof`.
+    Code(Vec<Token>),
+}
+
+/// How deeply strings with holes may sit inside one another.
+pub const MAX_STRING_NESTING: usize = 16;
+
+enum HoleError {
+    Unclosed,
+    TooDeep,
+}
+
+/// Offset of the `}` closing a hole whose code starts at `from`. A hole cannot
+/// span lines; strings inside it are skipped whole.
+fn hole_end(src: &str, from: usize, depth: usize) -> Result<usize, HoleError> {
+    let bytes = src.as_bytes();
+    let mut i = from;
+    let mut braces = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => break,
+            b'{' => braces += 1,
+            b'}' if braces == 0 => return Ok(i),
+            b'}' => braces -= 1,
+            b'"' => i = string_end(src, i + 1, depth)?,
+            _ => {}
+        }
+        i += 1;
+    }
+    Err(HoleError::Unclosed)
+}
+
+/// Offset of the quote closing a string whose text starts at `from`.
+fn string_end(src: &str, from: usize, depth: usize) -> Result<usize, HoleError> {
+    let bytes = src.as_bytes();
+    let mut i = from;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => break,
+            b'"' => return Ok(i),
+            b'\\' if bytes.get(i + 1) != Some(&b'\n') => i += 1,
+            b'{' if bytes.get(i + 1) == Some(&b'{') => i += 1,
+            b'{' if depth >= MAX_STRING_NESTING => return Err(HoleError::TooDeep),
+            b'{' => i = hole_end(src, i + 1, depth + 1)?,
+            _ => {}
+        }
+        i += 1;
+    }
+    Err(HoleError::Unclosed)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
     pub kind: TokenKind,
@@ -164,9 +240,15 @@ pub fn lex(src: &str) -> (Vec<Token>, Vec<Diagnostic>) {
 /// Like [`lex`], but every span is shifted by `base` bytes. Used when several
 /// source files share one offset space (modules).
 pub fn lex_at(src: &str, base: usize) -> (Vec<Token>, Vec<Diagnostic>) {
+    lex_nested(src, base, 0)
+}
+
+fn lex_nested(src: &str, base: usize, depth: usize) -> (Vec<Token>, Vec<Diagnostic>) {
     let mut lx = Lexer {
         src,
         base,
+        depth,
+        no_holes_before: 0,
         pos: 0,
         tokens: Vec::new(),
         diags: Vec::new(),
@@ -178,6 +260,11 @@ pub fn lex_at(src: &str, base: usize) -> (Vec<Token>, Vec<Diagnostic>) {
 struct Lexer<'a> {
     src: &'a str,
     base: usize,
+    /// Number of string holes around the text being lexed.
+    depth: usize,
+    /// After a broken hole, `{` is plain text up to this offset (so a line full
+    /// of them is not rescanned once per brace).
+    no_holes_before: usize,
     pos: usize,
     tokens: Vec<Token>,
     diags: Vec<Diagnostic>,
@@ -377,17 +464,30 @@ impl Lexer<'_> {
         let start = self.pos;
         self.bump(); // opening quote
         let mut value = String::new();
+        let mut parts = Vec::new();
         loop {
             match self.peek() {
                 None | Some('\n') => {
                     self.error("unterminated string literal", start);
-                    self.push(TokenKind::Str(value), start);
-                    return;
+                    break;
                 }
                 Some('"') => {
                     self.bump();
-                    self.push(TokenKind::Str(value), start);
-                    return;
+                    break;
+                }
+                Some(c @ ('{' | '}')) if self.peek2() == Some(c) => {
+                    self.bump();
+                    self.bump();
+                    value.push(c);
+                }
+                Some('{') => self.hole(&mut value, &mut parts),
+                Some('}') => {
+                    let brace = self.pos;
+                    self.bump();
+                    self.error(
+                        "unmatched `}` in a string (write `}}` for a literal brace)",
+                        brace,
+                    );
                 }
                 Some('\\') => {
                     let esc_start = self.pos;
@@ -432,6 +532,67 @@ impl Lexer<'_> {
                 }
             }
         }
+        let kind = if parts.is_empty() {
+            TokenKind::Str(value)
+        } else {
+            if !value.is_empty() {
+                parts.push(StrPart::Lit(value));
+            }
+            TokenKind::Interp(parts)
+        };
+        self.push(kind, start);
+    }
+
+    /// `{code}` inside a string.
+    fn hole(&mut self, value: &mut String, parts: &mut Vec<StrPart>) {
+        let open = self.pos;
+        self.bump(); // `{`
+        if open < self.no_holes_before {
+            return;
+        }
+        let end = match hole_end(self.src, self.pos, self.depth + 1) {
+            Ok(end) => end,
+            Err(why) => {
+                self.no_holes_before = self.src[open..]
+                    .find('\n')
+                    .map_or(self.src.len(), |n| open + n);
+                let message = match why {
+                    HoleError::Unclosed => {
+                        "unterminated `{` in a string (write `{{` for a literal brace)".to_string()
+                    }
+                    HoleError::TooDeep => {
+                        format!("strings are nested too deeply (limit is {MAX_STRING_NESTING})")
+                    }
+                };
+                self.error(message, open);
+                return;
+            }
+        };
+        let code = &self.src[self.pos..end];
+        if code.trim().is_empty() {
+            self.pos = end + 1;
+            self.error(
+                "empty `{}` in a string (write `{{}}` for literal braces)",
+                open,
+            );
+            return;
+        }
+        let (mut tokens, diags) = lex_nested(code, self.base + self.pos, self.depth + 1);
+        self.diags.extend(diags);
+        // Ending on `}` makes the parser's messages name what is really there.
+        if let Some(eof) = tokens.pop() {
+            let at = eof.span.start;
+            tokens.push(Token {
+                kind: TokenKind::RBrace,
+                span: Span::new(at, at + 1),
+            });
+            tokens.push(eof);
+        }
+        if !value.is_empty() {
+            parts.push(StrPart::Lit(std::mem::take(value)));
+        }
+        parts.push(StrPart::Code(tokens));
+        self.pos = end + 1;
     }
 
     fn punct(&mut self, c: char, start: usize) {
@@ -798,5 +959,31 @@ mod tests {
                 TokenKind::Eof
             ]
         );
+    }
+
+    #[test]
+    fn strings_with_holes() {
+        let k = kinds(r#""a{x}b""#);
+        let TokenKind::Interp(parts) = &k[0] else {
+            panic!("{k:?}")
+        };
+        assert_eq!(parts.len(), 3);
+        assert_eq!(kinds(r#""{{}}""#)[0], TokenKind::Str("{}".into()));
+        assert!(kinds(r#""{m["}}"]}""#)[0].same_as(&kinds(r#""{ m[ "}}" ] }""#)[0]));
+    }
+
+    #[test]
+    fn broken_holes_are_reported_quickly() {
+        for src in [
+            "\"{".repeat(100_000),
+            "{a".repeat(100_000) + "\"",
+            format!("\"{}", "{a".repeat(100_000)),
+            "\"{".repeat(40) + &"}\"".repeat(40),
+            "\"}".repeat(1_000),
+        ] {
+            let (tokens, diags) = lex(&src);
+            assert!(!diags.is_empty());
+            assert_eq!(tokens.last().map(|t| &t.kind), Some(&TokenKind::Eof));
+        }
     }
 }

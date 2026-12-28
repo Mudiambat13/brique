@@ -3372,7 +3372,7 @@ impl Checker {
             }) => format!("assertion failed: {text}"),
             Some(other) => {
                 self.error(Diagnostic::error(
-                    "the message of `assert` must be a string literal",
+                    "the message of `assert` must be a plain string literal",
                     other.span,
                 ));
                 return None;
@@ -3418,6 +3418,59 @@ impl Checker {
         })
     }
 
+    /// `"a {x} b"` becomes the parts, each turned into a `String`.
+    fn interpolation(&mut self, parts: &[ast::InterpPart], span: Span) -> Option<hir::Expr> {
+        let mut out = Vec::with_capacity(parts.len());
+        let mut ok = true;
+        for part in parts {
+            let value = match part {
+                ast::InterpPart::Lit(text) => Some(hir::Expr {
+                    kind: hir::ExprKind::Str(text.clone()),
+                    ty: Type::String,
+                    span,
+                }),
+                ast::InterpPart::Expr(e) => self.expr(e),
+            };
+            let Some(value) = value else {
+                ok = false; // keep going: report errors in every hole
+                continue;
+            };
+            let span = value.span;
+            let convert = |f, value| hir::ExprKind::StrCall {
+                f,
+                args: vec![value],
+            };
+            let kind = match value.ty {
+                Type::String => {
+                    out.push(value);
+                    continue;
+                }
+                Type::Unit => {
+                    self.error(Diagnostic::error(
+                        "cannot interpolate a value of type `Unit`",
+                        span,
+                    ));
+                    ok = false;
+                    continue;
+                }
+                Type::Int => convert(brique_types::StrFn::IntToStr, value),
+                Type::Float => convert(brique_types::StrFn::FloatToStr, value),
+                Type::Bool => convert(brique_types::StrFn::BoolToStr, value),
+                _ => hir::ExprKind::Show(Box::new(value)),
+            };
+            out.push(hir::Expr {
+                kind,
+                ty: Type::String,
+                span,
+            });
+        }
+        ok.then_some(hir::Expr {
+            kind: hir::ExprKind::Concat(out),
+            ty: Type::String,
+            span,
+        })
+    }
+
     fn expr(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
         self.expr_with(e, None)
     }
@@ -3431,6 +3484,7 @@ impl Checker {
             AE::Float(n) => (hir::ExprKind::Float(*n), Type::Float),
             AE::Bool(b) => (hir::ExprKind::Bool(*b), Type::Bool),
             AE::Str(s) => (hir::ExprKind::Str(s.clone()), Type::String),
+            AE::Interp(parts) => return self.interpolation(parts, span),
             AE::Ident(name) => match self.lookup(name) {
                 Some(v) => (hir::ExprKind::Local(v.slot), v.ty?),
                 None => {

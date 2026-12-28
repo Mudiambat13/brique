@@ -61,6 +61,7 @@ pub mod opcode {
     pub const MAKE_VARIANT: u8 = 0x8A;
     pub const IS_VARIANT: u8 = 0x8B;
     pub const UNWRAP: u8 = 0x8C;
+    pub const SHOW: u8 = 0x8D;
     pub const NEW_MAP: u8 = 0x90;
     pub const NEW_SET: u8 = 0x91;
     pub const MAP_INSERT: u8 = 0x92;
@@ -190,6 +191,8 @@ pub enum Op {
     IsVariant(u8),
     /// The `Ok` value of a `Result`; a run-time error on `Err`.
     Unwrap,
+    /// Replace the value on top with the text `print` would write for it.
+    Show,
     /// Pushes a new empty map.
     NewMap,
     /// Pushes a new empty set.
@@ -426,6 +429,7 @@ impl Op {
                 out.push(n);
             }
             Op::Unwrap => simple(out, UNWRAP),
+            Op::Show => simple(out, SHOW),
             Op::IsVariant(v) => {
                 out.push(IS_VARIANT);
                 out.push(v);
@@ -559,6 +563,7 @@ impl Op {
                 *code.get(pc + 6).ok_or(DecodeOpError::Truncated)?,
             ),
             UNWRAP => Op::Unwrap,
+            SHOW => Op::Show,
             IS_VARIANT => Op::IsVariant(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
             MAP_SET => Op::MapSet(u32_at(code, pc + 1)?),
             INC_LOCAL => Op::IncLocal(u32_at(code, pc + 1)?, u32_at(code, pc + 5)? as i32),
@@ -662,7 +667,7 @@ impl Op {
             Op::Io(f) => (f.arity(), 1),
             Op::FieldSet(..) => (1, 0),
             Op::MakeVariant(_, _, n) => (*n as u32, 1),
-            Op::IsVariant(_) | Op::Unwrap => (1, 1),
+            Op::IsVariant(_) | Op::Unwrap | Op::Show => (1, 1),
             Op::TupleGet(_) | Op::ListLen => (1, 1),
             Op::Dup => (1, 2),
             Op::Add

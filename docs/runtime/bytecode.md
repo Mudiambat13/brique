@@ -1,4 +1,4 @@
-# Bytecode and VM (format version 17)
+# Bytecode and VM (format version 18)
 
 ## `.bbc` container
 

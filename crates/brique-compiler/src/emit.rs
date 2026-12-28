@@ -512,6 +512,21 @@ impl Emitter<'_> {
             ExprKind::Unit => {
                 self.op(Op::PushUnit);
             }
+            ExprKind::Concat(parts) => {
+                // left to right, never more than two strings on the stack
+                for (i, part) in parts.iter().enumerate() {
+                    self.expr(part);
+                    if i > 0 {
+                        self.mark(e.span);
+                        self.op(Op::Concat);
+                    }
+                }
+            }
+            ExprKind::Show(value) => {
+                self.expr(value);
+                self.mark(e.span);
+                self.op(Op::Show);
+            }
             ExprKind::Unwrap(base) => {
                 self.expr(base);
                 self.mark(e.span);

@@ -1,0 +1,25 @@
+// String interpolation.
+struct Point { x: Int, y: Int }
+
+fn greet(name: String) {
+    print("Hello, {name}");
+}
+
+greet("Jonathan");
+let a = 2;
+let b = 3;
+print("{a} + {b} = {a + b}");
+print("{a}{b}");
+print("braces: {{a}} is {a}");
+print("float {1.5}, bool {a < b}");
+let xs = ["x", "y"];
+print("list {xs}, first {xs[0]}");
+let p = Point { x: 1, y: 2 };
+print("at {p.x},{p.y}: {p}");
+let m: Map<String, Int> = {"k": 7};
+print("map {m} value {m["k"]}");
+print("nested {"<{a}>"}");
+print("{to_upper("up")} {(a, b)}");
+let line = "{a}" + "!";
+print(line);
+print(len("{a}{a}{a}"));

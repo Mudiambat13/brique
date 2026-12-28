@@ -1,0 +1,12 @@
+Hello, Jonathan
+2 + 3 = 5
+23
+braces: {a} is 2
+float 1.5, bool true
+list ["x", "y"], first x
+at 1,2: Point { x: 1, y: 2 }
+map {"k": 7} value 7
+nested <2>
+UP (2, 3)
+2!
+3

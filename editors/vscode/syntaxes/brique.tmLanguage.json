@@ -23,7 +23,17 @@
       "name": "string.quoted.double.brique",
       "begin": "\"",
       "end": "\"",
-      "patterns": [{ "name": "constant.character.escape.brique", "match": "\\\\." }]
+      "patterns": [
+        { "name": "constant.character.escape.brique", "match": "\\\\.|\\{\\{|\\}\\}" },
+        {
+          "name": "meta.interpolation.brique",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.brique" } },
+          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.brique" } },
+          "patterns": [{ "include": "$self" }]
+        }
+      ]
     },
     "numbers": {
       "patterns": [

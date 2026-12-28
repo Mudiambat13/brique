@@ -516,9 +516,29 @@ when the left decides the result. Precedence is in `grammar.ebnf`.
 
 ## Strings
 
-Escapes: `\n \t \r \0 \\ \"`. A string literal cannot span lines. In 0.3.0 `{`
-and `}` are ordinary characters (no interpolation). `+` concatenates and `==`/`!=`
-compare by content.
+Escapes: `\n \t \r \0 \\ \"`. A string literal cannot span lines. `+`
+concatenates and `==`/`!=` compare by content.
+
+### Interpolation
+
+`{expression}` inside a string literal is replaced by the value of the
+expression, written the way `print` writes it. `{{` and `}}` stand for one
+literal brace.
+
+```
+let name = "Ann";
+let n = 2;
+print("Hello, {name}: {n} + 1 = {n + 1}");   // Hello, Ann: 2 + 1 = 3
+print("{{n}} is {n}");                       // {n} is 2
+```
+
+* The expression can be any expression with a value, including one that
+  contains its own strings (`"{m["key"]}"`), up to 16 strings deep. Holes are
+  evaluated left to right.
+* An empty `{}`, a lone `}` or an unclosed `{` is a compile error. A `Unit`
+  value cannot be interpolated.
+* `match` patterns and the message of `assert` must be plain strings.
+* The native backend interpolates `Int`, `Float`, `Bool` and `String` only.
 
 ### String library
 

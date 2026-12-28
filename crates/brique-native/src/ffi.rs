@@ -132,23 +132,49 @@ pub extern "C" fn rt_concat(ctx: *mut Ctx<'static>, a: i64, b: i64, line: i64, f
     let (Some(x), Some(y)) = (arena_get(ctx, a), arena_get(ctx, b)) else {
         return 0;
     };
-    let len = x.len().saturating_add(y.len());
-    if len > ctx.max_string_len {
+    if x.len().saturating_add(y.len()) > ctx.max_string_len {
+        // report before allocating the oversized string
         let m = format!("string exceeds the limit of {} bytes", ctx.max_string_len);
         ctx.record(RuntimeErrorKind::StringTooLong, m, line, func);
         return 0;
     }
-    if ctx.string_bytes.saturating_add(len) > MAX_STRING_ARENA {
+    let s = [x.as_str(), y.as_str()].concat();
+    arena_push(ctx, s, line, func)
+}
+
+/// Adds `s` to the string arena and returns its index.
+fn arena_push(ctx: &mut Ctx<'_>, s: String, line: i64, func: i64) -> i64 {
+    if s.len() > ctx.max_string_len {
+        let m = format!("string exceeds the limit of {} bytes", ctx.max_string_len);
+        ctx.record(RuntimeErrorKind::StringTooLong, m, line, func);
+        return 0;
+    }
+    if ctx.string_bytes.saturating_add(s.len()) > MAX_STRING_ARENA {
         let m = format!("native string memory limit of {MAX_STRING_ARENA} bytes exceeded");
         ctx.record(RuntimeErrorKind::StringTooLong, m, line, func);
         return 0;
     }
-    let mut s = String::with_capacity(len);
-    s.push_str(x);
-    s.push_str(y);
-    ctx.string_bytes += len;
+    ctx.string_bytes += s.len();
     ctx.strings.push(s);
     i64::try_from(ctx.strings.len() - 1).unwrap_or(0)
+}
+
+pub extern "C" fn rt_int_to_str(ctx: *mut Ctx<'static>, v: i64, line: i64, func: i64) -> i64 {
+    // SAFETY: see the module comment.
+    let ctx = unsafe { &mut *ctx };
+    arena_push(ctx, v.to_string(), line, func)
+}
+
+pub extern "C" fn rt_float_to_str(ctx: *mut Ctx<'static>, v: f64, line: i64, func: i64) -> i64 {
+    // SAFETY: see the module comment.
+    let ctx = unsafe { &mut *ctx };
+    arena_push(ctx, format!("{v:?}"), line, func)
+}
+
+pub extern "C" fn rt_bool_to_str(ctx: *mut Ctx<'static>, v: i64, line: i64, func: i64) -> i64 {
+    // SAFETY: see the module comment.
+    let ctx = unsafe { &mut *ctx };
+    arena_push(ctx, (v != 0).to_string(), line, func)
 }
 
 fn arena_get<'c>(ctx: &'c Ctx<'_>, i: i64) -> Option<&'c String> {

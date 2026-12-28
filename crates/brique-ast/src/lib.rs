@@ -263,6 +263,12 @@ pub struct Expr {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum InterpPart {
+    Lit(String),
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     /// `await task`: wait for a `Task<T>` and produce its `T`.
     Await(Box<Expr>),
@@ -272,6 +278,8 @@ pub enum ExprKind {
     Float(f64),
     Bool(bool),
     Str(String),
+    /// `"a {x} b"`: literal text and embedded expressions, in order.
+    Interp(Vec<InterpPart>),
     Ident(String),
     /// `[a, b, c]`
     List(Vec<Expr>),

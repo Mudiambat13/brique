@@ -75,7 +75,8 @@ identifier     = ( letter | "_" ) , { letter | digit | "_" } ;
 integer        = digit , { digit } ;     (* must fit in a signed 64-bit Int *)
 float          = digit , { digit } , ( "." , digit , { digit } , [ exponent ] | exponent ) ;
 exponent       = ( "e" | "E" ) , [ "+" | "-" ] , digit , { digit } ;
-string         = '"' , { char | escape } , '"' ;
+string         = '"' , { char | escape | "{{" | "}}" | hole } , '"' ;
+hole           = "{" , expression , "}" ;   (* interpolation; `char` excludes braces *)
 escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
 comment        = "//" , { any - newline } | "/*" , { any } , "*/" ;
 
