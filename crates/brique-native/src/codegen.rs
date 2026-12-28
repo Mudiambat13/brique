@@ -30,7 +30,13 @@ pub struct Compiled {
 type Res<T> = Result<T, NativeError>;
 
 fn unsupported<T>(what: &str, line: usize) -> Res<T> {
-    Err(NativeError::Unsupported(format!("{what} (line {line})")))
+    // line 0: the construct is in a signature, which carries no line
+    let at = if line == 0 {
+        String::new()
+    } else {
+        format!(" (line {line})")
+    };
+    Err(NativeError::Unsupported(format!("{what}{at}")))
 }
 
 fn backend<E: std::fmt::Display>(e: E) -> NativeError {
