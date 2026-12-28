@@ -51,6 +51,7 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
     let mut imports = Vec::new();
     while !p.at(&TokenKind::Eof) && !p.too_many_errors() {
         let before = p.pos;
+        let depth = p.depth;
         let public = p.at(&TokenKind::Pub);
         if public {
             p.advance();
@@ -91,6 +92,7 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
             p.stmt().map(|s| stmts.push(s))
         };
         if res.is_err() {
+            p.depth = depth; // an early return skips the matching `leave`
             p.recover(before);
         }
     }
@@ -835,9 +837,13 @@ impl Parser {
         let mut stmts = Vec::new();
         while !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Eof) && !self.too_many_errors() {
             let before = self.pos;
+            let depth = self.depth;
             match self.stmt() {
                 Ok(s) => stmts.push(s),
-                Err(()) => self.recover(before),
+                Err(()) => {
+                    self.depth = depth;
+                    self.recover(before);
+                }
             }
         }
         self.leave();
@@ -2443,5 +2449,15 @@ mod tests {
         assert!(errs("import a::b")[0].contains("expected `;`"));
         let long = format!("import {};", vec!["a"; 20].join("::"));
         assert!(errs(&long)[0].contains("at most"));
+    }
+
+    #[test]
+    fn errors_do_not_leak_nesting_depth() {
+        let deep = format!("let b = {}1{};", "(".repeat(240), ")".repeat(240));
+        let src = format!("{}{deep}", "match 1 { + }\n".repeat(20));
+        let (_, diags) = parse(&src);
+        assert!(!diags
+            .iter()
+            .any(|d| d.message.contains("nested too deeply")));
     }
 }
