@@ -9,6 +9,18 @@
 //! * 5 invalid bytecode file
 //! * 6 program outside what the native backend supports (`run --native`)
 
+/// Like `print!` and friends, but a closed pipe (`brique help | head -1`) is
+/// ignored instead of panicking.
+macro_rules! out {
+    ($($a:tt)*) => {{ let _ = write!(std::io::stdout(), $($a)*); }};
+}
+macro_rules! outln {
+    ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }};
+}
+macro_rules! errln {
+    ($($a:tt)*) => {{ let _ = writeln!(std::io::stderr(), $($a)*); }};
+}
+
 mod manifest;
 mod repl;
 mod testrun;
@@ -43,7 +55,7 @@ COMMANDS:
                                    --allow-ffi     let `extern fn` call C code (off by default:
                                                    foreign code can do anything)
                                    --native        run as machine code (JIT, Cranelift) instead of
-                                                   the VM; supports Int/Float/Bool programs only
+                                                   the VM; scalar programs only (Int/Float/Bool/String)
     check [file.bq]                Parse and type-check without running
     fmt [--check] [files or dirs]  Format .bq files in place (default: the project's source
                                    directory). --check only reports files that would change
@@ -73,13 +85,13 @@ fn main() -> ExitCode {
 }
 
 fn usage_error(msg: &str) -> u8 {
-    eprintln!("error: {msg}\n\nRun `brique help` for usage.");
+    errln!("error: {msg}\n\nRun `brique help` for usage.");
     EXIT_USAGE
 }
 
 fn dispatch(args: &[String]) -> u8 {
     let Some(cmd) = args.first() else {
-        print!("{HELP}");
+        out!("{HELP}");
         return EXIT_USAGE;
     };
     let rest = &args[1..];
@@ -114,11 +126,11 @@ fn dispatch(args: &[String]) -> u8 {
             _ => usage_error("`brique repl` takes no arguments"),
         },
         "version" | "--version" | "-V" => {
-            println!("brique {}", env!("CARGO_PKG_VERSION"));
+            outln!("brique {}", env!("CARGO_PKG_VERSION"));
             EXIT_OK
         }
         "help" | "--help" | "-h" => {
-            print!("{HELP}");
+            out!("{HELP}");
             EXIT_OK
         }
         other => usage_error(&format!("unknown command `{other}`")),
@@ -138,13 +150,13 @@ const MAX_PRINTED_DIAGNOSTICS: usize = 50;
 
 fn report(file: &SourceFile, diags: &[Diagnostic]) {
     for d in diags.iter().take(MAX_PRINTED_DIAGNOSTICS) {
-        eprintln!("{}", file.render(d));
+        errln!("{}", file.render(d));
     }
     let n = diags.len();
     if n > MAX_PRINTED_DIAGNOSTICS {
-        eprintln!("... and {} more not shown", n - MAX_PRINTED_DIAGNOSTICS);
+        errln!("... and {} more not shown", n - MAX_PRINTED_DIAGNOSTICS);
     }
-    eprintln!(
+    errln!(
         "aborting due to {n} previous error{}",
         if n == 1 { "" } else { "s" }
     );
@@ -152,7 +164,7 @@ fn report(file: &SourceFile, diags: &[Diagnostic]) {
 
 fn show_warnings(file: &SourceFile, warnings: &[Diagnostic]) {
     for d in warnings.iter().take(MAX_PRINTED_DIAGNOSTICS) {
-        eprintln!("{}", file.render(d));
+        errln!("{}", file.render(d));
     }
 }
 
@@ -164,14 +176,14 @@ fn cmd_check(path: &Path) -> u8 {
     let file = match read_source(path) {
         Ok(f) => f,
         Err(LoadError::Io(m)) => {
-            eprintln!("error: {m}");
+            errln!("error: {m}");
             return EXIT_IO;
         }
     };
     match check(&file) {
         Ok(h) => {
             show_warnings(&file, &h.warnings);
-            println!("{}: no errors", path.display());
+            outln!("{}: no errors", path.display());
             EXIT_OK
         }
         Err(d) => {
@@ -236,7 +248,7 @@ fn cmd_run_native(path: &Path, limits: Limits) -> u8 {
     let file = match read_source(path) {
         Ok(f) => f,
         Err(LoadError::Io(m)) => {
-            eprintln!("error: {m}");
+            errln!("error: {m}");
             return EXIT_IO;
         }
     };
@@ -255,22 +267,22 @@ fn cmd_run_native(path: &Path, limits: Limits) -> u8 {
     match result {
         Ok(()) => match flushed {
             Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
-                eprintln!("error: cannot write output: {e}");
+                errln!("error: cannot write output: {e}");
                 EXIT_IO
             }
             _ => EXIT_OK,
         },
         Err(brique_native::NativeError::Unsupported(m)) => {
-            eprintln!("error: not supported by the native backend: {m}");
-            eprintln!("note: run it without `--native` to use the VM");
+            errln!("error: not supported by the native backend: {m}");
+            errln!("note: run it without `--native` to use the VM");
             EXIT_UNSUPPORTED
         }
         Err(brique_native::NativeError::Runtime(e)) => {
-            eprintln!("{e}");
+            errln!("{e}");
             EXIT_RUNTIME
         }
         Err(e) => {
-            eprintln!("error: {e}");
+            errln!("error: {e}");
             EXIT_UNSUPPORTED
         }
     }
@@ -284,11 +296,11 @@ fn project_entry() -> Result<PathBuf, String> {
 fn cmd_init(dir: &Path) -> u8 {
     match manifest::init(dir) {
         Ok(path) => {
-            println!("created {}", path.display());
+            outln!("created {}", path.display());
             EXIT_OK
         }
         Err(m) => {
-            eprintln!("error: {m}");
+            errln!("error: {m}");
             EXIT_IO
         }
     }
@@ -299,21 +311,21 @@ fn cmd_run(path: &Path, limits: Limits) -> u8 {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) => {
-                eprintln!("error: cannot read `{}`: {e}", path.display());
+                errln!("error: cannot read `{}`: {e}", path.display());
                 return EXIT_IO;
             }
         };
         let decoded = match Module::decode(&bytes) {
             Ok(m) => m,
             Err(e) => {
-                eprintln!("error: `{}`: {e}", path.display());
+                errln!("error: `{}`: {e}", path.display());
                 return EXIT_BYTECODE;
             }
         };
         match verify(decoded) {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("error: `{}`: {e}", path.display());
+                errln!("error: `{}`: {e}", path.display());
                 return EXIT_BYTECODE;
             }
         }
@@ -321,7 +333,7 @@ fn cmd_run(path: &Path, limits: Limits) -> u8 {
         let file = match read_source(path) {
             Ok(f) => f,
             Err(LoadError::Io(m)) => {
-                eprintln!("error: {m}");
+                errln!("error: {m}");
                 return EXIT_IO;
             }
         };
@@ -346,14 +358,14 @@ fn cmd_run(path: &Path, limits: Limits) -> u8 {
         Ok(()) => {
             if let Err(e) = flushed {
                 if e.kind() != std::io::ErrorKind::BrokenPipe {
-                    eprintln!("error: cannot write output: {e}");
+                    errln!("error: cannot write output: {e}");
                     return EXIT_IO;
                 }
             }
             EXIT_OK
         }
         Err(e) => {
-            eprintln!("{e}");
+            errln!("{e}");
             EXIT_RUNTIME
         }
     }
@@ -390,7 +402,7 @@ fn cmd_compile(args: &[String]) -> u8 {
     let file = match read_source(input) {
         Ok(f) => f,
         Err(LoadError::Io(m)) => {
-            eprintln!("error: {m}");
+            errln!("error: {m}");
             return EXIT_IO;
         }
     };
@@ -408,22 +420,22 @@ fn cmd_compile(args: &[String]) -> u8 {
     let module = match verify(module) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("internal compiler error: {e}");
+            errln!("internal compiler error: {e}");
             return EXIT_COMPILE;
         }
     };
     let bytes = match module.module().encode() {
         Ok(b) => b,
         Err(e) => {
-            eprintln!("error: {e}");
+            errln!("error: {e}");
             return EXIT_COMPILE;
         }
     };
     if let Err(e) = std::fs::write(&output, bytes) {
-        eprintln!("error: cannot write `{}`: {e}", output.display());
+        errln!("error: cannot write `{}`: {e}", output.display());
         return EXIT_IO;
     }
-    println!("wrote {}", output.display());
+    outln!("wrote {}", output.display());
     EXIT_OK
 }
 
@@ -483,7 +495,7 @@ fn cmd_fmt(args: &[String]) -> u8 {
             collect_bq(t, &mut files)
         };
         if let Err(e) = r {
-            eprintln!("error: cannot read `{}`: {e}", t.display());
+            errln!("error: cannot read `{}`: {e}", t.display());
             return EXIT_IO;
         }
     }
@@ -492,7 +504,7 @@ fn cmd_fmt(args: &[String]) -> u8 {
         let src = match std::fs::read_to_string(f) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("error: cannot read `{}`: {e}", f.display());
+                errln!("error: cannot read `{}`: {e}", f.display());
                 return EXIT_IO;
             }
         };
@@ -501,17 +513,17 @@ fn cmd_fmt(args: &[String]) -> u8 {
             Ok(text) => {
                 changed += 1;
                 if check {
-                    println!("would reformat {}", f.display());
+                    outln!("would reformat {}", f.display());
                 } else if let Err(e) = std::fs::write(f, text) {
-                    eprintln!("error: cannot write `{}`: {e}", f.display());
+                    errln!("error: cannot write `{}`: {e}", f.display());
                     return EXIT_IO;
                 } else {
-                    println!("formatted {}", f.display());
+                    outln!("formatted {}", f.display());
                 }
             }
             Err(e) => {
                 failed += 1;
-                eprintln!("error: `{}`: {e}; file left unchanged", f.display());
+                errln!("error: `{}`: {e}; file left unchanged", f.display());
             }
         }
     }
@@ -537,12 +549,12 @@ fn cmd_test(args: &[String]) -> u8 {
     let files = match testrun::collect(&targets) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("error: cannot read tests: {e}");
+            errln!("error: cannot read tests: {e}");
             return EXIT_IO;
         }
     };
     if files.is_empty() {
-        eprintln!("error: no .bq test files found");
+        errln!("error: no .bq test files found");
         return EXIT_USAGE;
     }
     let (mut passed, mut failed) = (0usize, 0usize);
@@ -551,16 +563,16 @@ fn cmd_test(args: &[String]) -> u8 {
             match outcome {
                 testrun::Outcome::Pass => {
                     passed += 1;
-                    println!("ok    {name}");
+                    outln!("ok    {name}");
                 }
                 testrun::Outcome::Fail(why) => {
                     failed += 1;
-                    println!("FAIL  {name}\n      {}", why.replace('\n', "\n      "));
+                    outln!("FAIL  {name}\n      {}", why.replace('\n', "\n      "));
                 }
             }
         }
     }
-    println!("\n{passed} passed, {failed} failed");
+    outln!("\n{passed} passed, {failed} failed");
     if failed == 0 {
         EXIT_OK
     } else {
@@ -604,7 +616,7 @@ fn cmd_doc(args: &[String]) -> u8 {
     let file = match read_source(&entry) {
         Ok(f) => f,
         Err(LoadError::Io(m)) => {
-            eprintln!("error: {m}");
+            errln!("error: {m}");
             return EXIT_IO;
         }
     };
@@ -617,16 +629,16 @@ fn cmd_doc(args: &[String]) -> u8 {
     match output {
         Some(path) => match std::fs::write(&path, md) {
             Ok(()) => {
-                println!("wrote {}", path.display());
+                outln!("wrote {}", path.display());
                 EXIT_OK
             }
             Err(e) => {
-                eprintln!("error: cannot write `{}`: {e}", path.display());
+                errln!("error: cannot write `{}`: {e}", path.display());
                 EXIT_IO
             }
         },
         None => {
-            print!("{md}");
+            out!("{md}");
             EXIT_OK
         }
     }
