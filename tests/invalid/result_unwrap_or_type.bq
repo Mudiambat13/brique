@@ -1,0 +1,3 @@
+// error: mismatched types: expected `Int`, found `String`
+let r: Result<Int, String> = Err("e");
+print(unwrap_or(r, "s"));

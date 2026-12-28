@@ -1,0 +1,6 @@
+fn save() -> Result<Unit, String> {
+    return Err("disk full");
+}
+
+save();
+print("after");

@@ -1,0 +1,5 @@
+// error: this pattern is a variant of `Result`
+match 1 {
+    Ok(x) => {}
+    _ => {}
+}

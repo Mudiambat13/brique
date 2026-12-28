@@ -1,0 +1,4 @@
+// error: type `S` has no finite values
+struct S {
+    r: Result<S, S>,
+}

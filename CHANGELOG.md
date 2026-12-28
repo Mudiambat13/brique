@@ -6,6 +6,24 @@ release may change the language.
 
 ## [Unreleased]
 
+The bytecode format is now version 16: `.bbc` files from 0.9.0 must be
+recompiled.
+
+### Added
+- `Result<T, E>` with `Ok(..)` / `Err(..)`, `match` patterns, the `?` operator
+  and `is_ok`, `is_err`, `unwrap`, `unwrap_or`.
+- A warning for a statement that ignores a `Result`.
+- `brique test` runs `test_*` functions that return a `Result` and fails them
+  on `Err`.
+
+### Changed
+- **Breaking:** input/output failures no longer stop the program.
+  `read_line` and `read_file` return `Result<String, String>`; `write_file` and
+  `append_file` return `Result<Unit, String>`. To keep the previous behaviour
+  for files, wrap the call in `unwrap(..)`.
+- **Breaking:** at end of input `read_line` returns `Err` instead of `""`.
+- **Breaking:** `Result` is now a built-in type name.
+
 ## [0.9.0] - 2026-12-27
 
 Runtime and standard library. The bytecode format is now version 15: `.bbc`

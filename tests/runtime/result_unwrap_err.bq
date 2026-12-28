@@ -1,0 +1,6 @@
+// runtime-error: called `unwrap` on an `Err`: ParseError::Code(7)
+enum ParseError {
+    Code(Int),
+}
+let r: Result<Int, ParseError> = Err(ParseError::Code(7));
+print(unwrap(r));

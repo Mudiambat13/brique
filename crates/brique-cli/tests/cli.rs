@@ -542,6 +542,38 @@ fn warnings_are_printed_but_do_not_fail_the_run() {
 }
 
 #[test]
+fn a_test_returning_err_fails() {
+    let dir = std::env::temp_dir().join(format!("brique_result_test_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("t.bq");
+    fs::write(
+        &file,
+        "fn test_bad() -> Result<Unit, String> {\n    return Err(\"broken\");\n}\n\
+         fn test_good() -> Result<Int, String> {\n    return Ok(1);\n}\n\
+         async fn test_later() -> Result<Unit, String> {\n    return Err(\"later\");\n}\n",
+    )
+    .unwrap();
+    let o = brique().arg("test").arg(&file).output().unwrap();
+    assert!(!o.status.success());
+    let text = format!("{}{}", stdout(&o), stderr(&o));
+    assert!(text.contains("1 passed, 2 failed"), "{text}");
+    assert!(text.contains("broken") && text.contains("later"), "{text}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_ignored_result_is_a_warning() {
+    let o = brique()
+        .arg("run")
+        .arg(root().join("tests/warnings/unused_result.bq"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(stdout(&o), "after\n");
+    assert!(stderr(&o).contains("warning: unused `Result`"));
+}
+
+#[test]
 fn multi_file_projects_run_with_expected_output() {
     let dir = root().join("tests/projects");
     let mut n = 0;
@@ -887,18 +919,21 @@ fn io_library_reads_stdin_and_files() {
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("data.txt").to_string_lossy().replace('\\', "/");
     let src = dir.join("io.bq");
+    let folder = dir.to_string_lossy().replace('\\', "/");
     fs::write(
         &src,
         format!(
             "let p = \"{file}\";\n\
              print(file_exists(p));\n\
-             write_file(p, \"x\\n\");\n\
-             append_file(p, \"y\\n\");\n\
+             print(write_file(p, \"x\\n\"));\n\
+             unwrap(append_file(p, \"y\\n\"));\n\
              print(file_exists(p));\n\
-             print(read_file(p) == \"x\\ny\\n\");\n\
+             print(unwrap(read_file(p)) == \"x\\ny\\n\");\n\
+             print(unwrap(read_line()));\n\
+             print(unwrap(read_line()));\n\
              print(read_line());\n\
-             print(read_line());\n\
-             print(len(read_line()));\n"
+             print(is_err(write_file(\"{folder}\", \"z\")));\n\
+             print(is_err(read_file(\"{folder}\")));\n"
         ),
     )
     .unwrap();
@@ -920,8 +955,8 @@ fn io_library_reads_stdin_and_files() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(
         stdout(&out),
-        "false\ntrue\ntrue\nfirst\nsecond\n0\n",
-        "last line has no newline, then end of input gives \"\""
+        "false\nOk()\ntrue\ntrue\nfirst\nsecond\nErr(\"end of input\")\ntrue\ntrue\n",
+        "failures, including end of input, come back as `Err` values"
     );
     fs::remove_dir_all(&dir).unwrap();
 }

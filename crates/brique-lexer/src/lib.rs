@@ -50,6 +50,8 @@ pub enum TokenKind {
     LBracket,
     RBracket,
     Dot,
+    /// `?`: propagate the error of a `Result`.
+    Question,
     Colon,
     Semi,
     Comma,
@@ -124,6 +126,7 @@ impl TokenKind {
             TokenKind::LBracket => "`[`".into(),
             TokenKind::RBracket => "`]`".into(),
             TokenKind::Dot => "`.`".into(),
+            TokenKind::Question => "`?`".into(),
             TokenKind::Colon => "`:`".into(),
             TokenKind::Semi => "`;`".into(),
             TokenKind::Comma => "`,`".into(),
@@ -454,6 +457,7 @@ impl Lexer<'_> {
             '.' => two(self, '.', TokenKind::DotDot, Some(TokenKind::Dot)),
             ':' => two(self, ':', TokenKind::ColonColon, Some(TokenKind::Colon)),
             ';' => Some(TokenKind::Semi),
+            '?' => Some(TokenKind::Question),
             ',' => Some(TokenKind::Comma),
             '+' => two(self, '=', TokenKind::PlusEq, Some(TokenKind::Plus)),
             '-' if self.peek() == Some('>') => {

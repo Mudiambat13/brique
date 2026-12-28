@@ -666,9 +666,14 @@ impl Gen<'_, '_> {
             ExprKind::IoCall { .. } => return unsupported("input/output functions", line),
             ExprKind::MathCall { .. } => return unsupported("math library functions", line),
             ExprKind::StructNew { .. } => return unsupported("structs", line),
+            ExprKind::EnumNew { def: 0, .. } | ExprKind::Unwrap(_) | ExprKind::Try { .. } => {
+                return unsupported("`Result` values", line)
+            }
             ExprKind::EnumNew { .. } | ExprKind::IsVariant { .. } => {
                 return unsupported("enums", line)
             }
+            // only occurs inside `Ok()`, which is refused above
+            ExprKind::Unit => return unsupported("`Result` values", line),
             ExprKind::MapLit(_)
             | ExprKind::MapGet { .. }
             | ExprKind::Has { .. }

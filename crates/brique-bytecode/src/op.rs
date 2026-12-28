@@ -60,6 +60,7 @@ pub mod opcode {
     pub const FIELD_SET: u8 = 0x89;
     pub const MAKE_VARIANT: u8 = 0x8A;
     pub const IS_VARIANT: u8 = 0x8B;
+    pub const UNWRAP: u8 = 0x8C;
     pub const NEW_MAP: u8 = 0x90;
     pub const NEW_SET: u8 = 0x91;
     pub const MAP_INSERT: u8 = 0x92;
@@ -187,6 +188,8 @@ pub enum Op {
     MakeVariant(u32, u8, u8),
     /// Pops an enum value and pushes whether it is variant `n`.
     IsVariant(u8),
+    /// The `Ok` value of a `Result`; a run-time error on `Err`.
+    Unwrap,
     /// Pushes a new empty map.
     NewMap,
     /// Pushes a new empty set.
@@ -422,6 +425,7 @@ impl Op {
                 out.push(variant);
                 out.push(n);
             }
+            Op::Unwrap => simple(out, UNWRAP),
             Op::IsVariant(v) => {
                 out.push(IS_VARIANT);
                 out.push(v);
@@ -554,6 +558,7 @@ impl Op {
                 *code.get(pc + 5).ok_or(DecodeOpError::Truncated)?,
                 *code.get(pc + 6).ok_or(DecodeOpError::Truncated)?,
             ),
+            UNWRAP => Op::Unwrap,
             IS_VARIANT => Op::IsVariant(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
             MAP_SET => Op::MapSet(u32_at(code, pc + 1)?),
             INC_LOCAL => Op::IncLocal(u32_at(code, pc + 1)?, u32_at(code, pc + 5)? as i32),
@@ -657,7 +662,7 @@ impl Op {
             Op::Io(f) => (f.arity(), 1),
             Op::FieldSet(..) => (1, 0),
             Op::MakeVariant(_, _, n) => (*n as u32, 1),
-            Op::IsVariant(_) => (1, 1),
+            Op::IsVariant(_) | Op::Unwrap => (1, 1),
             Op::TupleGet(_) | Op::ListLen => (1, 1),
             Op::Dup => (1, 2),
             Op::Add
@@ -791,6 +796,7 @@ mod tests {
             Op::MakeStruct(7, 3),
             Op::MakeVariant(9, 2, 4),
             Op::IsVariant(1),
+            Op::Unwrap,
             Op::NewMap,
             Op::NewSet,
             Op::MapInsert,

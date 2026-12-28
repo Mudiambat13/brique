@@ -41,11 +41,11 @@
     },
     "types": {
       "name": "support.type.brique",
-      "match": "\\b(Int|Float|Bool|String|Unit|List|Map|Set|Task)\\b"
+      "match": "\\b(Int|Float|Bool|String|Unit|List|Map|Set|Task|Result)\\b"
     },
     "builtins": {
       "name": "support.function.builtin.brique",
-      "match": "\\b(print|assert|to_float|to_int|len|push|contains|keys|values|insert|remove)(?=\\s*\\()"
+      "match": "\\b(print|assert|to_float|to_int|len|push|contains|keys|values|insert|remove|Ok|Err|is_ok|is_err|unwrap|unwrap_or)(?=\\s*\\()"
     },
     "functions": {
       "patterns": [

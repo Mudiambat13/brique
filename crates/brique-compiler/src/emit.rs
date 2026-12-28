@@ -509,6 +509,34 @@ impl Emitter<'_> {
                     u8::try_from(fields.len()).unwrap_or(u8::MAX),
                 ));
             }
+            ExprKind::Unit => {
+                self.op(Op::PushUnit);
+            }
+            ExprKind::Unwrap(base) => {
+                self.expr(base);
+                self.mark(e.span);
+                self.op(Op::Unwrap);
+            }
+            ExprKind::Try { inner, slot } => {
+                // keep the result; on `Err`, empty the stack and return it
+                self.expr(inner);
+                self.mark(e.span);
+                self.op(Op::StoreLocal(*slot));
+                self.op(Op::LoadLocal(*slot));
+                self.op(Op::IsVariant(1));
+                let to_ok = self.op(Op::JumpIfFalse(0));
+                let base = self.depth;
+                for _ in 0..base {
+                    self.op(Op::Pop);
+                }
+                self.op(Op::LoadLocal(*slot));
+                self.op(Op::Return);
+                let ok_at = self.code.here();
+                self.code.patch_jump(to_ok, ok_at);
+                self.depth = base;
+                self.op(Op::LoadLocal(*slot));
+                self.op(Op::TupleGet(0));
+            }
             ExprKind::IsVariant { base, variant } => {
                 self.expr(base);
                 self.op(Op::IsVariant(u8::try_from(*variant).unwrap_or(u8::MAX)));

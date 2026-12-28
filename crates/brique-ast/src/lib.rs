@@ -122,7 +122,8 @@ pub enum PatKind {
     Tuple(Vec<Pattern>),
     /// `Name { f: p, g, .. }`
     Struct(Box<StructPat>),
-    /// `Enum::Variant` or `Enum::Variant(p1, ...)`
+    /// `Enum::Variant` or `Enum::Variant(p1, ...)`. The parser also produces
+    /// it for `Ok(p)` and `Err(p)`, with `Result` as the enum name.
     Variant {
         path: Box<VariantPath>,
         args: Vec<Pattern>,
@@ -265,6 +266,8 @@ pub struct Expr {
 pub enum ExprKind {
     /// `await task`: wait for a `Task<T>` and produce its `T`.
     Await(Box<Expr>),
+    /// `result?`: the `Ok` value, or return the `Err` from the function.
+    Try(Box<Expr>),
     Int(i64),
     Float(f64),
     Bool(bool),

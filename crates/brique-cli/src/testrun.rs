@@ -4,10 +4,11 @@
 //! fixtures use):
 //! * first line `// error: TEXT`: compiling must fail with a message containing TEXT;
 //! * first line `// runtime-error: TEXT`: running must fail with a message containing TEXT;
-//! * otherwise, if the file declares `fn test_NAME()` functions (no parameters,
-//!   no return value), each one is a test: the file is run with a call to that
-//!   function appended, and it passes when that run ends without error. Top-level
-//!   statements of the file run before every test, so keep them out of test files;
+//! * otherwise, if the file declares `fn test_NAME()` functions (no parameters;
+//!   no return value, or a `Result`), each one is a test: the file is run with a
+//!   call to that function appended, and it passes when that run ends without
+//!   error and, for a `Result`, returns `Ok`. Top-level statements of the file
+//!   run before every test, so keep them out of test files;
 //! * otherwise the program must run without error, and if `NAME.expected` sits
 //!   next to `NAME.bq`, its output must equal that file exactly.
 
@@ -47,7 +48,12 @@ pub fn run_file(path: &Path) -> Vec<(String, Outcome)> {
         .map(|test| {
             let name = test.name;
             let wait = if test.is_async { "await " } else { "" };
-            let file = match load_project_with(path, &format!("\n{wait}{name}();\n")) {
+            let call = if test.returns_result {
+                format!("unwrap({wait}{name}());")
+            } else {
+                format!("{wait}{name}();")
+            };
+            let file = match load_project_with(path, &format!("\n{call}\n")) {
                 Ok(f) => f,
                 Err(m) => return (format!("{display}::{name}"), Outcome::Fail(m)),
             };

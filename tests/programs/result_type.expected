@@ -1,0 +1,23 @@
+number 5
+zero
+empty
+not a number: x
+Ok([2, 2])
+Err(ParseError::NotANumber("two"))
+checked 1
+Ok()
+Err("negative: -1")
+Ok(7)
+Err("boom")
+true
+false
+7
+42
+true
+false
+[Ok(Ok(1)), Ok(Err("in")), Err("out")]
+1
+inner in
+outer out
+Ok(3)
+Err("not positive")

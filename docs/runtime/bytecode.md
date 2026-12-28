@@ -1,11 +1,11 @@
-# Bytecode and VM (format version 15)
+# Bytecode and VM (format version 16)
 
 ## `.bbc` container
 
 All integers little-endian.
 
 ```
-"BQBC"  u16 version(=15)  u16 reserved(=0)
+"BQBC"  u16 version(=16)  u16 reserved(=0)
 u32 const_count   { u8 tag(=1 string)  u32 len  utf8 bytes }*
 u32 extern_count  { u8 has_lib [u32 len lib] · u32 len name · u8 nparams ·
                     u8 param_type* · u8 ret_type }*      (types: Int 0, Int32 1, Float 2, Unit 3)
@@ -70,6 +70,7 @@ remaining input are rejected.
 | FIELD_SET | 89 | u32 slot, u8 k | v → (sets field `k` of the struct in that local, in place) |
 | MAKE_VARIANT | 8A | u32 enum, u8 variant, u8 n | v₁ … vₙ → enum value (`n` = payload size of that variant) |
 | IS_VARIANT | 8B | u8 variant | enum → Bool |
+| UNWRAP | 8C | | result → value of `Ok`; on `Err` raises the run-time error `Unwrap` |
 | HALT | FF | | |
 | INC_LOCAL | A0 | u32 slot, i32 delta | (adds `delta` to an Int local, checked) |
 | ADD_IMM / SUB_IMM / MUL_IMM | A1 / A2 / A3 | i64 | int → int |
@@ -78,7 +79,7 @@ remaining input are rejected.
 | AWAIT | B1 | | task handle → result (suspends until the task is done) |
 | YIELD | B2 | | → Unit (lets other tasks run) |
 | CALL_EXTERN | AF | u32 extern index | a₀ … aₙ₋₁ → result (calls C; the VM refuses unless `Limits::allow_ffi`) |
-| IO | AE | u8 function | like STR for input/output: ReadLine 0 (0 args), ReadFile 1, WriteFile 2, AppendFile 3 (both push Unit), FileExists 4 |
+| IO | AE | u8 function | like STR for input/output: ReadLine 0 (0 args), ReadFile 1, WriteFile 2, AppendFile 3 (all four push a `Result`; `Ok` holds Unit for the last two), FileExists 4 (pushes Bool) |
 | MATH | AD | u8 function | like STR for math: AbsInt 0, AbsFloat 1, Sqrt 2, Pow 3, Floor 4, Ceil 5, Round 6, MinInt 7, MaxInt 8, MinFloat 9, MaxFloat 10, Sin 11, Cos 12, Tan 13, Ln 14, Exp 15 |
 | LIST | AC | u8 function | like STR for lists: Sort 0, Reverse 1, SumInt 2, SumFloat 3, MinInt 4, MaxInt 5, MinFloat 6, MaxFloat 7, Range 8, Slice 9 |
 | STR | AB | u8 function | pops the function's arguments (first one deepest), pushes the result: Len 0, Contains 1, StartsWith 2, EndsWith 3, Find 4, Substr 5, ToUpper 6, ToLower 7, Trim 8, Replace 9, Split 10, Join 11, IntToStr 12, FloatToStr 13, BoolToStr 14, ParseInt 15, IsInt 16 |
@@ -96,13 +97,20 @@ comparisons, `NEG` and `NOT` (never an operation that would fail at run time).
 Because the step limit counts
 executed instructions, optimized code uses fewer steps than unoptimized code.
 The VM predecodes each function once into an instruction array. Versions 7 to 10
-files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`).
+files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`, 16 `UNWRAP`, the `Result` enum and `IO` returning it).
 
 Enums have a table like structs (name, and variants with payload sizes), placed
 between the struct table and the function table. Payload values are read with
 `TUPLE_GET k`. The verifier checks every `MAKE_VARIANT` against the table. `match`
 has no instructions of its own: the checker lowers it to `IS_VARIANT`, `EQ` and
 jumps.
+
+The built-in `Result` is an ordinary enum that the compiler always puts at index
+0 (`Ok` is variant 0, `Err` is variant 1); user enums follow. The verifier
+rejects a module that uses a `Result`-returning `IO` function unless enum 0 has
+that shape. `?` also has no instruction of its own: the result is kept in a
+hidden local, and on `Err` the function pops whatever the unfinished expression
+had on the stack and returns the result.
 
 Structs are declared in a struct table (name and field names) stored between the
 constant pool and the function table; the VM uses the names only for printing.

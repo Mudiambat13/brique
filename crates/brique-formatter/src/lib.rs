@@ -112,6 +112,7 @@ fn is_word_like(k: &TokenKind) -> bool {
             | TokenKind::Semi
             | TokenKind::Comma
             | TokenKind::DotDot
+            | TokenKind::Question
     )
 }
 
@@ -178,6 +179,7 @@ fn ends_value(k: &TokenKind, generic_close: bool) -> bool {
                 | TokenKind::False
                 | TokenKind::RParen
                 | TokenKind::RBracket
+                | TokenKind::Question
         )
 }
 
@@ -205,7 +207,7 @@ fn need_space(p: &Prev, c: &Cur) -> bool {
         // `..` as the "other fields" of a struct pattern is spaced, unlike the
         // `..` of a range.
         (T::Comma | T::LBrace, T::DotDot) | (T::DotDot, T::RBrace) => return true,
-        (_, T::RParen | T::RBracket | T::Comma | T::Semi) => return false,
+        (_, T::RParen | T::RBracket | T::Comma | T::Semi | T::Question) => return false,
         (T::Dot | T::ColonColon | T::DotDot, _) => return false,
         (_, T::Dot | T::ColonColon | T::DotDot | T::Colon) => return false,
         (T::Colon, _) => return true,
@@ -217,8 +219,10 @@ fn need_space(p: &Prev, c: &Cur) -> bool {
         }
         (_, T::LBracket) => {
             // an `Int` before `[` is a tuple field: `pair.1[0]`
-            let index = matches!(p.kind, T::Ident(_) | T::Int(_) | T::RParen | T::RBracket)
-                || p.generic_close;
+            let index = matches!(
+                p.kind,
+                T::Ident(_) | T::Int(_) | T::RParen | T::RBracket | T::Question
+            ) || p.generic_close;
             return !index;
         }
         _ => {}
@@ -356,7 +360,7 @@ pub fn format(source: &str) -> Result<String, FormatError> {
         let mut generic_close = false;
         if let (TokenKind::Lt, Some(p)) = (kind, &prev) {
             if let TokenKind::Ident(n) = &p.kind {
-                if matches!(n.as_str(), "List" | "Map" | "Set" | "Task") {
+                if matches!(n.as_str(), "List" | "Map" | "Set" | "Task" | "Result") {
                     generic_open = true;
                     generic_depth += 1;
                 }
@@ -466,6 +470,13 @@ mod tests {
     fn task_type_brackets_stay_tight() {
         let src = "let t: List<Task<Int>> = [];\nfn f(a: Task<List<Task<Unit>>>) {}\n";
         assert_eq!(format(src).unwrap(), src);
+    }
+
+    #[test]
+    fn question_mark_binds_to_the_value_before_it() {
+        let src = "fn f() -> Result<Int, String> {\n    let n = g()? - 1;\n    return Ok(pair()?.0 + rows()?[0]);\n}\n";
+        assert_eq!(format(src).unwrap(), src);
+        assert_eq!(f("let n = g() ? -1;\n"), "let n = g()? - 1;\n");
     }
 
     #[test]

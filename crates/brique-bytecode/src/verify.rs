@@ -195,6 +195,15 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                     }
                 }
             }
+            // These push values of enum 0, which must be shaped like `Result`.
+            Op::Io(io) if io.returns_result() => {
+                let ok = module.enums.first().is_some_and(|d| {
+                    d.variants.len() == 2 && d.variants.iter().all(|v| v.arity == 1)
+                });
+                if !ok {
+                    return Err((Some(pc), "the module has no `Result` enum".into()));
+                }
+            }
             Op::FieldSet(slot, _) if slot >= f.local_count => {
                 return Err((Some(pc), format!("local index {slot} out of range")));
             }
@@ -348,6 +357,22 @@ mod tests {
     fn rejects_unknown_opcode_and_truncation() {
         assert!(err(module_with(vec![0xEE], 0, vec![])).contains("unknown opcode"));
         assert!(err(module_with(vec![0x01, 1, 2], 0, vec![])).contains("truncated"));
+    }
+
+    #[test]
+    fn io_results_need_the_result_enum() {
+        let code = build(&[Op::Io(brique_types::IoFn::ReadLine), Op::Pop, Op::Halt]);
+        assert!(err(module_with(code.clone(), 0, vec![])).contains("`Result` enum"));
+        let mut m = module_with(code, 0, vec![]);
+        let variant = |name: &str| crate::VariantDef {
+            name: name.into(),
+            arity: 1,
+        };
+        m.enums.push(crate::EnumDef {
+            name: "Result".into(),
+            variants: vec![variant("Ok"), variant("Err")],
+        });
+        assert!(verify(m).is_ok());
     }
 
     #[test]

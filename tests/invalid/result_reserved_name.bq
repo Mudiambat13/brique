@@ -1,0 +1,4 @@
+// error: `Result` is a built-in type name
+enum Result {
+    A,
+}

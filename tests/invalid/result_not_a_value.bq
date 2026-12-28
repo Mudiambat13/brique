@@ -1,0 +1,2 @@
+// error: mismatched types: expected `String`, found `Result<String, String>`
+let text: String = read_file("a.txt");

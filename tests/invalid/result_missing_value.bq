@@ -1,0 +1,2 @@
+// error: `Ok` takes 1 value, but 0 were supplied
+let r: Result<Int, String> = Ok();

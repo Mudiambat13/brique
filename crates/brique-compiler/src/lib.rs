@@ -41,10 +41,13 @@ pub struct TestFn {
     pub name: String,
     /// `async fn`: it has to be awaited, or its body never runs.
     pub is_async: bool,
+    /// Returns a `Result`: an `Err` must fail the test.
+    pub returns_result: bool,
 }
 
 /// Names of the test functions of a source text: top-level `fn test_*()`
-/// declarations without parameters and without a return type, in source order.
+/// declarations without parameters that return nothing or a `Result`, in source
+/// order.
 pub fn test_functions(text: &str) -> Vec<TestFn> {
     let (program, _) = brique_parser::parse(text);
     program
@@ -53,12 +56,15 @@ pub fn test_functions(text: &str) -> Vec<TestFn> {
         .filter(|f| {
             f.name.name.starts_with("test_")
                 && f.params.is_empty()
-                && f.ret.is_none()
+                && f.ret
+                    .as_ref()
+                    .is_none_or(|t| t.name == "Unit" || t.name == "Result")
                 && f.ext.is_none()
         })
         .map(|f| TestFn {
             name: f.name.name.clone(),
             is_async: f.is_async,
+            returns_result: f.ret.as_ref().is_some_and(|t| t.name == "Result"),
         })
         .collect()
 }

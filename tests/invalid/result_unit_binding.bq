@@ -1,0 +1,6 @@
+// error: carries `Unit`: write `Ok()` or `Ok(_)`
+let r: Result<Unit, String> = Ok();
+match r {
+    Ok(x) => {}
+    Err(_) => {}
+}
