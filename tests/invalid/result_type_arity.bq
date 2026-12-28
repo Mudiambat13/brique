@@ -1,0 +1,2 @@
+// error: `Result` takes exactly 2 type arguments
+fn f(r: Result<Int>) {}

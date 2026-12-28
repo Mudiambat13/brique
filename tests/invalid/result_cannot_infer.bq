@@ -1,0 +1,2 @@
+// error: cannot infer the error type of this `Ok`
+let x = Ok(1);

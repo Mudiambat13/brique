@@ -1,0 +1,6 @@
+// error: `Ok` needs parentheses here
+let r: Result<Int, String> = Ok(1);
+match r {
+    Ok => { print(1); }
+    Err(_) => {}
+}

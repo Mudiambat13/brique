@@ -1,0 +1,2 @@
+// error: has no variant `Some`
+let r: Result<Int, String> = Result::Some(1);

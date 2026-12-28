@@ -28,6 +28,7 @@ arm            = pattern , { "|" , pattern } , "=>" , block , [ "," ] ;
 pattern        = "_" | identifier | [ "-" ] integer | "true" | "false" | string
                | "(" , pattern , "," , pattern , { "," , pattern } , [ "," ] , ")"
                | identifier , "::" , identifier , [ "(" , [ pattern , { "," , pattern } ] , ")" ]
+               | ( "Ok" | "Err" ) , "(" , [ pattern ] , ")"
                | "(" , pattern , ")" ;
 import_decl   = "import" , identifier , { "::" , identifier } , ";" ;   (* at most 8 segments *)
 visibility    = [ "pub" ] ;   (* before fn, struct, enum *)
@@ -43,12 +44,13 @@ block          = "{" , { statement } , "}" ;
 
 type           = identifier , [ "<" , type , { "," , type } , ">" ]   (* List<T> *)
                | "(" , type , { "," , type } , ")" ;                    (* tuple, 2+ *)
-                                         (* names: Int Float Float64 Bool String Unit List *)
+                                         (* names: Int Float Float64 Bool String Unit List Map Set Task Result *)
 
 expression     = binary ;                (* precedence table below *)
 binary         = unary , { binary_op , unary } ;
 unary          = ( "-" | "!" | "await" ) , unary | postfix ;
-postfix        = primary , { "[" , expression , "]" | "." , integer | "." , identifier } ;
+postfix        = primary , { "[" , expression , "]" | "." , integer | "." , identifier | "?" } ;
+                 (* the operand of `await` takes no "?": `await t?` is `(await t)?` *)
 primary        = integer | float | string | "true" | "false"
                | identifier
                | identifier , "(" , [ expression , { "," , expression } , [ "," ] ] , ")"
@@ -66,7 +68,8 @@ primary        = integer | float | string | "true" | "false"
      4  <   <=  >   >=
      5  +   -
      6  *   /   %
-     7  unary - !                                                         *)
+     7  unary - ! await
+     8  postfix [] . ?                                                    *)
 
 identifier     = ( letter | "_" ) , { letter | digit | "_" } ;
 integer        = digit , { digit } ;     (* must fit in a signed 64-bit Int *)

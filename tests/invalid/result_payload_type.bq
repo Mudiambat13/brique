@@ -1,0 +1,2 @@
+// error: mismatched types: expected `Int`, found `String`
+let r: Result<Int, String> = Ok("s");

@@ -1,0 +1,5 @@
+// error: `?` expects a `Result`, found `Int`
+fn f() -> Result<Int, String> {
+    let n = 1;
+    return Ok(n?);
+}

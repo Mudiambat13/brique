@@ -1,0 +1,2 @@
+// error: `unwrap` expects a `Result`, found `Int`
+print(unwrap(1));

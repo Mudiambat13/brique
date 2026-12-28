@@ -1,4 +1,4 @@
-# BRIQUE 0.4.0-dev language reference
+# BRIQUE language reference
 
 This document specifies exactly what the current development version accepts. Anything from the
 design that is absent here is not implemented.
@@ -21,6 +21,7 @@ UTF-8. A leading byte-order mark is ignored. Line endings may be `\n` or
 | `(T1, T2, ...)` | tuple of 2 to 255 members of any types except `Unit` |
 | `Map<K, V>` | ordered map from keys `K` to values `V` (`V` is any type except `Unit`) |
 | `Set<T>` | ordered set of elements `T` |
+| `Result<T, E>` | `Ok(T)` or `Err(E)`; see [Results](#results) |
 | `Name` | a struct declared with `struct Name { ... }` or an enum declared with `enum Name { ... }` |
 
 There are **no implicit conversions**. `Int` and `String` never mix; `1 + "a"`
@@ -60,6 +61,59 @@ print(len(ys));                  // number of elements
   a collection are quoted and escaped, a top-level string is printed raw.
 * `len` accepts lists only in this version (not strings).
 
+### Results
+
+`Result<T, E>` is a built-in type for operations that can fail: it holds either
+`Ok(value)` with a `T`, or `Err(error)` with an `E`. `T` and `E` are any types,
+including `Unit`.
+
+```
+fn half(n: Int) -> Result<Int, String> {
+    if n % 2 != 0 {
+        return Err("odd: " + to_string(n));
+    }
+    return Ok(n / 2);
+}
+
+fn quarter(n: Int) -> Result<Int, String> {
+    return Ok(half(half(n)?)?);       // the first `Err` is returned at once
+}
+
+match quarter(6) {
+    Ok(v) => { print(v); }
+    Err(why) => { print(why); }       // odd: 3
+}
+```
+
+* **Constructing.** `Ok(x)` and `Err(e)` (also written `Result::Ok(x)`). One
+  argument gives only one of the two types, so the whole type must be known
+  from the context: a `let` annotation, a parameter, a return type, a field, an
+  element of an annotated list. `let r = Ok(1);` and `print(Ok(1));` are
+  errors. Write `Ok()` / `Err()` when that side is `Unit`.
+* **Matching.** `Ok(p)` and `Err(p)` take any pattern, and `match` must cover
+  both. A `Unit` side is matched by `Ok()` or `Ok(_)`.
+* **`?`.** `r?` is the value inside `Ok`; on `Err` the enclosing function
+  returns that error immediately. The function must return a `Result` with the
+  *same* error type (there is no automatic conversion), so `?` cannot be used in
+  top-level code. It binds tighter than any operator: `-x?` is `-(x?)`.
+  `await t?` means `(await t)?`.
+* `==` / `!=` compare results structurally; `print` shows `Ok(3)`,
+  `Err("why")`, `Ok()`.
+* **Tests.** `brique test` also runs `test_*` functions that return a `Result`;
+  an `Err` fails the test.
+* **Unused results.** A statement whose value is a `Result` gets a warning,
+  because an error in it would go unnoticed.
+
+| Function | Type | Notes |
+|---|---|---|
+| `is_ok(r)`, `is_err(r)` | Result<T, E> → Bool | |
+| `unwrap(r)` | Result<T, E> → T | on `Err`, stops the program with a run-time error that shows the error value |
+| `unwrap_or(r, other)` | Result<T, E>, T → T | `other` is evaluated in both cases, like any argument |
+
+A user function with one of these names (or `Ok`, `Err`) takes precedence;
+`Result::Ok` always constructs. `Result` cannot be used as the name of a struct
+or enum. The native backend does not support results.
+
 ### List library
 
 | Call | Result |
@@ -91,15 +145,24 @@ function with one of these names takes precedence.
 
 | Function | Type | Notes |
 |---|---|---|
-| `read_line()` | → String | a line of standard input without `\n`/`\r\n`; `""` at end of input (so an empty line and the end look alike) |
-| `read_file(path)` | String → String | UTF-8 text; run-time error if unreadable |
-| `write_file(path, text)` | String, String → Unit | creates or truncates |
-| `append_file(path, text)` | String, String → Unit | creates if missing |
+| `read_line()` | → Result<String, String> | a line of standard input without `\n`/`\r\n`; `Err("end of input")` when there is none |
+| `read_file(path)` | String → Result<String, String> | UTF-8 text |
+| `write_file(path, text)` | String, String → Result<Unit, String> | creates or truncates |
+| `append_file(path, text)` | String, String → Result<Unit, String> | creates if missing |
 | `file_exists(path)` | String → Bool | |
 
 Standard output is flushed before `read_line` waits, so prompts appear first.
-Errors are run-time errors; there is no `Result` type yet. A user function with
-one of these names takes precedence.
+A failure (missing file, no permission, text that is not UTF-8, ...) is an `Err`
+holding a message; the message comes partly from the operating system, so do not
+depend on its exact text. Exceeding the string size limit is still a run-time
+error. A user function with one of these names takes precedence.
+
+```
+match read_file("notes.txt") {
+    Ok(text) => { print(text); }
+    Err(why) => { print("no notes: " + why); }
+}
+```
 
 ### Foreign functions (`extern`)
 
@@ -239,7 +302,8 @@ match p { shapes::Point { x, .. } => { print(x); } }
 
 The compiler prints warnings to standard error and still compiles. Currently
 it warns about a `match` arm that can never run because earlier arms already
-cover every value (for example any arm after `_`).
+cover every value (for example any arm after `_`), and about a `Result` that is
+not used.
 
 ### Structs
 
@@ -287,8 +351,9 @@ match s {
 * Patterns: `_` (anything), a name (binds the value; immutable), integer,
   boolean and string literals (integers may be negative; floats are not
   allowed), tuples `(p1, p2)`, enum variants `E::V` / `E::V(p1, ...)` (patterns
-  nest), and `p1 | p2` alternatives (which must not bind names). Struct patterns
-  do not exist yet; bind the struct to a name and use `.field`.
+  nest), `Ok(p)` / `Err(p)`, struct patterns (see [Struct
+  patterns](#struct-patterns)), and `p1 | p2` alternatives (which must not bind
+  names).
 * A `match` must be **exhaustive**: every possible value has to be covered, or
   the program is rejected (`Int`, `String` need a `_`/name arm; `Bool` needs
   both values; enums need every variant). A function whose arms all `return`

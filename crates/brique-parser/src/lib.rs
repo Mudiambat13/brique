@@ -954,15 +954,17 @@ impl Parser {
 
     fn prefix(&mut self) -> PResult<Expr> {
         let e = self.atom()?;
-        self.postfix(e)
+        self.postfix(e, true)
     }
 
-    /// `e[i]` and `e.0`, binding tighter than any operator.
-    fn postfix(&mut self, mut e: Expr) -> PResult<Expr> {
+    /// `e[i]`, `e.0` and `e?`, binding tighter than any operator. With
+    /// `allow_try` false it stops before a `?` (the operand of `await`).
+    fn postfix(&mut self, mut e: Expr, allow_try: bool) -> PResult<Expr> {
         let mut chain = 0usize;
         loop {
             let kind = &self.cur().kind;
-            if *kind != TokenKind::LBracket && *kind != TokenKind::Dot {
+            let is_try = allow_try && *kind == TokenKind::Question;
+            if *kind != TokenKind::LBracket && *kind != TokenKind::Dot && !is_try {
                 return Ok(e);
             }
             chain += 1;
@@ -973,7 +975,14 @@ impl Parser {
                     span,
                 ));
             }
-            if self.at(&TokenKind::LBracket) {
+            if is_try {
+                let tok = self.advance();
+                let span = e.span.merge(tok.span);
+                e = Expr {
+                    kind: ExprKind::Try(Box::new(e)),
+                    span,
+                };
+            } else if self.at(&TokenKind::LBracket) {
                 self.advance();
                 let index = self.nested_expr()?;
                 let close = self.expect(TokenKind::RBracket, " to close the index")?;
@@ -1069,7 +1078,11 @@ impl Parser {
             TokenKind::Match => self.match_expr(tok.span),
             TokenKind::Await => {
                 self.advance();
-                let operand = self.expr_bp(Self::PREFIX_BP)?;
+                // `await t?` means `(await t)?`, so the operand stops before `?`.
+                self.enter()?;
+                let operand = self.atom().and_then(|a| self.postfix(a, false));
+                self.leave();
+                let operand = operand?;
                 let span = tok.span.merge(operand.span);
                 Ok(Expr {
                     kind: ExprKind::Await(Box::new(operand)),
@@ -1507,6 +1520,38 @@ impl Parser {
                         span,
                     );
                 }
+                // `Ok(..)` and `Err(..)` are the variants of `Result`.
+                if (name == "Ok" || name == "Err") && self.at(&TokenKind::LParen) {
+                    self.advance();
+                    let mut args = Vec::new();
+                    while !self.at(&TokenKind::RParen) {
+                        args.push(self.pattern()?);
+                        if self.at(&TokenKind::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    let end = self
+                        .expect(TokenKind::RParen, " to close the variant pattern")?
+                        .span;
+                    return simple(
+                        PatKind::Variant {
+                            path: Box::new(VariantPath {
+                                enum_name: Ident {
+                                    name: "Result".to_string(),
+                                    span: tok.span,
+                                },
+                                variant: Ident {
+                                    name,
+                                    span: tok.span,
+                                },
+                            }),
+                            args,
+                        },
+                        tok.span.merge(end),
+                    );
+                }
                 if self.at(&TokenKind::LBrace)
                     && last_segment(&name).starts_with(|c: char| c.is_uppercase())
                 {
@@ -1673,6 +1718,7 @@ mod tests {
     fn sexp(e: &Expr) -> String {
         match &e.kind {
             ExprKind::Await(x) => format!("(await {})", sexp(x)),
+            ExprKind::Try(x) => format!("(? {})", sexp(x)),
             ExprKind::Int(n) => n.to_string(),
             ExprKind::Float(n) => format!("{n:?}"),
             ExprKind::List(es) => {
@@ -1750,6 +1796,16 @@ mod tests {
         assert_eq!(expr_of("!a && b"), "(&& (! a) b)");
         assert_eq!(expr_of("- -1"), "(- (- 1))");
         assert_eq!(expr_of("10 % 3 * 2"), "(* (% 10 3) 2)");
+    }
+
+    #[test]
+    fn question_mark_precedence() {
+        assert_eq!(expr_of("-a?"), "(- (? a))");
+        assert_eq!(expr_of("a? + b?"), "(+ (? a) (? b))");
+        assert_eq!(expr_of("a??"), "(? (? a))");
+        // the `?` of `await t?` applies to what the task produced
+        assert_eq!(expr_of("await t?"), "(? (await t))");
+        assert_eq!(expr_of("await await t?"), "(? (await (await t)))");
     }
 
     #[test]

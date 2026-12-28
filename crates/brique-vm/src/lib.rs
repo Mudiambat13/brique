@@ -77,6 +77,8 @@ pub enum RuntimeErrorKind {
     /// compiler; possible for hand-crafted bytecode.
     TypeMismatch,
     Io,
+    /// `unwrap` was applied to an `Err`.
+    Unwrap,
     /// A foreign function call was refused or could not be bound.
     Ffi,
     /// Too many tasks were created.
@@ -310,6 +312,29 @@ struct Defs<'a> {
     enums: &'a [EnumDef],
 }
 
+/// Longest error text quoted in the message of a failed `unwrap`.
+const MAX_UNWRAP_MESSAGE: usize = 300;
+
+/// Keeps only the first [`MAX_UNWRAP_MESSAGE`] bytes written to it, so that
+/// formatting a huge error value stays cheap.
+struct BoundedText<'a>(&'a mut Vec<u8>);
+
+impl Write for BoundedText<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let room = MAX_UNWRAP_MESSAGE.saturating_sub(self.0.len());
+        if room == 0 {
+            // stops the walk over a large value early
+            return Err(std::io::Error::other("message is long enough"));
+        }
+        self.0.extend_from_slice(&buf[..buf.len().min(room)]);
+        Ok(buf.len().min(room))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Write `v` the way `print` shows it. Top-level strings are raw; strings
 /// inside lists and tuples are quoted. Values nested deeper than
 /// `MAX_PRINT_DEPTH` (possible with recursive types) print as `...`.
@@ -374,7 +399,15 @@ fn write_value<W: Write>(
             let variant = def
                 .and_then(|d| d.variants.get(ev.variant as usize))
                 .map_or("?", |v| v.name.as_str());
-            write!(out, "{name}::{variant}")?;
+            // `Result` is written the way it is usually typed: `Ok(..)`.
+            if name == "Result" {
+                write!(out, "{variant}")?;
+                if let [Value::Unit] = ev.fields.as_slice() {
+                    return out.write_all(b"()");
+                }
+            } else {
+                write!(out, "{name}::{variant}")?;
+            }
             if !ev.fields.is_empty() {
                 out.write_all(b"(")?;
                 for (i, x) in ev.fields.iter().enumerate() {
@@ -1094,6 +1127,22 @@ impl Frame<'_> {
                         fields,
                     })));
                 }
+                Op::Unwrap => {
+                    let Value::Enum(e) = self.pop(at)? else {
+                        return Err(self.mismatch(at, "expected a Result operand"));
+                    };
+                    let Some(v) = e.fields.first() else {
+                        return Err(self.mismatch(at, "expected a Result operand"));
+                    };
+                    if e.variant != 0 {
+                        let defs = Defs {
+                            structs: &module.structs,
+                            enums: &module.enums,
+                        };
+                        return Err(self.unwrap_failed(at, &defs, v));
+                    }
+                    self.stack.push(v.clone());
+                }
                 Op::IsVariant(variant) => {
                     let Value::Enum(e) = self.pop(at)? else {
                         return Err(self.mismatch(at, "expected an enum operand"));
@@ -1453,6 +1502,34 @@ impl Frame<'_> {
         Ok(())
     }
 
+    fn unwrap_failed(&self, at: usize, defs: &Defs, error: &Value) -> RuntimeError {
+        let mut text = Vec::new();
+        // writing to a `Vec` cannot fail
+        let _ = write_value(&mut BoundedText(&mut text), defs, error, false, 0);
+        let mut text = String::from_utf8_lossy(&text).into_owned();
+        if text.len() >= MAX_UNWRAP_MESSAGE {
+            text.push_str("...");
+        }
+        self.fail(
+            at,
+            RuntimeErrorKind::Unwrap,
+            format!("called `unwrap` on an `Err`: {text}"),
+        )
+    }
+
+    /// Push `Ok(value)` or `Err(message)`; enum 0 is `Result`.
+    fn push_result(&mut self, result: Result<Value, String>) {
+        let (variant, value) = match result {
+            Ok(v) => (0, v),
+            Err(message) => (1, Value::Str(Rc::from(message))),
+        };
+        self.stack.push(Value::Enum(Rc::new(EnumVal {
+            def: 0,
+            variant,
+            fields: vec![value],
+        })));
+    }
+
     /// The input/output functions (`IO` instruction).
     fn io_call<W: Write>(
         &mut self,
@@ -1462,21 +1539,27 @@ impl Frame<'_> {
         out: &mut W,
     ) -> Result<(), RuntimeError> {
         use std::io::{BufRead, Write as _};
-        let io_err = |vm: &Self, msg: String| vm.fail(at, RuntimeErrorKind::Io, msg);
         match f {
             IoFn::ReadLine => {
                 // Prompts printed with `print` must be visible before we block.
                 if let Err(e) = out.flush() {
-                    return Err(io_err(self, format!("write failed: {e}")));
+                    return Err(self.fail(at, RuntimeErrorKind::Io, format!("write failed: {e}")));
                 }
                 let mut line = String::new();
-                if let Err(e) = std::io::stdin().lock().read_line(&mut line) {
-                    return Err(io_err(self, format!("cannot read standard input: {e}")));
-                }
-                while line.ends_with('\n') || line.ends_with('\r') {
-                    line.pop();
-                }
-                self.push_string(line, at, limits)?;
+                let result = match std::io::stdin().lock().read_line(&mut line) {
+                    Ok(0) => Err("end of input".to_string()),
+                    Ok(_) => {
+                        while line.ends_with('\n') || line.ends_with('\r') {
+                            line.pop();
+                        }
+                        if line.len() > limits.max_string_len {
+                            return Err(self.string_too_long(at, limits));
+                        }
+                        Ok(Value::Str(Rc::from(line)))
+                    }
+                    Err(e) => Err(format!("cannot read standard input: {e}")),
+                };
+                self.push_result(result);
             }
             IoFn::ReadFile => {
                 let path = self.pop_str(at)?;
@@ -1489,10 +1572,14 @@ impl Frame<'_> {
                         format!("file `{path}` is larger than the string limit"),
                     ));
                 }
-                match std::fs::read_to_string(&*path) {
-                    Ok(text) => self.push_string(text, at, limits)?,
-                    Err(e) => return Err(io_err(self, format!("cannot read `{path}`: {e}"))),
-                }
+                let result = match std::fs::read_to_string(&*path) {
+                    Ok(text) if text.len() > limits.max_string_len => {
+                        return Err(self.string_too_long(at, limits));
+                    }
+                    Ok(text) => Ok(Value::Str(Rc::from(text))),
+                    Err(e) => Err(format!("cannot read `{path}`: {e}")),
+                };
+                self.push_result(result);
             }
             IoFn::WriteFile | IoFn::AppendFile => {
                 let text = self.pop_str(at)?;
@@ -1506,10 +1593,10 @@ impl Frame<'_> {
                         .open(&*path)
                         .and_then(|mut file| file.write_all(text.as_bytes()))
                 };
-                if let Err(e) = res {
-                    return Err(io_err(self, format!("cannot write `{path}`: {e}")));
-                }
-                self.stack.push(Value::Unit);
+                self.push_result(match res {
+                    Ok(()) => Ok(Value::Unit),
+                    Err(e) => Err(format!("cannot write `{path}`: {e}")),
+                });
             }
             IoFn::FileExists => {
                 let path = self.pop_str(at)?;

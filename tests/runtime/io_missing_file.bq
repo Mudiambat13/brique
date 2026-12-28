@@ -1,2 +1,2 @@
-// runtime-error: cannot read
-print(read_file("/nonexistent_dir_brique/none.txt"));
+// runtime-error: called `unwrap` on an `Err`: cannot read
+print(unwrap(read_file("/nonexistent_dir_brique/none.txt")));

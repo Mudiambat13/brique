@@ -30,6 +30,8 @@ warnings. Only what is listed below exists; the rest of the
 * Standard library: strings (`split`, `join`, `replace`, `to_string`,
   `parse_int`, …), lists (`sort`, `sum`, `range`, `slice`, …), math (`sqrt`,
   `pow`, `floor`, …) and I/O (`read_line`, `read_file`, `write_file`, …)
+* `Result<T, E>` with `Ok`, `Err`, `match` and `?`: I/O failures are values the
+  program can handle
 * Cooperative tasks: `async fn`, `await`, `yield_now()` (one thread, no
   parallelism, no timers or channels)
 * Calls into C: `extern "lib" fn` with `Int`, `Int32`, `Float` and `Unit` only,
@@ -42,8 +44,9 @@ warnings. Only what is listed below exists; the rest of the
   before they run
 * VM resource limits (instruction count, string size)
 
-Not yet implemented: traits, parallelism, a `Result` type (I/O errors stop the
-program), the other numeric types, string interpolation, the package manager.
+Not yet implemented: traits, generics (beyond the built-in containers),
+`Option`, parallelism, the other numeric types, string interpolation, the
+package manager.
 
 ## Projects
 
@@ -100,7 +103,7 @@ while i < 10 {
 | `brique lsp` | language server over stdin/stdout (Language Server Protocol): live diagnostics (errors and warnings) of the open file, with imported modules read from disk. No hover, go-to-definition or completion yet |
 | `brique doc [file.bq] [-o out.md]` | Markdown API documentation from `///` comments on top-level `fn`/`struct`/`enum` (the run of `///` lines directly above the item) and `//!` lines at the top of a file, for the entry file and its modules |
 | `brique repl` | interactive session: statements, `fn`/`struct`/`enum` declarations and bare expressions (printed); `:help`, `:source`, `:reset`, `:quit` |
-| `brique test [files or dirs]` | run `.bq` programs as tests (default `./tests`): pass = runs without error and matches `NAME.expected`; first line `// error: TEXT` or `// runtime-error: TEXT` expects that failure. A file with `fn test_NAME()` functions (no parameters, no return value) runs each as its own test, failing on `assert` or any run-time error |
+| `brique test [files or dirs]` | run `.bq` programs as tests (default `./tests`): pass = runs without error and matches `NAME.expected`; first line `// error: TEXT` or `// runtime-error: TEXT` expects that failure. A file with `fn test_NAME()` functions (no parameters; no return value, or a `Result`) runs each as its own test, failing on `assert`, on any run-time error or on a returned `Err` |
 | `brique fmt [--check] [files or dirs]` | format `.bq` files in place (default: the project's source directory); `--check` lists files that would change and exits 1 |
 | `brique version` / `brique help` | |
 

@@ -1,0 +1,97 @@
+// `Result<T, E>`: constructors, `match`, `?` and the helpers.
+enum ParseError {
+    Empty,
+    NotANumber(String),
+}
+
+fn parse(text: String) -> Result<Int, ParseError> {
+    if len(text) == 0 {
+        return Err(ParseError::Empty);
+    }
+    if !is_int(text) {
+        return Err(ParseError::NotANumber(text));
+    }
+    return Ok(parse_int(text));
+}
+
+fn add(a: String, b: String) -> Result<Int, ParseError> {
+    return Ok(parse(a)? + parse(b)?);
+}
+
+// `?` leaves a half-built list behind on the error path
+fn all(texts: List<String>) -> Result<List<Int>, ParseError> {
+    var out: List<Int> = [];
+    for text in texts {
+        out = [parse(text)?, len(out)];
+    }
+    return Ok(out);
+}
+
+fn positive(n: Int) -> Result<Unit, String> {
+    if n < 0 {
+        return Err("negative: " + to_string(n));
+    }
+    return Ok();
+}
+
+fn check(n: Int) -> Result<Unit, String> {
+    positive(n)?;
+    print("checked " + to_string(n));
+    return Ok();
+}
+
+fn describe(r: Result<Int, ParseError>) -> String {
+    return match r {
+        Ok(0) => "zero",
+        Ok(n) => "number " + to_string(n),
+        Err(ParseError::Empty) => "empty",
+        Err(ParseError::NotANumber(t)) => "not a number: " + t,
+    };
+}
+
+async fn slow(n: Int) -> Result<Int, String> {
+    yield_now();
+    if n > 0 {
+        return Ok(n);
+    }
+    return Err("not positive");
+}
+
+async fn total(a: Int, b: Int) -> Result<Int, String> {
+    let first = slow(a);
+    let second = slow(b);
+    return Ok(await first? + await second?);
+}
+
+print(describe(add("2", "3")));
+print(describe(parse("0")));
+print(describe(add("2", "")));
+print(describe(add("x", "")));
+print(all(["1", "2"]));
+print(all(["1", "two"]));
+print(check(1));
+print(check(-1));
+
+let good: Result<Int, String> = Ok(7);
+let bad: Result<Int, String> = Result::Err("boom");
+print(good);
+print(bad);
+print(is_ok(good));
+print(is_err(good));
+print(unwrap(good));
+print(unwrap_or(bad, 42));
+print(good == Ok(7));
+print(good == bad);
+
+let nested: List<Result<Result<Int, String>, String>> = [Ok(Ok(1)), Ok(Err("in")), Err("out")];
+print(nested);
+for item in nested {
+    match item {
+        Ok(Ok(n)) => { print(n); }
+        Ok(Err(m)) => { print("inner " + m); }
+        Err(m) => { print("outer " + m); }
+    }
+}
+
+print(await total(1, 2));
+print(await total(1, 0));

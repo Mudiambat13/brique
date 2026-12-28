@@ -28,6 +28,8 @@ pub enum Type {
     Set(Box<Type>),
     /// `Task<T>`: a handle to an `async fn` call that will produce a `T`.
     Task(Box<Type>),
+    /// `Result<T, E>`: the built-in enum `Ok(T) | Err(E)`.
+    Result(Box<Type>, Box<Type>),
 }
 
 impl Type {
@@ -62,7 +64,6 @@ impl Type {
                 | "Byte"
                 | "Array"
                 | "Option"
-                | "Result"
         )
     }
 }
@@ -93,6 +94,7 @@ impl fmt::Display for Type {
             Type::Map(k, v) => write!(f, "Map<{k}, {v}>"),
             Type::Set(t) => write!(f, "Set<{t}>"),
             Type::Task(t) => write!(f, "Task<{t}>"),
+            Type::Result(t, e) => write!(f, "Result<{t}, {e}>"),
             Type::Tuple(ts) => {
                 f.write_str("(")?;
                 for (i, t) in ts.iter().enumerate() {
@@ -335,18 +337,20 @@ impl MathFn {
     }
 }
 
-/// Input/output functions, one bytecode family (`IO <code>`). Failures are
-/// run-time errors of kind `Io`; there is no `Result` type yet.
+/// Input/output functions, one bytecode family (`IO <code>`). Operations that
+/// can fail return a `Result` whose error is a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IoFn {
-    /// `read_line() -> String`: one line of standard input without its line
-    /// terminator; the empty string at end of input
+    /// `read_line() -> Result<String, String>`: one line of standard input
+    /// without its line terminator; `Err` at end of input
     ReadLine = 0,
-    /// `read_file(String) -> String` (UTF-8)
+    /// `read_file(String) -> Result<String, String>` (UTF-8)
     ReadFile = 1,
-    /// `write_file(String, String)`: creates or truncates
+    /// `write_file(String, String) -> Result<Unit, String>`: creates or
+    /// truncates
     WriteFile = 2,
-    /// `append_file(String, String)`: creates if missing
+    /// `append_file(String, String) -> Result<Unit, String>`: creates if
+    /// missing
     AppendFile = 3,
     /// `file_exists(String) -> Bool`
     FileExists = 4,
@@ -367,6 +371,11 @@ impl IoFn {
 
     pub fn from_code(code: u8) -> Option<IoFn> {
         IoFn::ALL.get(usize::from(code)).copied()
+    }
+
+    /// Does the function push a `Result` value?
+    pub fn returns_result(self) -> bool {
+        self != IoFn::FileExists
     }
 
     pub fn arity(self) -> u32 {

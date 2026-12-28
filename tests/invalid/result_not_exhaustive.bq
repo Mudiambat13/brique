@@ -1,0 +1,5 @@
+// error: non-exhaustive `match`
+let r: Result<Int, String> = Ok(1);
+match r {
+    Ok(n) => { print(n); }
+}

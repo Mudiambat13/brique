@@ -1,0 +1,7 @@
+// error: `?` would return an error of type `String`
+fn g() -> Result<Int, String> {
+    return Ok(1);
+}
+fn f() -> Result<Int, Int> {
+    return Ok(g()?);
+}

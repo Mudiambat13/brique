@@ -159,6 +159,8 @@ pub enum ExprKind {
     Float(f64),
     Bool(bool),
     Str(String),
+    /// The `Unit` value, as in `Ok()`.
+    Unit,
     Local(u32),
     /// `[a, b]`; the expression's type is `List<T>`.
     List(Vec<Expr>),
@@ -247,6 +249,14 @@ pub enum ExprKind {
         /// Index in the module's function table.
         func: u32,
         args: Vec<Expr>,
+    },
+    /// The `Ok` value of a `Result`; a run-time error on `Err`.
+    Unwrap(Box<Expr>),
+    /// `inner?`: the `Ok` value, or return the whole `Err` result from the
+    /// function. `slot` is a hidden local holding the result meanwhile.
+    Try {
+        inner: Box<Expr>,
+        slot: u32,
     },
     /// `await t`: suspend until the task finishes, then produce its result.
     Await(Box<Expr>),
