@@ -115,12 +115,12 @@ pub fn run_repl() -> u8 {
     let stdout = std::io::stdout();
     let prompt = |more: bool| {
         if tty {
-            print!("{}", if more { "...   " } else { "brique> " });
+            out!("{}", if more { "...   " } else { "brique> " });
             let _ = stdout.lock().flush();
         }
     };
     if tty {
-        println!(
+        outln!(
             "BRIQUE {} — :help for help, :quit to leave",
             env!("CARGO_PKG_VERSION")
         );
@@ -135,20 +135,20 @@ pub fn run_repl() -> u8 {
             match line.trim() {
                 ":quit" | ":q" => break,
                 ":help" | ":h" => {
-                    println!("{HELP}");
+                    outln!("{HELP}");
                     continue;
                 }
                 ":reset" => {
                     session.reset();
-                    println!("session cleared");
+                    outln!("session cleared");
                     continue;
                 }
                 ":source" => {
-                    print!("{}", session.source().trim_start());
+                    out!("{}", session.source().trim_start());
                     continue;
                 }
                 t if t.starts_with(':') => {
-                    println!("unknown command `{t}` (try :help)");
+                    outln!("unknown command `{t}` (try :help)");
                     continue;
                 }
                 _ => {}
@@ -160,8 +160,8 @@ pub fn run_repl() -> u8 {
             continue;
         }
         match session.eval(&pending) {
-            Ok(text) => print!("{text}"),
-            Err(e) => println!("{e}"),
+            Ok(text) => out!("{text}"),
+            Err(e) => outln!("{e}"),
         }
         pending.clear();
     }

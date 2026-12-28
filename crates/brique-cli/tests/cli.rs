@@ -1029,3 +1029,25 @@ fn async_test_functions_are_awaited() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn closed_output_pipes_do_not_panic() {
+    let dir = std::env::temp_dir().join(format!("brique-pipe-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("errors.bq");
+    fs::write(&file, "let a = ;\n".repeat(20)).unwrap();
+    let file = file.to_str().unwrap();
+    for (args, code) in [(vec!["check", file], 1), (vec!["help"], 0)] {
+        let mut child = brique()
+            .args(&args)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Close our ends before the program writes, as `| head` would.
+        drop(child.stdout.take());
+        drop(child.stderr.take());
+        assert_eq!(child.wait().unwrap().code(), Some(code), "{args:?}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
