@@ -8,10 +8,10 @@ fn parse(text: String) -> Result<Int, ParseError> {
     if len(text) == 0 {
         return Err(ParseError::Empty);
     }
-    if !is_int(text) {
-        return Err(ParseError::NotANumber(text));
+    match parse_int(text) {
+        Ok(n) => { return Ok(n); }
+        Err(_) => { return Err(ParseError::NotANumber(text)); }
     }
-    return Ok(parse_int(text));
 }
 
 fn add(a: String, b: String) -> Result<Int, ParseError> {
@@ -92,6 +92,11 @@ for item in nested {
         Err(m) => { print("outer " + m); }
     }
 }
+
+print(parse_int("42"));
+print(parse_int("4 2"));
+print(parse_int("99999999999999999999"));
+print(unwrap_or(parse_int(""), -1));
 
 print(await total(1, 2));
 print(await total(1, 0));

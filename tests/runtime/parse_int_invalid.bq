@@ -1,2 +1,2 @@
-// runtime-error: cannot parse "12x" as Int
-print(parse_int("12x"));
+// runtime-error: called `unwrap` on an `Err`: cannot parse "12x" as Int
+print(unwrap(parse_int("12x")));

@@ -144,7 +144,7 @@ pub enum StrFn {
     FloatToStr = 13,
     /// `to_string(Bool) -> String`
     BoolToStr = 14,
-    /// `parse_int(String) -> Int`
+    /// `parse_int(String) -> Result<Int, String>`
     ParseInt = 15,
     /// `is_int(String) -> Bool`
     IsInt = 16,
@@ -177,6 +177,11 @@ impl StrFn {
 
     pub fn from_code(code: u8) -> Option<StrFn> {
         StrFn::ALL.get(usize::from(code)).copied()
+    }
+
+    /// Does the function push a `Result` value?
+    pub fn returns_result(self) -> bool {
+        self == StrFn::ParseInt
     }
 
     /// Number of operands taken from the stack.
