@@ -1,21 +1,22 @@
 # Conformité au cahier des charges
 
-État au 28 décembre 2026. Référence :
+État au 29 décembre 2026. Référence :
 [cahier des charges](specification/cahier-des-charges.txt).
 
 ✅ fait · 🟡 partiel · ❌ absent · ⚠️ contredit le cahier
 
-## Écarts à traiter en premier
+## Écarts corrigés depuis le 28 décembre
 
-Du code écrit d'après le cahier échoue, ou se comporte autrement :
+Du code écrit d'après le cahier échouait, ou se comportait autrement :
 
 | § | Le cahier montre | Aujourd'hui |
 |---|---|---|
-| 6.6 | `"Hello, {name}"` | ⚠️ s'affiche littéralement, **sans erreur** |
-| 6.9 | `Ok(v) => print(v),` | ⚠️ refusé en instruction : il faut un bloc `{ }` (la forme expression marche) |
-| 6.11 | `import collections.List;` | ⚠️ refusé : la syntaxe est `a::b` |
-| 10 | variables globales | ❌ une fonction ne voit pas un `let` du niveau principal |
-| 13 | `edition` et `[dependencies]` dans `brique.toml` | ⚠️ le manifeste du cahier est rejeté |
+| 6.6 | `"Hello, {name}"` | ✅ interpolation (`{{` affiche une accolade) |
+| 6.9 | `Ok(v) => print(v),` | ✅ branche sans bloc acceptée |
+| 6.11 | `import collections.List;` | ✅ `a.b` et `a::b`, modules standard reconnus |
+| 10 | variables globales | ✅ les fonctions du fichier principal les voient |
+| 13 | `edition` et `[dependencies]` dans `brique.toml` | ✅ accepté (`[dependencies]` doit rester vide) |
+| 17 | accès aux fichiers contrôlé | ✅ refusé sans `--allow-fs` |
 
 ## Sections 3 à 5 : décisions, dépôt, architecture
 
@@ -38,6 +39,7 @@ Du code écrit d'après le cahier échoue, ou se comporte autrement :
 | Exigence | État | Remarque |
 |---|---|---|
 | `let`, `var`, inférence, initialisation obligatoire | ✅ | |
+| Variables globales | 🟡 | lisibles depuis le fichier principal, pas depuis les modules ni avec `--native` |
 | `const` | ❌ | mot réservé |
 | `Int`, `Float64`, `Bool`, `String`, `Unit` | ✅ | dépassement d'entier = erreur |
 | `UInt`, `Int8` à `Int64`, `UInt8` à `UInt64`, `Float32`, `Char`, `Byte` | ❌ | |
@@ -52,7 +54,7 @@ Du code écrit d'après le cahier échoue, ou se comporte autrement :
 | `match` exhaustif | ✅ | |
 | `Result`, `Ok`, `Err`, `?` | ✅ | |
 | `Option`, `Some`, `None` | ❌ | |
-| Modules et visibilité `pub` | ✅ | aucun module standard : `import math;` échoue, les fonctions sont globales |
+| Modules et visibilité `pub` | ✅ | les modules standard s'importent, mais leurs fonctions restent sans préfixe (`sqrt`, pas `math.sqrt`) |
 | `async`/`await` | 🟡 | tâches coopératives ; pas d'annulation explicite, les tâches inachevées sont abandonnées à la fin |
 
 ## Sections 7 à 10 : grammaire, types, mémoire, VM
@@ -68,7 +70,7 @@ Du code écrit d'après le cahier échoue, ou se comporte autrement :
 | `unsafe` isolé, commenté et testé | ✅ | deux crates |
 | Pile, cadres, appels, erreurs, lignes sources, limites | ✅ | |
 | Format : en-tête, version, constantes, fonctions | ✅ | |
-| Vérification avant exécution | ✅ | essai ponctuel : 1 797 `.bbc` altérés, aucun plantage |
+| Vérification avant exécution | ✅ | essai ponctuel : 6 000 `.bbc` altérés, aucun plantage |
 
 ## Section 11 : compilation native
 
@@ -95,7 +97,7 @@ Du code écrit d'après le cahier échoue, ou se comporte autrement :
 | Core | 🟡 | `Option` |
 | Collections | 🟡 | itérateurs, `map`/`filter` |
 | Math | 🟡 | constantes |
-| Strings | 🟡 | formatage et interpolation |
+| Strings | 🟡 | formatage (l'interpolation existe) |
 | IO | ✅ | |
 | Filesystem | 🟡 | dossiers, chemins, suppression |
 | Networking | ❌ | tout |
@@ -121,7 +123,7 @@ Du code écrit d'après le cahier échoue, ou se comporte autrement :
 | CI Windows, Linux, macOS | 🟡 | écrite, **pas encore vérifiée** (ce dépôt n'a pas de distant) |
 | Sources et bytecode malformés | ✅ | |
 | Limites de ressources | 🟡 | mémoire totale non plafonnée |
-| Accès aux fichiers contrôlé | ❌ | un programme peut lire et écraser vos fichiers |
+| Accès aux fichiers contrôlé | ✅ | `--allow-fs`, tout ou rien |
 | FFI fermé par défaut, pas de scripts de build | ✅ | `--allow-ffi` |
 | Intégrité des dépendances | ❌ | pas de dépendances |
 
@@ -152,7 +154,6 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Les écarts du premier tableau, en commençant par l'interpolation.
-2. Le cœur du langage : `const`, méthodes et `impl`, `Option`, traits,
+1. Le cœur du langage : `const`, méthodes et `impl`, `Option`, traits,
    génériques.
-3. BPM, puis les exécutables natifs.
+2. BPM, puis les exécutables natifs.
