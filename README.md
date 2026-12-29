@@ -1,68 +1,234 @@
-# BRIQUE
+BRIQUE
 
-BRIQUE is a statically typed programming language implemented in Rust. This
-repository is a Cargo monorepo containing the compiler, bytecode format,
-verifier and virtual machine.
+A statically typed programming language built with Rust.
 
-**Status: 0.9.0 "Runtime & stdlib"** — string, list, math and input/output
-functions, scalar calls into C (`extern fn`) and cooperative async tasks, on top
-of the 0.8.0 tools (`fmt`, `test`, `repl`, `doc`, `lsp`, a VS Code extension),
-0.7.0's `brique run --native` (Cranelift JIT, scalar subset), the 0.6.0
-optimizer and predecoded VM, the 0.5.0 modules (`import`, `pub`, `brique.toml`
-projects) and the 0.4.0 language: `Float`, `List<T>`, tuples, `for` loops,
-structs, enums, `match`, `Map` and `Set`, recursive types, nested assignment and
-warnings. Only what is listed below exists; the rest of the
-[roadmap](#roadmap) is planned, not implemented.
+BRIQUE is a general-purpose programming language designed around static typing, predictable execution, a verified bytecode architecture, and a progressively expanding runtime.
 
-## What works
+Implemented in Rust, BRIQUE features its own lexer, parser, semantic analysis, compiler pipeline, bytecode format, verifier, virtual machine, and an experimental native JIT backend powered by Cranelift.
 
-* Types: `Int` (64-bit, checked arithmetic), `Float` (IEEE 754, explicit
-  `to_float`/`to_int` conversions), `Bool`, `String`, `Unit`, `List<T>` (value
-  semantics, `len`, `push`, indexing) and tuples `(A, B)` with `.0` fields
-* `let` (immutable) and `var` (mutable) bindings with optional type annotation
-  and local type inference; assignment and `+= -= *= /= %=`
-* Arithmetic, comparison and logical operators (`&&`/`||` short-circuit)
-* `if` / `else if` / `else`, `while`, `loop`, `break`, `continue`, bare blocks,
-  lexical scopes and shadowing
-* Functions: parameters, return values, recursion (mutual too), calls before
-  declaration, `Unit` functions, call frames with a depth limit
-* `print(...)`
-* Standard library: strings (`split`, `join`, `replace`, `to_string`,
-  `parse_int`, …), lists (`sort`, `sum`, `range`, `slice`, …), math (`sqrt`,
-  `pow`, `floor`, …) and I/O (`read_line`, `read_file`, `write_file`, …)
-* `Result<T, E>` with `Ok`, `Err`, `match` and `?`: I/O failures and invalid
-  number input are values the program can handle
-* Cooperative tasks: `async fn`, `await`, `yield_now()` (one thread, no
-  parallelism, no timers or channels)
-* Calls into C: `extern "lib" fn` with `Int`, `Int32`, `Float` and `Unit` only,
-  refused unless run with `--allow-ffi` (tested on Linux only)
-* Pipeline: lexer → Pratt parser → AST → type checker → typed HIR → bytecode →
-  verifier → VM
-* Compile-time diagnostics with line, column and source excerpt; parser error
-  recovery (several errors per run)
-* `.bbc` bytecode files (`brique compile`) that are decoded **and verified**
-  before they run
-* VM resource limits (instruction count, string size)
+The project follows a modular Cargo workspace architecture, with a strong emphasis on correctness, portability, developer experience, and long-term extensibility.
 
-Not yet implemented: traits, generics (beyond the built-in containers),
-`Option`, parallelism, the other numeric types, string interpolation, the
-package manager.
+Current release: 0.9.0 — Runtime & Standard Library
 
-## Projects
+«BRIQUE is approaching its first stable release. Version 0.9.0 delivers a functional language runtime, standard library, cooperative asynchronous execution, and an expanding development toolchain.»
 
-`brique init my-app` creates `brique.toml` and `src/main.bq`; inside the
-directory, `brique run`, `brique check` and `brique compile` use the manifest's
-`entry`. Modules are imported with `import a::b;` (file `a/b.bq` next to the
-entry file). Dependencies and a lockfile are not implemented yet.
+---
 
-## Build and run
+Table of Contents
 
-```sh
-cargo build --release
-./target/release/brique run examples/hello.bq
-```
+- "Project Overview" (#project-overview)
+- "Design Philosophy" (#design-philosophy)
+- "Current Status" (#current-status)
+- "Language Features" (#language-features)
+- "Code Examples" (#code-examples)
+- "Compiler Architecture" (#compiler-architecture)
+- "Runtime and Execution" (#runtime-and-execution)
+- "Native Backend" (#native-backend)
+- "Standard Library" (#standard-library)
+- "Project System" (#project-system)
+- "Developer Toolchain" (#developer-toolchain)
+- "Command-Line Interface" (#command-line-interface)
+- "Installation and Build" (#installation-and-build)
+- "Repository Structure" (#repository-structure)
+- "Testing and Quality" (#testing-and-quality)
+- "Roadmap" (#roadmap)
+- "Documentation" (#documentation)
+- "Contributing" (#contributing)
+- "License" (#license)
 
-```bq
+---
+
+Project Overview
+
+BRIQUE is designed as an independent programming language ecosystem rather than a thin wrapper around an existing language.
+
+Its architecture separates language syntax, semantic analysis, compilation, execution, and developer tooling into dedicated components.
+
+Core characteristics
+
+Component| Technology
+Implementation language| Rust
+Language typing| Static
+Compiler frontend| Custom lexer and Pratt parser
+Intermediate representation| Typed HIR
+Execution format| Custom bytecode
+Bytecode verification| Built-in verifier
+Reference runtime| Custom virtual machine
+Native execution| Cranelift JIT
+Foreign function interface| C ABI
+Async model| Cooperative tasks
+Project architecture| Cargo workspace
+License| MIT
+
+Design Philosophy
+
+BRIQUE is developed around six engineering principles:
+
+1. Static typing: Catch type errors before execution.
+2. Predictable execution: Use explicit runtime limits and verified bytecode.
+3. Modular architecture: Keep compiler, runtime, tooling, and language components independent.
+4. Safety: Minimize unsafe Rust and isolate low-level operations.
+5. Developer experience: Provide formatting, testing, documentation, REPL, and language-server support.
+6. Extensibility: Build a foundation that can support future language features without compromising the existing architecture.
+
+---
+
+Current Status
+
+<details>
+<summary>Version 0.9.0 — Implemented capabilities</summary>Area| Status
+Lexer and parser| Implemented
+Static type checker| Implemented
+Typed HIR| Implemented
+Bytecode compiler| Implemented
+Bytecode verifier| Implemented
+Virtual machine| Implemented
+Optimizer| Implemented
+Functions and recursion| Implemented
+Modules and imports| Implemented
+Structs and enums| Implemented
+Lists, maps and sets| Implemented
+Tuples| Implemented
+Result and error propagation| Implemented
+Standard library| Implemented
+Cooperative async tasks| Implemented
+C FFI| Implemented
+Cranelift JIT| Partial
+LSP| Partial
+Package management| Planned
+Stable native executable generation| Planned
+
+</details>Only features implemented in the repository are considered available. Planned functionality is documented separately.
+
+---
+
+Language Features
+
+1. Type System
+
+BRIQUE currently supports:
+
+- "Int" — 64-bit signed integer with checked arithmetic.
+- "Float" — IEEE 754 floating-point number.
+- "Bool" — Boolean values.
+- "String" — UTF-8 strings.
+- "Unit" — Unit type.
+- "List<T>" — Generic built-in list container.
+- Tuples — Heterogeneous ordered values.
+
+Explicit numeric conversions are available through "to_float" and "to_int".
+
+2. Variables and Mutability
+
+BRIQUE distinguishes immutable and mutable bindings.
+
+let language: String = "BRIQUE";
+let version: Int = 9;
+
+var counter: Int = 0;
+
+counter += 1;
+counter *= 2;
+
+Type annotations are optional when the compiler can infer the type.
+
+3. Control Flow
+
+Supported constructs:
+
+- "if", "else if", "else"
+- "while"
+- "loop"
+- "break"
+- "continue"
+- Nested blocks
+- Lexical scopes
+- Variable shadowing
+
+var number = 0;
+
+while number < 5 {
+    print(number);
+    number += 1;
+}
+
+4. Functions
+
+BRIQUE supports:
+
+- Typed parameters.
+- Return types.
+- Recursive functions.
+- Mutual recursion.
+- Calls before declaration.
+- Functions returning "Unit".
+- Runtime call-depth limits.
+
+fn factorial(n: Int) -> Int {
+    if n <= 1 {
+        return 1;
+    }
+
+    return n * factorial(n - 1);
+}
+
+print(factorial(5));
+
+5. Data Structures
+
+Implemented data structures include:
+
+- Structs.
+- Enums.
+- Tuples.
+- Lists.
+- Maps.
+- Sets.
+- Recursive types.
+
+Pattern matching is available through "match".
+
+6. Error Handling
+
+BRIQUE provides "Result<T, E>", "Ok", "Err", pattern matching, and the "?" propagation operator.
+
+I/O failures and invalid numeric input can be represented as values and handled by the program.
+
+7. Cooperative Asynchronous Execution
+
+BRIQUE supports:
+
+- "async fn"
+- "await"
+- "yield_now()"
+
+The current implementation uses cooperative scheduling on a single thread.
+
+It does not yet provide parallel execution, timers, or communication channels.
+
+8. Foreign Function Interface
+
+BRIQUE supports calls into C through:
+
+extern "lib" fn
+
+Supported scalar types:
+
+- "Int"
+- "Int32"
+- "Float"
+- "Unit"
+
+FFI execution requires the explicit "--allow-ffi" flag.
+
+The implementation has currently been tested on Linux.
+
+---
+
+Code Examples
+
+Hello, BRIQUE
+
 let name: String = "BRIQUE";
 let answer: Int = 40 + 2;
 
@@ -74,115 +240,476 @@ if answer == 42 {
 } else {
     print("Unexpected result");
 }
-```
 
-A 0.3.0 program (`tests/programs/functions.bq` and `loops.bq` have more):
+Recursion
 
-```bq
-fn fib(n: Int) -> Int {
+fn fibonacci(n: Int) -> Int {
     if n < 2 {
         return n;
     }
-    return fib(n - 1) + fib(n - 2);
+
+    return fibonacci(n - 1) + fibonacci(n - 2);
 }
 
 var i = 0;
+
 while i < 10 {
-    print(fib(i));
+    print(fibonacci(i));
     i += 1;
 }
-```
 
-## CLI
+Lists
 
-| Command | Purpose |
-|---|---|
-| `brique run [--native] [--allow-ffi] [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run (`--native`: JIT, see below) |
-| `brique check <file.bq>` | parse and type-check only |
-| `brique compile <file.bq> [-o out.bbc]` | write verified bytecode |
-| `brique lsp` | language server over stdin/stdout (Language Server Protocol): live diagnostics (errors and warnings) of the open file, with imported modules read from disk. No hover, go-to-definition or completion yet |
-| `brique doc [file.bq] [-o out.md]` | Markdown API documentation from `///` comments on top-level `fn`/`struct`/`enum` (the run of `///` lines directly above the item) and `//!` lines at the top of a file, for the entry file and its modules |
-| `brique repl` | interactive session: statements, `fn`/`struct`/`enum` declarations and bare expressions (printed); `:help`, `:source`, `:reset`, `:quit` |
-| `brique test [files or dirs]` | run `.bq` programs as tests (default `./tests`): pass = runs without error and matches `NAME.expected`; first line `// error: TEXT` or `// runtime-error: TEXT` expects that failure. A file with `fn test_NAME()` functions (no parameters; no return value, or a `Result`) runs each as its own test, failing on `assert`, on any run-time error or on a returned `Err` |
-| `brique fmt [--check] [files or dirs]` | format `.bq` files in place (default: the project's source directory); `--check` lists files that would change and exits 1 |
-| `brique version` / `brique help` | |
+var numbers: List<Int> = [5, 2, 8, 1];
 
-Exit codes: `0` ok · `1` compile error · `2` usage · `3` runtime error ·
-`4` I/O error · `5` invalid bytecode · `6` not supported by `--native`.
+numbers.push(10);
 
-### Native backend (0.7.0, scalar subset)
+print(numbers.len());
 
-`brique run --native file.bq` compiles the typed HIR to machine code with
-Cranelift and runs it in-process. **It supports only a subset**: `Int`, `Float`,
-`Bool`, `String` (literals, `+`, `==`, `!=`, `print`), locals,
-`if`/`while`/`loop`/`break`/`continue`, functions and recursion. Programs using
-lists, tuples, structs, enums or maps and sets are refused up front with exit
-code 6 (nothing runs); use the VM for them. Output and run-time errors (message,
-function, line) are identical to the VM's; tests compare both on the corpus.
-Differences: the step limit counts loop iterations and calls, not instructions,
-the call-depth limit is capped at 10,000, and strings are only freed when the
-run ends (at most 256 MiB of string data per run). On this machine `fib(32)` takes
-0.017 s instead of 0.6 s on the VM. The backend needs Rust 1.97+; build with
-`--no-default-features` on an older toolchain to leave it out. It lives in
-`brique-native`, one of the two crates allowed to contain `unsafe` (confined to
-one file, `ffi.rs`); the other is `brique-ffi` (`call.rs`), which runs `extern fn`
-calls (VM only, `--allow-ffi`).
+Pattern Matching
 
-`brique build` (native compilation), `new`, `clean`,
-`add` and `remove` from the specification are **not implemented yet**.
+enum Status {
+    Success,
+    Failure
+}
 
-## Quality checks
+fn describe(status: Status) -> String {
+    match status {
+        Status::Success => {
+            return "Operation completed";
+        },
+        Status::Failure => {
+            return "Operation failed";
+        }
+    }
+}
 
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+Examples illustrate implemented language constructs; they should be checked against the current parser and standard-library signatures before being used as regression fixtures.
+
+---
+
+Compiler Architecture
+
+BRIQUE uses a multi-stage compilation pipeline.
+
+              SOURCE CODE
+                   |
+                   v
+                 LEXER
+                   |
+                   v
+                 PARSER
+                   |
+                   v
+                  AST
+                   |
+                   v
+             TYPE CHECKER
+                   |
+                   v
+               TYPED HIR
+                   |
+                   v
+             BYTECODE CODEGEN
+                   |
+                   v
+              BYTECODE
+                   |
+                   v
+               VERIFIER
+                   |
+                   v
+             VIRTUAL MACHINE
+
+Compiler components
+
+Stage| Responsibility
+Lexer| Tokenization
+Parser| Syntax analysis and error recovery
+AST| Source-level representation
+Type checker| Type validation and semantic analysis
+Typed HIR| Typed intermediate representation
+Bytecode generator| Instruction generation
+Verifier| Bytecode validation
+VM| Program execution
+
+The compiler provides diagnostics containing source locations, line numbers, columns, and source excerpts.
+
+Parser recovery allows multiple errors to be reported in a single compilation run.
+
+---
+
+Runtime and Execution
+
+The virtual machine is the reference execution environment.
+
+It provides:
+
+- Verified bytecode execution.
+- Call frames.
+- Function recursion.
+- Runtime instruction limits.
+- String-size limits.
+- Runtime error reporting.
+- Cooperative task scheduling.
+
+Bytecode
+
+Compiled programs use the ".bbc" file format.
+
+brique compile src/main.bq -o build/main.bbc
+brique run build/main.bbc
+
+Bytecode is decoded and verified before execution.
+
+Untrusted or invalid bytecode must not be executed.
+
+---
+
+Native Backend
+
+BRIQUE includes an experimental native execution backend powered by Cranelift.
+
+brique run --native examples/hello.bq
+
+Current support
+
+The native backend currently supports a limited scalar subset:
+
+- "Int"
+- "Float"
+- "Bool"
+- "String"
+- Local variables.
+- Conditional execution.
+- Loops.
+- Functions.
+- Recursion.
+- Basic string operations.
+- Printing.
+
+Programs requiring unsupported structures, including lists, tuples, structs, enums, maps, or sets, are rejected before execution.
+
+Important limitations
+
+- JIT execution only; standalone native executables are not supported.
+- Step limits count loop iterations and calls rather than individual instructions.
+- Call-depth limits are capped at 10,000.
+- Strings are released when execution ends.
+- Maximum string data per run: 256 MiB.
+
+The VM remains the complete reference runtime.
+
+The backend requires Rust 1.97 or later. Older toolchains can build without it using "--no-default-features".
+
+---
+
+Standard Library
+
+BRIQUE 0.9.0 includes an expanding standard library.
+
+Module| Available functionality
+Strings| "split", "join", "replace", "to_string", "parse_int", etc.
+Lists| "sort", "sum", "range", "slice", etc.
+Mathematics| "sqrt", "pow", "floor", etc.
+Input/Output| "read_line", "read_file", "write_file", etc.
+Core| Printing, conversions and built-in operations
+Results| "Result<T, E>", "Ok", "Err"
+
+The standard library is implemented incrementally and is not yet a complete system API.
+
+---
+
+Project System
+
+BRIQUE provides a basic project initialization workflow.
+
+brique init my-app
+cd my-app
+
+Generated structure:
+
+my-app/
+├── brique.toml
+└── src/
+    └── main.bq
+
+Project commands:
+
+brique check
+brique run
+brique compile
+
+The project manifest defines the entry point.
+
+Modules
+
+Modules are imported using:
+
+import math::utils;
+
+The corresponding module file is resolved relative to the entry file:
+
+src/
+├── main.bq
+└── math/
+    └── utils.bq
+
+Public declarations use "pub".
+
+Dependency management and lockfile generation are not implemented yet.
+
+---
+
+Developer Toolchain
+
+BRIQUE 0.8.0 introduced a dedicated developer toolchain.
+
+Formatter
+
+brique fmt
+brique fmt --check
+
+Formats ".bq" source files while preserving comments.
+
+Test Runner
+
+brique test
+brique test tests/
+
+Supports expected-output tests, expected compile/runtime failures, and test functions named "test_NAME".
+
+Test functions execute independently and fail on assertions, runtime errors, or returned "Err" values.
+
+REPL
+
+brique repl
+
+Interactive environment supporting statements, declarations, and expressions.
+
+Available commands:
+
+- ":help"
+- ":source"
+- ":reset"
+- ":quit"
+
+Language Server
+
+brique lsp
+
+Provides Language Server Protocol communication over stdin/stdout.
+
+Current support includes live diagnostics for open files and imported modules.
+
+Hover, go-to-definition, and code completion are not implemented yet.
+
+Documentation Generator
+
+brique doc
+brique doc src/main.bq -o API.md
+
+Generates Markdown documentation from:
+
+- "///" documentation comments.
+- "//!" file-level documentation comments.
+
+Supports top-level functions, structs, and enums.
+
+---
+
+Command-Line Interface
+
+Command| Description
+"brique init <name>"| Initialize a project
+"brique run <file>"| Compile and execute a program
+"brique run --native <file>"| Execute through the Cranelift JIT
+"brique check <file>"| Parse and type-check
+"brique compile <file>"| Generate verified bytecode
+"brique repl"| Start interactive execution
+"brique test"| Run tests
+"brique fmt"| Format source files
+"brique doc"| Generate documentation
+"brique lsp"| Start the language server
+"brique version"| Display version
+"brique help"| Display help
+
+Additional runtime flags:
+
+- "--allow-ffi"
+- "--max-steps N"
+- "--max-depth N"
+
+Exit Codes
+
+Code| Meaning
+"0"| Success
+"1"| Compilation error
+"2"| Usage error
+"3"| Runtime error
+"4"| I/O error
+"5"| Invalid bytecode
+"6"| Unsupported native operation
+
+---
+
+Installation and Build
+
+Requirements
+
+- Rust toolchain.
+- Cargo.
+- Rust 1.97+ for the Cranelift native backend.
+
+Build from source
+
+git clone <BRIQUE_REPOSITORY_URL>
+cd brique
+
+cargo build --release
+
+Run an example:
+
+./target/release/brique run examples/hello.bq
+
+Run the test suite:
+
 cargo test --workspace
-```
 
-CI runs these on Linux, Windows and macOS (`.github/workflows/ci.yml`).
+---
 
-## Layout
+Repository Structure
 
-```
-crates/
-  brique-diagnostics  spans, diagnostics, rendering
-  brique-ast          syntax tree
-  brique-lexer        tokens
-  brique-parser       Pratt parser with error recovery
-  brique-types        semantic types
-  brique-semantics    name resolution, type checking, typed HIR
-  brique-bytecode     instruction set, .bbc format, verifier
-  brique-vm           reference virtual machine
-  brique-compiler     driver: source -> verified bytecode
-  brique-native       Cranelift JIT backend (subset), with `unsafe` in `ffi.rs`
-  brique-ffi          calls scalar C functions for `extern fn`, with `unsafe` in `call.rs`
-  brique-formatter    `brique fmt`: token-based formatter that keeps comments
-  brique-doc          `brique doc`: Markdown from `///` comments
-  brique-lsp          `brique lsp`: language server (JSON-RPC and JSON written by hand)
-  brique-cli          the `brique` executable
-docs/                 specification, architecture, bytecode
-examples/  tests/     sample programs and end-to-end fixtures
-```
+brique/
+├── crates/
+│   ├── brique-diagnostics/
+│   ├── brique-ast/
+│   ├── brique-lexer/
+│   ├── brique-parser/
+│   ├── brique-types/
+│   ├── brique-semantics/
+│   ├── brique-bytecode/
+│   ├── brique-vm/
+│   ├── brique-compiler/
+│   ├── brique-native/
+│   ├── brique-ffi/
+│   ├── brique-formatter/
+│   ├── brique-doc/
+│   ├── brique-lsp/
+│   └── brique-cli/
+│
+├── docs/
+│   ├── specification/
+│   ├── architecture/
+│   └── runtime/
+│
+├── examples/
+├── tests/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+│
+├── Cargo.toml
+├── Cargo.lock
+├── LICENSE-MIT
+└── README.md
 
-Crates from the master specification that have no code yet (`brique-ir`,
-`brique-codegen`, `brique-runtime`, `brique-stdlib`, `brique-project`,
-`brique-package`, `brique-test`, `compiler/`, `stdlib/`, `benchmarks/`,
-`tools/`) are deliberately not created as empty shells; each is
-added in the milestone that needs it.
+Each crate has a specific responsibility.
 
-## Roadmap
+The "brique-native" and "brique-ffi" crates are the only crates currently permitted to contain "unsafe" Rust code. Their unsafe operations are isolated in "ffi.rs" and "call.rs", respectively.
 
-0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types ✅ ·
-0.5.0 modules ✅ (no lockfile) · 0.6.0 optimizer and faster VM ✅ (a real typed IR is not done) · 0.7.0 native (Cranelift) ⚠️ JIT only, scalar subset (no executables) · 0.8.0 developer
-tools ✅ (LSP: diagnostics only) · 0.9.0 runtime & stdlib ✅ (VM only; no networking; FFI scalars only; async cooperative only) · 1.0.0 stable.
+Future components are introduced when their corresponding milestones require them rather than being created as empty placeholders.
 
-## Documentation
+---
 
-* [Language reference](docs/specification/language.md)
-* [Grammar (EBNF)](docs/specification/grammar.ebnf)
-* [Architecture](docs/architecture/overview.md)
-* [Bytecode and VM](docs/runtime/bytecode.md)
+Testing and Quality
 
-## License
+BRIQUE uses automated checks to maintain code quality.
 
-MIT. See [`LICENSE-MIT`](LICENSE-MIT).
+cargo fmt --all -- --check
+
+cargo clippy --workspace --all-targets -- -D warnings
+
+cargo test --workspace
+
+Continuous integration runs these checks on:
+
+- Linux
+- Windows
+- macOS
+
+The native backend and FFI have additional platform-specific limitations documented above.
+
+---
+
+Roadmap
+
+BRIQUE follows incremental releases, with each milestone adding a coherent set of capabilities.
+
+Version| Milestone| Status
+0.1.0| Language foundation| Complete
+0.2.0| Control flow| Complete
+0.3.0| Functions and recursion| Complete
+0.4.0| Advanced data types| Complete
+0.5.0| Modules and imports| Complete
+0.6.0| Optimizer and faster VM| Complete
+0.7.0| Cranelift native JIT| Partial
+0.8.0| Developer toolchain| Complete
+0.9.0| Runtime and standard library| Complete
+1.0.0| Stable language release| Planned
+
+Future Development
+
+The following capabilities are planned and are not part of the current implementation:
+
+- Traits and user-defined generics.
+- "Option" type.
+- Additional numeric types.
+- String interpolation.
+- Parallel execution.
+- Native executable generation.
+- Complete package management.
+- Dependency resolution and lockfiles.
+- Expanded networking and system APIs.
+- A more complete LSP experience.
+
+The roadmap is subject to change as the language architecture evolves.
+
+---
+
+Documentation
+
+Technical documentation is maintained in the "docs/" directory.
+
+- "Language Specification" (docs/specification/language.md)
+- "Grammar (EBNF)" (docs/specification/grammar.ebnf)
+- "Architecture Overview" (docs/architecture/overview.md)
+- "Bytecode and Virtual Machine" (docs/runtime/bytecode.md)
+
+---
+
+Contributing
+
+BRIQUE is an evolving programming language project.
+
+Contributions, technical discussions, bug reports, architectural proposals, and language-design feedback are welcome.
+
+Before submitting changes:
+
+1. Run the formatter.
+2. Run Clippy.
+3. Run the workspace test suite.
+4. Update relevant documentation.
+5. Include regression tests for bug fixes.
+
+---
+
+License
+
+BRIQUE is distributed under the MIT License.
+
+See "LICENSE-MIT" (LICENSE-MIT).
+
+---
+
+BRIQUE — Built with Rust. Designed for a new generation of software development.
