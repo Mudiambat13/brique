@@ -1,0 +1,2 @@
+// error: declare variables inside a block
+match 1 { 1 => let a = 2, _ => print(0) }

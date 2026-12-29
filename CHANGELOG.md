@@ -14,6 +14,8 @@ recompiled.
   and `is_ok`, `is_err`, `unwrap`, `unwrap_or`.
 - A warning for a statement that ignores a `Result`.
 - String interpolation: `"Hello, {name}"`, with any expression in the braces.
+- A `match` statement arm may be a single statement without braces:
+  `Ok(v) => print(v),`.
 - `brique test` runs `test_*` functions that return a `Result` and fails them
   on `Err`.
 

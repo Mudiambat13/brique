@@ -1,0 +1,41 @@
+// Arms of a `match` statement may be a single statement without braces.
+enum Shape { Circle(Int), Square(Int), Dot }
+
+fn describe(s: Shape) -> String {
+    match s {
+        Shape::Circle(r) => return "circle {r}",
+        Shape::Square(a) => return "square {a}",
+        Shape::Dot => return "dot"
+    }
+}
+
+fn show(result: Result<Int, String>) {
+    match result {
+        Ok(value) => print(value),
+        Err(error) => print(error)
+    }
+}
+
+show(Ok(1));
+show(Err("bad"));
+print(describe(Shape::Circle(2)));
+print(describe(Shape::Dot));
+
+var total = 0;
+var seen = [0];
+for i in [1, 2, 3, 4] {
+    match i {
+        1 => total += i,
+        2 => push(seen, i),
+        3 => continue,
+        _ => { total += 10; }
+    }
+    match i { 4 => break, _ => {} }
+}
+print(total);
+print(seen);
+match 1 {
+    1 => match 2 { 2 => print("nested"), _ => print("no") }
+    _ => seen[0] = 9,
+}
+match true { true => if total > 0 { print("positive"); }, false => print("zero"), }

@@ -24,7 +24,9 @@ assign_stmt    = identifier , { "[" , expression , "]" | "." , identifier } ,   
 while_stmt     = "while" , expression , block ;
 loop_stmt      = "loop" , block ;
 match_stmt     = "match" , expression , "{" , { arm } , "}" ;     (* >= 1 arm *)
-arm            = pattern , { "|" , pattern } , "=>" , block , [ "," ] ;
+arm            = pattern , { "|" , pattern } , "=>" , ( block , [ "," ] | bare_arm ) ;
+bare_arm       = statement_without_semicolon , "," ;  (* the last "," may be omitted;
+                                  not `let`/`var`; after `}` the "," is optional *)
 pattern        = "_" | identifier | [ "-" ] integer | "true" | "false" | string
                | "(" , pattern , "," , pattern , { "," , pattern } , [ "," ] , ")"
                | identifier , "::" , identifier , [ "(" , [ pattern , { "," , pattern } ] , ")" ]

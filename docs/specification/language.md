@@ -258,7 +258,7 @@ wrap it in parentheses. Compound assignment to `m[k]` is not supported.
 Written where a value is expected, `match` has one expression per arm, arms
 are separated by commas, and all arms must have the same (non-`Unit`) type.
 It must be exhaustive, like the statement form. At the start of a statement
-`match` is always the statement form (arms are blocks).
+`match` is always the statement form (arms are statements or blocks).
 
 ```
 let kind = match n { 0 => "zero", 1 | 2 => "small", _ => "big" };
@@ -346,9 +346,19 @@ match s {
 
 * A variant carries 0 to 255 values. `print` shows `Shape::Rect(2.0, 3.0)`;
   `==`/`!=` compare enums structurally.
-* `match value { pattern => { ... } ... }` is a **statement**; arm bodies are
-  blocks (assign to a `var` or `return` to get a value out). The scrutinee is
-  evaluated once, and the first arm whose pattern matches runs.
+* `match value { pattern => body ... }` is a **statement**. A body is a block
+  `{ ... }` or one statement written without its `;`, ended by `,` (which may
+  be omitted before the closing `}`, and after `if`, `match` or a loop).
+  `let` and `var` need a block. Assign to a `var` or `return` to get a value
+  out. The scrutinee is evaluated once, and the first arm whose pattern matches
+  runs.
+
+  ```
+  match result {
+      Ok(value) => print(value),
+      Err(error) => print(error)
+  }
+  ```
 * Patterns: `_` (anything), a name (binds the value; immutable), integer,
   boolean and string literals (integers may be negative; floats are not
   allowed), tuples `(p1, p2)`, enum variants `E::V` / `E::V(p1, ...)` (patterns

@@ -1,2 +1,2 @@
-// error: to start the match arm body
+// error: expected `,` or `}` after the match arm
 match 1 { _ => print(1); }

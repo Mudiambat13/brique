@@ -43,6 +43,7 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
         diags,
         depth: 0,
         no_struct: false,
+        bare_arm: false,
     };
     let mut stmts = Vec::new();
     let mut funcs = Vec::new();
@@ -128,6 +129,9 @@ struct Parser {
     /// `true` while parsing an `if`/`while`/`for` header, where `Name {`
     /// starts the body block, not a struct literal.
     no_struct: bool,
+    /// `true` while parsing a match arm written without braces: its statement
+    /// ends at `,` or `}` instead of `;`.
+    bare_arm: bool,
 }
 
 fn same_variant(a: &TokenKind, b: &TokenKind) -> bool {
@@ -191,7 +195,30 @@ impl Parser {
 
     /// A missing `;` is reported just after the previous token, where the
     /// programmer forgot it, rather than at whatever follows.
+    /// Is the current token where a brace-less match arm ends?
+    fn at_arm_end(&self) -> bool {
+        self.bare_arm && matches!(self.cur().kind, TokenKind::Comma | TokenKind::RBrace)
+    }
+
+    fn arm_end_error<T>(&mut self) -> PResult<T> {
+        let span = self.cur().span;
+        self.err(Diagnostic::error(
+            format!(
+                "expected `,` or `}}` after the match arm, found {}",
+                self.cur().kind.describe()
+            ),
+            span,
+        ))
+    }
+
     fn expect_semi(&mut self, context: &str) -> PResult<()> {
+        if self.bare_arm {
+            return if self.at_arm_end() {
+                Ok(())
+            } else {
+                self.arm_end_error()
+            };
+        }
         if self.at(&TokenKind::Semi) {
             self.advance();
             Ok(())
@@ -529,7 +556,7 @@ impl Parser {
 
     fn return_stmt(&mut self) -> PResult<Stmt> {
         let start = self.advance().span.start; // `return`
-        let value = if self.at(&TokenKind::Semi) {
+        let value = if self.at(&TokenKind::Semi) || self.at_arm_end() {
             None
         } else {
             Some(self.expr()?)
@@ -834,6 +861,7 @@ impl Parser {
         let open = self.expect(TokenKind::LBrace, "")?;
         self.enter()?;
         let saved = std::mem::replace(&mut self.no_struct, false);
+        let saved_arm = std::mem::replace(&mut self.bare_arm, false);
         let mut stmts = Vec::new();
         while !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Eof) && !self.too_many_errors() {
             let before = self.pos;
@@ -848,6 +876,7 @@ impl Parser {
         }
         self.leave();
         self.no_struct = saved;
+        self.bare_arm = saved_arm;
         if !self.at(&TokenKind::RBrace) {
             let span = self.cur().span;
             return self.err(
@@ -1435,23 +1464,15 @@ impl Parser {
                 pats.push(self.pattern()?);
             }
             self.expect(TokenKind::FatArrow, " after the pattern")?;
-            if !self.at(&TokenKind::LBrace) {
-                let span = self.cur().span;
-                return self.err(
-                    Diagnostic::error(
-                        format!(
-                            "expected `{{` to start the match arm body, found {}",
-                            self.cur().kind.describe()
-                        ),
-                        span,
-                    )
-                    .with_note("match arms are blocks: `pattern => { ... }`"),
-                );
-            }
-            let body = self.block()?;
-            if self.at(&TokenKind::Comma) {
-                self.advance();
-            }
+            let body = if self.at(&TokenKind::LBrace) {
+                let block = self.block()?;
+                if self.at(&TokenKind::Comma) {
+                    self.advance();
+                }
+                block
+            } else {
+                self.bare_arm_body()?
+            };
             arms.push(MatchArm {
                 pats,
                 span: Span::new(arm_start, self.prev_end()),
@@ -1463,6 +1484,41 @@ impl Parser {
         Ok(Stmt {
             span: Span::new(start, self.prev_end()),
             kind: StmtKind::Match { scrutinee, arms },
+        })
+    }
+
+    /// `pattern => statement,`: the statement, as a one-statement block.
+    #[inline(never)]
+    fn bare_arm_body(&mut self) -> PResult<Block> {
+        let (problem, span) = match self.cur().kind {
+            TokenKind::Let | TokenKind::Var => (
+                Some("declare variables inside a block: `pattern => { ... }`"),
+                self.cur().span,
+            ),
+            TokenKind::Comma | TokenKind::RBrace | TokenKind::Semi | TokenKind::Eof => (
+                Some("expected a statement or `{` after `=>`"),
+                self.cur().span,
+            ),
+            _ => (None, self.cur().span),
+        };
+        if let Some(message) = problem {
+            return self.err(Diagnostic::error(message, span));
+        }
+        let saved = std::mem::replace(&mut self.bare_arm, true);
+        let stmt = self.stmt();
+        self.bare_arm = saved;
+        let stmt = stmt?;
+        // after `if`, `match` or a loop the comma is optional, as after a block
+        if self.at(&TokenKind::Comma) {
+            self.advance();
+        } else if !self.at(&TokenKind::RBrace)
+            && self.tokens[self.pos - 1].kind != TokenKind::RBrace
+        {
+            return self.arm_end_error();
+        }
+        Ok(Block {
+            span: stmt.span,
+            stmts: vec![stmt],
         })
     }
 
@@ -2370,7 +2426,7 @@ mod tests {
 
     #[test]
     fn match_syntax_errors() {
-        assert!(errs("match x { 1 => print(1); }")[0].contains("to start the match arm body"));
+        assert!(errs("match x { 1 => print(1); }")[0].contains("expected `,` or `}`"));
         assert!(errs("match x { 1.5 => { } }")[0].contains("floating-point"));
         assert!(errs("match x { 1 { } }")[0].contains("expected `=>`"));
         assert!(errs("match x { (1,) => { } }")[0].contains("at least two"));
@@ -2384,6 +2440,8 @@ mod tests {
         );
         assert!(errs(&deep)[0].contains("nested too deeply"));
         let deep = "match x { _ => { match x { _ => { ".repeat(3000);
+        assert!(errs(&deep)[0].contains("nested too deeply"));
+        let deep = "match x { _ => ".repeat(3000);
         assert!(errs(&deep)[0].contains("nested too deeply"));
     }
 
