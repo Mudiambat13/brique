@@ -13,6 +13,8 @@ recompiled.
 - Functions can use the variables declared at the top level of the entry file
   (`var` ones can be changed). Calling a function before a variable it needs is
   initialized is a compile error. Not yet supported by `--native`.
+- `brique.toml` accepts `edition = "2027"` and an empty `[dependencies]`
+  section, and `brique init` writes both.
 - `Result<T, E>` with `Ok(..)` / `Err(..)`, `match` patterns, the `?` operator
   and `is_ok`, `is_err`, `unwrap`, `unwrap_or`.
 - A warning for a statement that ignores a `Result`.

@@ -1,12 +1,16 @@
 //! `brique.toml`: the project manifest.
 //!
 //! Only the small subset of TOML the manifest needs is understood: one
-//! `[package]` table of `key = "string"` pairs, `#` comments and blank lines.
-//! Anything else is an error, so a typo is never silently ignored.
+//! `[package]` table of `key = "string"` pairs, an empty `[dependencies]` table
+//! (there is no package manager yet), `#` comments and blank lines. Anything
+//! else is an error, so a typo is never silently ignored.
 
 use std::path::{Component, Path, PathBuf};
 
 pub const FILE_NAME: &str = "brique.toml";
+
+/// The only language edition there is.
+const EDITION: &str = "2027";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
@@ -40,9 +44,9 @@ fn valid_entry(s: &str) -> bool {
 
 /// Parse the text of a `brique.toml`.
 pub fn parse(text: &str) -> Result<Manifest, String> {
-    let (mut name, mut version, mut entry) = (None, None, None);
-    let mut in_package = false;
-    let mut seen_package = false;
+    let (mut name, mut version, mut entry, mut edition) = (None, None, None, None);
+    let mut section = None;
+    let mut seen: Vec<&str> = Vec::new();
     for (i, raw) in text.lines().enumerate() {
         let at = |m: &str| format!("{FILE_NAME}:{}: {m}", i + 1);
         let line = raw.trim();
@@ -50,20 +54,26 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
             continue;
         }
         if line.starts_with('[') {
-            if line != "[package]" {
+            if line != "[package]" && line != "[dependencies]" {
                 return Err(at(&format!(
-                    "unknown section `{line}` (only `[package]` exists)"
+                    "unknown section `{line}` (only `[package]` and `[dependencies]` exist)"
                 )));
             }
-            if seen_package {
-                return Err(at("duplicate `[package]` section"));
+            if seen.contains(&line) {
+                return Err(at(&format!("duplicate `{line}` section")));
             }
-            in_package = true;
-            seen_package = true;
+            seen.push(line);
+            section = Some(line);
             continue;
         }
-        if !in_package {
-            return Err(at("expected the `[package]` section first"));
+        match section {
+            Some("[package]") => {}
+            Some(_) => {
+                return Err(at(
+                    "dependencies are not supported yet; leave `[dependencies]` empty",
+                ))
+            }
+            None => return Err(at("expected the `[package]` section first")),
         }
         let Some((key, value)) = line.split_once('=') else {
             return Err(at("expected `key = \"value\"`"));
@@ -78,6 +88,7 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
             "name" => &mut name,
             "version" => &mut version,
             "entry" => &mut entry,
+            "edition" => &mut edition,
             other => return Err(at(&format!("unknown key `{other}`"))),
         };
         if slot.replace(value.to_string()).is_some() {
@@ -87,6 +98,11 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
     let name = name.ok_or_else(|| format!("{FILE_NAME}: missing `name` in [package]"))?;
     let version = version.ok_or_else(|| format!("{FILE_NAME}: missing `version` in [package]"))?;
     let entry = entry.unwrap_or_else(|| "src/main.bq".to_string());
+    if let Some(edition) = edition.filter(|e| e != EDITION) {
+        return Err(format!(
+            "{FILE_NAME}: unknown edition `{edition}` (only \"{EDITION}\" exists)"
+        ));
+    }
     if !valid_name(&name) {
         return Err(format!(
             "{FILE_NAME}: invalid name `{name}` (lowercase letters, digits, `_` and `-`, starting with a letter)"
@@ -152,8 +168,9 @@ pub fn init(dir: &Path) -> Result<PathBuf, String> {
         .file_name()
         .map(|n| name_from_dir(&n.to_string_lossy()))
         .unwrap_or_else(|| "app".to_string());
-    let toml =
-        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nentry = \"src/main.bq\"\n");
+    let toml = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"{EDITION}\"\n\n[dependencies]\n"
+    );
     std::fs::write(&manifest, toml)
         .map_err(|e| format!("cannot write `{}`: {e}", manifest.display()))?;
     let main = src.join("main.bq");
@@ -202,6 +219,20 @@ mod tests {
         assert!(e("[package]\nname = a").contains("plain \"string\""));
         assert!(e("[package]\nname = \"a\"\nname = \"b\"").contains("given twice"));
         assert!(e("[package]\n[package]\n").contains("duplicate"));
+        assert!(e("[dependencies]\n[dependencies]\n").contains("duplicate"));
+        assert!(e(&format!("{OK}edition = \"2021\"\n")).contains("unknown edition `2021`"));
+        assert!(e(&format!("{OK}[dependencies]\nhttp = \"1.0\"\n"))
+            .contains("dependencies are not supported yet"));
+    }
+
+    #[test]
+    fn accepts_the_manifest_of_the_specification() {
+        let m = parse(
+            "[package]\nname = \"my_application\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\n",
+        )
+        .unwrap();
+        assert_eq!(m.name, "my_application");
+        assert_eq!(m.entry, PathBuf::from("src/main.bq"));
     }
 
     #[test]

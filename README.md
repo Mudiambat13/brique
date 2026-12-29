@@ -53,7 +53,9 @@ package manager.
 `brique init my-app` creates `brique.toml` and `src/main.bq`; inside the
 directory, `brique run`, `brique check` and `brique compile` use the manifest's
 `entry`. Modules are imported with `import a::b;` (file `a/b.bq` next to the
-entry file). Dependencies and a lockfile are not implemented yet.
+entry file). The manifest has `name`, `version`, and optionally `edition`
+(`"2027"`) and `entry` (default `src/main.bq`). Dependencies and a lockfile are
+not implemented yet: `[dependencies]` is accepted only when empty.
 
 ## Build and run
 
