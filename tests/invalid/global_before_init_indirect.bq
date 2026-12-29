@@ -1,0 +1,9 @@
+// error: `outer` uses the variable `x`, which is not initialized yet
+fn outer() {
+    inner();
+}
+fn inner() {
+    print(x);
+}
+outer();
+let x = 1;

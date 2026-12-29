@@ -13,7 +13,7 @@ mod verify;
 pub use brique_types::{CType, IoFn, ListFn, MathFn, StrFn};
 pub use format::{DecodeError, FORMAT_VERSION, MAGIC};
 pub use op::{CodeBuilder, DecodeOpError, Op};
-pub use verify::{verify, VerifiedModule, VerifyError, MAX_LOCALS, MAX_STACK_DEPTH};
+pub use verify::{verify, VerifiedModule, VerifyError, MAX_GLOBALS, MAX_LOCALS, MAX_STACK_DEPTH};
 
 /// Constant-pool entry. Integers and booleans are encoded inline in
 /// instructions, so only strings live in the pool in this version.
@@ -85,6 +85,8 @@ pub struct ExternDef {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Module {
+    /// Number of global slots (top-level variables that functions use).
+    pub global_count: u32,
     pub constants: Vec<Const>,
     pub externs: Vec<ExternDef>,
     pub structs: Vec<StructDef>,

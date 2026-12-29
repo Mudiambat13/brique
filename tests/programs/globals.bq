@@ -1,0 +1,142 @@
+// Functions can use the variables declared at the top level of the file.
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn greet(name: String) {
+    print("{prefix} {name}");
+}
+
+fn count() {
+    total += 1;
+}
+
+fn add(x: Int) {
+    push(items, x);
+}
+
+fn set_first(x: Int) {
+    items[0] = x;
+}
+
+fn move_point(dx: Int) {
+    origin.x += dx;
+    origin.y = origin.x * 2;
+}
+
+fn record(name: String) {
+    seen[name] = len(name);
+    insert(tags, name);
+}
+
+fn forget(name: String) {
+    remove(seen, name);
+    remove(tags, name);
+}
+
+fn grid_set(row: Int, column: Int, value: Int) {
+    grid[row][column] = value;
+}
+
+fn sum_items() -> Int {
+    var sum = 0;
+    for x in items {
+        sum += x;
+    }
+    return sum;
+}
+
+// A parameter or a local variable hides the top-level one.
+fn shadow(total: Int) -> Int {
+    let prefix = total * 10;
+    return prefix + total;
+}
+
+// Only reached through another function.
+fn count_twice() {
+    count();
+    count();
+}
+
+async fn later(n: Int) -> Int {
+    yield_now();
+    total += n;
+    return total;
+}
+
+let prefix = "hello";
+var total = 0;
+var items = [1, 2, 3];
+var origin = Point { x: 1, y: 1 };
+var seen: Map<String, Int> = {};
+var tags: Set<String> = {};
+var grid = [[0, 0], [0, 0]];
+
+greet("Ada");
+count_twice();
+count();
+print(total);
+
+add(4);
+set_first(10);
+print(items);
+print(sum_items());
+
+move_point(2);
+print(origin);
+
+record("ada");
+record("grace");
+print(seen);
+print(tags);
+forget("ada");
+print(seen);
+print(tags);
+
+grid_set(1, 0, 7);
+print(grid);
+
+print(shadow(4));
+print(total);
+
+// Top-level code sees what the functions changed, and they see its changes.
+total = 100;
+count();
+print(total);
+
+let a = later(1);
+let b = later(2);
+print(await a);
+print(await b);
+print(total);
+
+// The list is changed in place, not copied, on every call.
+for i in 0..100000 {
+    add(i);
+}
+print(len(items));
+
+// A function called on the right of an assignment changes the same variable:
+// both changes are kept.
+struct Grid {
+    cells: List<List<Int>>,
+}
+
+var board = Grid { cells: [[0, 0]] };
+var square = [[0, 0]];
+
+fn mark() -> Int {
+    board.cells[0][1] = 9;
+    square[0][1] = 9;
+    return 5;
+}
+
+board.cells[0][0] = mark();
+print(board);
+square[0][0] = 0;
+square[0][1] = 0;
+square[0][0] = square[0][0] + mark();
+print(square);
+square[0] = [];
+print(square);

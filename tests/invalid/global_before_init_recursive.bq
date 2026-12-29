@@ -1,0 +1,12 @@
+// error: `ping` uses the variable `x`, which is not initialized yet
+fn ping(n: Int) {
+    if n > 0 {
+        pong(n - 1);
+    }
+}
+fn pong(n: Int) {
+    print(x);
+    ping(n);
+}
+ping(2);
+let x = 1;

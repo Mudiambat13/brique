@@ -7,7 +7,9 @@
 //! * A variable is in scope only *after* its initializer.
 //! * Functions are declared at the top level and may be called before their
 //!   declaration (signatures are collected first). A function body sees only its
-//!   parameters, its own locals and other functions, never top-level variables.
+//!   parameters, its own locals, other functions and the variables declared at
+//!   the top level of the entry file. A call written before such a variable is
+//!   initialized is an error if the function can reach a use of it.
 //! * A function with a non-`Unit` return type must `return` on every path.
 //! * Errors are collected; an expression that failed to type-check is
 //!   "poisoned" and silently propagates so one mistake yields one diagnostic.
@@ -42,7 +44,11 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         fn_name: String::new(),
         fns: HashMap::new(),
         decl_sigs: Vec::new(),
-        main_names: HashSet::new(),
+        main_vars: HashMap::new(),
+        main_decl_end: HashMap::new(),
+        cur_fn: 0,
+        global_uses: Vec::new(),
+        calls: Vec::new(),
         structs: HashMap::new(),
         struct_list: Vec::new(),
         enums: HashMap::new(),
@@ -58,11 +64,10 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
     c.collect_signatures(&program.funcs, MAX_PARAMS);
     c.cur_mod = String::new();
 
-    // Entry code first, so its top-level names are known when a function body
-    // refers to one by mistake.
+    // Entry code first: function bodies can use its top-level variables.
     let body = c.stmts(&program.stmts);
     let local_count = c.next_slot;
-    c.main_names = c.scopes[0].keys().cloned().collect();
+    c.main_vars = c.scopes[0].clone();
 
     let mut functions = Vec::new();
     for (i, f) in program.funcs.iter().enumerate() {
@@ -71,12 +76,18 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         }
     }
 
+    c.check_initialization(&program.funcs);
+    let mut globals: Vec<u32> = c.global_uses.iter().map(|&(_, slot)| slot).collect();
+    globals.sort_unstable();
+    globals.dedup();
+
     if c.diags.is_empty() {
         c.warnings.sort_by_key(|d| d.span.start);
         Ok(hir::Program {
             warnings: std::mem::take(&mut c.warnings),
             body,
             local_count,
+            globals,
             functions,
             // `Result` is always enum 0; user enums follow it.
             enums: std::iter::once(hir::EnumDef {
@@ -106,6 +117,8 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
     } else {
         // Functions are checked after `main`; report in source order.
         c.diags.sort_by_key(|d| d.span.start);
+        // `a.b[i] = v` looks `b` up twice; say what is wrong with it once.
+        c.diags.dedup();
         Err(c.diags)
     }
 }
@@ -145,7 +158,16 @@ struct Checker {
     /// One entry per declaration; `None` if the declaration was rejected.
     decl_sigs: Vec<Option<Sig>>,
     /// Names declared at the top level of `main`.
-    main_names: HashSet<String>,
+    /// Top-level variables of the entry file, visible inside its functions.
+    main_vars: HashMap<String, Var>,
+    /// Where the declaration of each top-level variable ends, by slot.
+    main_decl_end: HashMap<u32, usize>,
+    /// Table index of the function being checked (0: the top-level code).
+    cur_fn: u32,
+    /// `(function, slot in main)` for each use of a top-level variable.
+    global_uses: Vec<(u32, u32)>,
+    /// `(caller, callee, where)` for each call of a user function.
+    calls: Vec<(u32, u32, Span)>,
     structs: HashMap<String, StructInfo>,
     /// Struct names by definition index.
     struct_list: Vec<String>,
@@ -743,6 +765,7 @@ impl Checker {
         self.cur_mod = module_of(&f.name.name).to_string();
         self.fn_name = f.name.name.clone();
         self.ret = Some(sig.ok.then(|| sig.ret.clone()));
+        self.cur_fn = sig.index;
 
         for (p, ty) in f.params.iter().zip(sig.params.iter()) {
             let slot = self.next_slot;
@@ -864,20 +887,90 @@ impl Checker {
     }
 
     fn unknown_variable(&mut self, name: &str, span: Span) {
-        let note = if self.ret.is_some() && self.main_names.contains(name) {
-            "functions cannot read top-level variables; pass the value as a parameter"
+        let note = if self.ret.is_some() && self.main_vars.contains_key(name) {
+            "a module cannot use the top-level variables of the entry file; pass the value as a parameter"
         } else {
             "variables must be declared with `let` or `var` before use"
         };
         self.error(Diagnostic::error(format!("unknown variable `{name}`"), span).with_note(note));
     }
 
+    /// A function can use the top-level variables of the entry file, but not
+    /// before they exist: report each top-level call that can reach a use of a
+    /// variable initialized only later.
+    fn check_initialization(&mut self, funcs: &[ast::FnDecl]) {
+        // For every function, the variable it needs that is initialized last.
+        let mut callers: HashMap<u32, Vec<u32>> = HashMap::new();
+        for &(caller, callee, _) in &self.calls {
+            if caller != 0 {
+                callers.entry(callee).or_default().push(caller);
+            }
+        }
+        let end = |slot: u32| self.main_decl_end.get(&slot).copied().unwrap_or(0);
+        let mut uses = self.global_uses.clone();
+        uses.sort_by_key(|&(f, slot)| (std::cmp::Reverse(end(slot)), f));
+        let mut needs: HashMap<u32, u32> = HashMap::new();
+        let mut todo = Vec::new();
+        for (f, slot) in uses {
+            todo.push(f);
+            while let Some(f) = todo.pop() {
+                if let std::collections::hash_map::Entry::Vacant(e) = needs.entry(f) {
+                    e.insert(slot);
+                    todo.extend(callers.get(&f).into_iter().flatten());
+                }
+            }
+        }
+
+        let mut early = Vec::new();
+        for &(caller, callee, span) in &self.calls {
+            if caller != 0 {
+                continue;
+            }
+            let Some(&slot) = needs.get(&callee) else {
+                continue;
+            };
+            if span.start >= end(slot) {
+                continue;
+            }
+            let var = self.main_vars.iter().find(|(_, v)| v.slot == slot);
+            let var = var.map_or("?", |(name, _)| name.as_str());
+            // Table index 0 is the top-level code; signatures follow in order.
+            let function = self
+                .decl_sigs
+                .iter()
+                .position(|s| s.as_ref().is_some_and(|s| s.index == callee))
+                .and_then(|i| funcs.get(i))
+                .map_or("?", |f| f.name.name.as_str());
+            early.push(
+                Diagnostic::error(
+                    format!(
+                        "`{function}` uses the variable `{var}`, which is not initialized yet at this point"
+                    ),
+                    span,
+                )
+                .with_note(format!("declare `{var}` before this call")),
+            );
+        }
+        self.diags.extend(early);
+    }
+
     fn error(&mut self, d: Diagnostic) {
         self.diags.push(d);
     }
 
-    fn lookup(&self, name: &str) -> Option<Var> {
-        self.scopes.iter().rev().find_map(|s| s.get(name).cloned())
+    /// The variable `name` stands for: a parameter or local first, then, in a
+    /// function of the entry file, a top-level variable.
+    fn lookup(&mut self, name: &str) -> Option<Var> {
+        if let Some(v) = self.scopes.iter().rev().find_map(|s| s.get(name)) {
+            return Some(v.clone());
+        }
+        if self.ret.is_none() || !self.cur_mod.is_empty() {
+            return None;
+        }
+        let mut v = self.main_vars.get(name)?.clone();
+        self.global_uses.push((self.cur_fn, v.slot));
+        v.slot |= hir::GLOBAL_SLOT;
+        Some(v)
     }
 
     fn stmts(&mut self, stmts: &[ast::Stmt]) -> Vec<hir::Stmt> {
@@ -2227,6 +2320,9 @@ impl Checker {
                         mutable: *mutable,
                     },
                 );
+                if self.ret.is_none() && self.scopes.len() == 1 {
+                    self.main_decl_end.insert(slot, s.span.end);
+                }
                 let init = init?;
                 Some(hir::Stmt {
                     kind: hir::StmtKind::Let { slot, init },
@@ -2633,6 +2729,7 @@ impl Checker {
             };
         let mut stmts = Vec::new();
         let base = hoist(base, &mut stmts);
+        let index_lets = stmts.len();
         let tmp_name = name_of(&base);
         let tmp = ast::Expr {
             kind: AE::Ident(tmp_name.clone()),
@@ -2650,13 +2747,54 @@ impl Checker {
             },
             span: base.span,
         });
-        stmts.push(assign_to(&with_base(tmp.clone()), op, value.clone(), span));
+        // The value is computed before the base is copied: a function it calls
+        // may change the variable the copy is written back to. It takes the
+        // type of the place it goes to, so that `[]` and `Ok(..)` still infer.
+        let place = self.peek_type(target);
+        let stored = match place {
+            Some(_) => ast::Expr {
+                kind: AE::Ident("$v".to_string()),
+                span: value.span,
+            },
+            None => value.clone(),
+        };
+        stmts.push(assign_to(&with_base(tmp.clone()), op, stored, span));
         stmts.push(assign_to(&base, None, tmp, span));
-        let body = self.scoped(&stmts);
+        self.scopes.push(HashMap::new());
+        let mut body = self.stmts(&stmts[..index_lets]);
+        if let Some(place) = place {
+            let init = self.expr_with(value, Some(&place));
+            let slot = self.next_slot;
+            self.next_slot += 1;
+            let var = Var {
+                slot,
+                ty: init.as_ref().map(|v| v.ty.clone()),
+                mutable: false,
+            };
+            if let Some(scope) = self.scopes.last_mut() {
+                scope.insert("$v".to_string(), var);
+            }
+            body.extend(init.map(|init| hir::Stmt {
+                kind: hir::StmtKind::Let { slot, init },
+                span: value.span,
+            }));
+        }
+        body.extend(self.stmts(&stmts[index_lets..]));
+        self.scopes.pop();
         Some(hir::Stmt {
             kind: hir::StmtKind::Block(body),
             span,
         })
+    }
+
+    /// The type `e` would have, without reporting anything about it.
+    fn peek_type(&mut self, e: &ast::Expr) -> Option<Type> {
+        let (errors, warnings, slot) = (self.diags.len(), self.warnings.len(), self.next_slot);
+        let ty = self.expr(e).map(|e| e.ty);
+        self.diags.truncate(errors);
+        self.warnings.truncate(warnings);
+        self.next_slot = slot;
+        ty
     }
 
     /// `p.f = v;` and `p.f += v;`
@@ -4650,6 +4788,8 @@ impl Checker {
         if !good {
             return None;
         }
+        let caller = if self.ret.is_some() { self.cur_fn } else { 0 };
+        self.calls.push((caller, sig.index, span));
         if sig.is_async {
             return Some(hir::Expr {
                 kind: hir::ExprKind::Spawn {
@@ -5140,12 +5280,28 @@ mod tests {
     }
 
     #[test]
-    fn functions_cannot_see_top_level_variables() {
-        let d = check_src("let g = 1; fn f() -> Int { return g; }").unwrap_err();
-        assert!(d[0].message.contains("unknown variable `g`"));
-        assert!(d[0].notes[0].contains("pass the value as a parameter"));
-        let d = check_src("var g = 1; fn f() { g = 2; }").unwrap_err();
-        assert!(d[0].notes[0].contains("parameter"));
+    fn an_unknown_field_in_a_path_is_reported_once() {
+        let e = errors("struct S { a: Int } var s = S { a: 1 }; s.b[0] = 1;");
+        assert_eq!(e.len(), 1, "{e:?}");
+    }
+
+    #[test]
+    fn only_top_level_variables_used_by_functions_are_globals() {
+        let h = ok("let a = 1; var g = 2; fn f() -> Int { g = 3; return g; } print(a + f());");
+        assert_eq!(h.globals, vec![1]);
+        let h = ok("let g = 1; fn f(g: Int) -> Int { return g; } print(f(g));");
+        assert!(h.globals.is_empty());
+    }
+
+    #[test]
+    fn a_call_cannot_come_before_the_variables_it_needs() {
+        let e = errors("fn f() { print(g); } f(); let g = 1;");
+        assert!(e[0].contains("`f` uses the variable `g`"), "{e:?}");
+        // two levels deep, with the variable needed last named
+        let src = "fn a() { b(); print(x); } fn b() { print(y); } let x = 1; a(); let y = 2;";
+        let e = errors(src);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].contains("`a` uses the variable `y`"), "{e:?}");
     }
 
     #[test]

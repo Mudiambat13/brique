@@ -1,0 +1,6 @@
+// error: `show` uses the variable `x`, which is not initialized yet
+fn show() {
+    print(x);
+}
+show();
+let x = 1;

@@ -1,0 +1,6 @@
+// error: immutable
+fn f() {
+    push(xs, 2);
+}
+let xs = [1];
+f();

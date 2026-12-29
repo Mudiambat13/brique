@@ -1,0 +1,7 @@
+// error: cannot assign
+fn f() {
+    x = 2;
+}
+let x = 1;
+f();
+print(x);

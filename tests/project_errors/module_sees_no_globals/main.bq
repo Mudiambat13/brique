@@ -1,3 +1,4 @@
 // error: unknown variable `g`
+import util;
 let g = 1;
-fn f() -> Int { return g; }
+print(util::f() + g);

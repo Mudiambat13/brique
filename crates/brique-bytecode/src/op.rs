@@ -13,6 +13,9 @@ pub mod opcode {
     pub const PUSH_FLOAT: u8 = 0x05;
     pub const LOAD_LOCAL: u8 = 0x10;
     pub const STORE_LOCAL: u8 = 0x11;
+    pub const LOAD_GLOBAL: u8 = 0x14;
+    pub const STORE_GLOBAL: u8 = 0x15;
+    pub const SWAP_GLOBAL: u8 = 0x16;
     pub const DUP: u8 = 0x12;
     pub const POP: u8 = 0x13;
     pub const ADD: u8 = 0x20;
@@ -108,6 +111,13 @@ pub enum Op {
     PushUnit,
     LoadLocal(u32),
     StoreLocal(u32),
+    /// Pushes a copy of global `n` (a top-level variable functions use).
+    LoadGlobal(u32),
+    /// Pops a value into global `n`.
+    StoreGlobal(u32),
+    /// Exchanges global `.0` with local `.1`, so that the instructions that
+    /// change a local in place can change a global without copying it.
+    SwapGlobal(u32, u32),
     Dup,
     Pop,
     Add,
@@ -323,6 +333,8 @@ impl Op {
             | Op::AssertFail(_)
             | Op::LoadLocal(_)
             | Op::StoreLocal(_)
+            | Op::LoadGlobal(_)
+            | Op::StoreGlobal(_)
             | Op::Jump(_)
             | Op::JumpIfFalse(_)
             | Op::JumpIfTrue(_)
@@ -345,6 +357,7 @@ impl Op {
             | Op::Math(_)
             | Op::Io(_) => 2,
             Op::MakeStruct(..) | Op::FieldSet(..) => 6,
+            Op::SwapGlobal(..) => 9,
             Op::MakeVariant(..) => 7,
             Op::IsVariant(_) => 2,
             _ => 1,
@@ -378,6 +391,13 @@ impl Op {
             Op::PushString(i) => with_u32(out, PUSH_STRING, i),
             Op::LoadLocal(i) => with_u32(out, LOAD_LOCAL, i),
             Op::StoreLocal(i) => with_u32(out, STORE_LOCAL, i),
+            Op::LoadGlobal(i) => with_u32(out, LOAD_GLOBAL, i),
+            Op::StoreGlobal(i) => with_u32(out, STORE_GLOBAL, i),
+            Op::SwapGlobal(global, local) => {
+                out.push(SWAP_GLOBAL);
+                out.extend_from_slice(&global.to_le_bytes());
+                out.extend_from_slice(&local.to_le_bytes());
+            }
             Op::Jump(t) => with_u32(out, JUMP, t),
             Op::JumpIfFalse(t) => with_u32(out, JUMP_IF_FALSE, t),
             Op::JumpIfTrue(t) => with_u32(out, JUMP_IF_TRUE, t),
@@ -521,6 +541,9 @@ impl Op {
             PUSH_STRING => Op::PushString(u32_at(code, pc + 1)?),
             LOAD_LOCAL => Op::LoadLocal(u32_at(code, pc + 1)?),
             STORE_LOCAL => Op::StoreLocal(u32_at(code, pc + 1)?),
+            LOAD_GLOBAL => Op::LoadGlobal(u32_at(code, pc + 1)?),
+            STORE_GLOBAL => Op::StoreGlobal(u32_at(code, pc + 1)?),
+            SWAP_GLOBAL => Op::SwapGlobal(u32_at(code, pc + 1)?, u32_at(code, pc + 5)?),
             JUMP => Op::Jump(u32_at(code, pc + 1)?),
             JUMP_IF_FALSE => Op::JumpIfFalse(u32_at(code, pc + 1)?),
             JUMP_IF_TRUE => Op::JumpIfTrue(u32_at(code, pc + 1)?),
@@ -645,6 +668,7 @@ impl Op {
             | Op::PushUnit
             | Op::PushFloat(_)
             | Op::LoadLocal(_)
+            | Op::LoadGlobal(_)
             | Op::NewList
             | Op::NewMap
             | Op::NewSet
@@ -653,7 +677,13 @@ impl Op {
             | Op::Spawn(_)
             | Op::Yield => (0, 1),
             Op::Await => (1, 1),
-            Op::StoreLocal(_) | Op::Pop | Op::Print | Op::Return | Op::ListPush(_) => (1, 0),
+            Op::StoreLocal(_)
+            | Op::StoreGlobal(_)
+            | Op::Pop
+            | Op::Print
+            | Op::Return
+            | Op::ListPush(_) => (1, 0),
+            Op::SwapGlobal(..) => (0, 0),
             Op::ListSet(_) | Op::MapSet(_) => (2, 0),
             Op::SetAdd(_) | Op::Remove(_) => (1, 0),
             Op::MapInsert => (3, 1),
@@ -827,6 +857,9 @@ mod tests {
             Op::FieldSet(2, 1),
             Op::LoadLocal(3),
             Op::StoreLocal(9),
+            Op::LoadGlobal(2),
+            Op::StoreGlobal(3),
+            Op::SwapGlobal(4, 5),
             Op::Dup,
             Op::Pop,
             Op::Add,

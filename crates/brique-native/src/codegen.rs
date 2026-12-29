@@ -114,6 +114,9 @@ struct Gen<'g, 'p> {
 }
 
 pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
+    if !program.globals.is_empty() {
+        return unsupported("functions that use top-level variables", 0);
+    }
     let mut flags = settings::builder();
     for (k, v) in [
         ("use_colocated_libcalls", "false"),

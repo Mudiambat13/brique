@@ -470,12 +470,15 @@ pub fn run<W: Write>(
     let mut ffi = Ffi::new(m.externs.len());
     // Vectors from finished frames, reused so calls do not hit the allocator.
     let mut spare: Vec<Vec<Value>> = Vec::new();
-    // `frames` are those of the running task; the scheduler keeps the others.
+    // Shared by every task. Code that reads one before it is set (only
+    // possible in hand-written bytecode) finds a `Unit` and fails cleanly.
+    let mut globals = vec![Value::Unit; m.global_count as usize]; // verified: bounded
+                                                                  // `frames` are those of the running task; the scheduler keeps the others.
     let mut sched = Scheduler::new();
     loop {
         let depth = frames.len();
         let top = frames.last_mut().expect("frames is never empty here");
-        match top.exec(m, out, limits, &mut steps, &mut ffi)? {
+        match top.exec(m, &mut globals, out, limits, &mut steps, &mut ffi)? {
             Exit::Halt => return Ok(()),
             Exit::Call(index) => {
                 let at = top.pc - 1; // instruction index
@@ -786,6 +789,7 @@ impl Frame<'_> {
     fn exec<W: Write>(
         &mut self,
         module: &Module,
+        globals: &mut [Value],
         out: &mut W,
         limits: Limits,
         steps: &mut u64,
@@ -827,6 +831,14 @@ impl Frame<'_> {
                     Some(v) => self.locals[i as usize] = v,
                     None => return Err(self.mismatch(at, "operand stack underflow")),
                 },
+                Op::LoadGlobal(i) => self.stack.push(globals[i as usize].clone()),
+                Op::StoreGlobal(i) => {
+                    let v = self.pop(at)?;
+                    globals[i as usize] = v;
+                }
+                Op::SwapGlobal(g, slot) => {
+                    std::mem::swap(&mut globals[g as usize], &mut self.locals[slot as usize]);
+                }
                 Op::Dup => {
                     let v = self.pop(at)?;
                     self.stack.push(v.clone());
@@ -2051,6 +2063,7 @@ mod tests {
             b.emit(*op);
         }
         let m = Module {
+            global_count: 0,
             externs: vec![],
             constants: consts,
             structs: vec![],
@@ -2211,6 +2224,7 @@ mod tests {
         b.patch_jump(jf, else_at);
         b.patch_jump(j, end);
         let m = verify(Module {
+            global_count: 0,
             externs: vec![],
             constants: vec![],
             structs: vec![],
@@ -2236,6 +2250,7 @@ mod tests {
         let j = b.emit(Op::Jump(0));
         b.patch_jump(j, top);
         let m = verify(Module {
+            global_count: 0,
             externs: vec![],
             constants: vec![],
             structs: vec![],
@@ -2321,6 +2336,7 @@ mod tests {
             lines: vec![LineEntry { offset: 0, line: 3 }],
         };
         verify(Module {
+            global_count: 0,
             externs: vec![],
             constants: vec![],
             structs: vec![],
@@ -2435,6 +2451,7 @@ mod tests {
             lines: vec![],
         };
         let m = verify(Module {
+            global_count: 0,
             externs: vec![],
             constants: vec![],
             structs: vec![],
@@ -2669,6 +2686,7 @@ mod tests {
         b.emit(Op::ListPush(0));
         b.emit(Op::Jump(top as u32));
         let m = Module {
+            global_count: 0,
             externs: vec![],
             constants: vec![],
             structs: vec![],

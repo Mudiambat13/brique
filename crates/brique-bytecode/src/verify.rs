@@ -2,7 +2,8 @@
 //!
 //! Establishes, for every function, before anything executes:
 //! * every instruction decodes and lies fully inside the code;
-//! * constant and local indices are in range, `PUSH_STRING` names a string;
+//! * constant, local and global indices are in range, `PUSH_STRING` names a
+//!   string;
 //! * jump targets are instruction boundaries inside the function;
 //! * `CALL` names an existing function other than the entry function, and
 //!   `RETURN` is reached with exactly one value on the stack;
@@ -21,6 +22,8 @@ use crate::{Const, Module, Op};
 pub const MAX_STACK_DEPTH: u32 = 1024;
 /// Largest number of local slots per function.
 pub const MAX_LOCALS: u32 = 65_536;
+/// Largest number of global slots per module.
+pub const MAX_GLOBALS: u32 = 65_536;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyError {
@@ -68,6 +71,12 @@ pub fn verify(module: Module) -> Result<VerifiedModule, VerifyError> {
     };
     if entry.arity != 0 {
         return Err(module_err("the entry function must take no parameters"));
+    }
+    if module.global_count > MAX_GLOBALS {
+        return Err(module_err(format!(
+            "too many globals ({})",
+            module.global_count
+        )));
     }
     for d in &module.structs {
         if d.fields.is_empty() || d.fields.len() > crate::MAX_FIELDS {
@@ -207,6 +216,14 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
             Op::FieldSet(slot, _) if slot >= f.local_count => {
                 return Err((Some(pc), format!("local index {slot} out of range")));
             }
+            Op::LoadGlobal(g) | Op::StoreGlobal(g) | Op::SwapGlobal(g, _)
+                if g >= module.global_count =>
+            {
+                return Err((Some(pc), format!("global index {g} out of range")));
+            }
+            Op::SwapGlobal(_, slot) if slot >= f.local_count => {
+                return Err((Some(pc), format!("local index {slot} out of range")));
+            }
             Op::MakeTuple(n) if n < 2 => {
                 return Err((
                     Some(pc),
@@ -317,6 +334,7 @@ mod tests {
 
     fn module_with(code: Vec<u8>, locals: u32, consts: Vec<Const>) -> Module {
         Module {
+            global_count: 0,
             externs: vec![],
             constants: consts,
             structs: vec![],
@@ -341,6 +359,24 @@ mod tests {
 
     fn err(m: Module) -> String {
         verify(m).expect_err("should be rejected").message
+    }
+
+    #[test]
+    fn global_indices_are_checked() {
+        let mut m = module_with(build(&[Op::LoadGlobal(1), Op::Pop, Op::Halt]), 0, vec![]);
+        m.global_count = 1;
+        let e = verify(m.clone()).unwrap_err();
+        assert!(e.message.contains("global index 1 out of range"), "{e}");
+        m.global_count = 2;
+        assert!(verify(m.clone()).is_ok());
+        m.global_count = MAX_GLOBALS + 1;
+        let e = verify(m).unwrap_err();
+        assert!(e.message.contains("too many globals"), "{e}");
+
+        let mut m = module_with(build(&[Op::SwapGlobal(0, 1), Op::Halt]), 1, vec![]);
+        m.global_count = 1;
+        let e = verify(m).unwrap_err();
+        assert!(e.message.contains("local index 1 out of range"), "{e}");
     }
 
     #[test]
@@ -613,6 +649,7 @@ mod tests {
             b.finish()
         };
         Module {
+            global_count: 0,
             externs: vec![],
             constants: vec![],
             structs: vec![],

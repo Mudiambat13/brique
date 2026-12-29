@@ -9,7 +9,9 @@ use brique_bytecode::{
     MAX_LOCALS, MAX_STACK_DEPTH,
 };
 use brique_diagnostics::{Diagnostic, SourceFile, Span};
-use brique_semantics::hir::{Conversion, Expr, ExprKind, ExternSig, Program, Stmt, StmtKind};
+use brique_semantics::hir::{
+    Conversion, Expr, ExprKind, ExternSig, Program, Stmt, StmtKind, GLOBAL_SLOT,
+};
 use brique_types::Type;
 
 pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> {
@@ -54,10 +56,16 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
         depth: 0,
         last_span: Span::default(),
         error: None,
+        globals: program.globals.iter().copied().zip(0..).collect(),
+        in_main: false,
+        scratch: 0,
+        scratch_used: false,
     };
 
     let mut functions = Vec::with_capacity(program.functions.len() + 1);
+    e.in_main = true;
     functions.push(e.function("main", 0, program.local_count, None, &program.body));
+    e.in_main = false;
     for f in &program.functions {
         if let Some(x) = &f.ext {
             functions.push(e.extern_wrapper(f, x));
@@ -85,6 +93,7 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
         ));
     }
     Ok(Module {
+        global_count: u32::try_from(program.globals.len()).unwrap_or(u32::MAX),
         constants: e.constants,
         externs: e.externs,
         structs,
@@ -113,6 +122,15 @@ struct Emitter<'a> {
     last_span: Span,
     /// First error found while emitting; reported instead of a module.
     error: Option<Diagnostic>,
+    /// Global index of each top-level variable that functions use, by the
+    /// variable's slot in `main`.
+    globals: HashMap<u32, u32>,
+    /// Emitting the entry function, whose own slots may be globals.
+    in_main: bool,
+    /// Extra local of the current function, used to change a global in place,
+    /// and whether any instruction needed it.
+    scratch: u32,
+    scratch_used: bool,
 }
 
 /// Jump bookkeeping for one loop being emitted.
@@ -128,6 +146,47 @@ impl Emitter<'_> {
         if self.error.is_none() {
             self.error = Some(Diagnostic::error(message, span));
         }
+    }
+
+    /// The global a HIR variable slot refers to, if it is not a local one.
+    fn global_of(&self, slot: u32) -> Option<u32> {
+        let in_main = if slot & GLOBAL_SLOT != 0 {
+            slot & !GLOBAL_SLOT
+        } else if self.in_main {
+            slot
+        } else {
+            return None;
+        };
+        self.globals.get(&in_main).copied()
+    }
+
+    fn load(&mut self, slot: u32) {
+        match self.global_of(slot) {
+            Some(g) => self.op(Op::LoadGlobal(g)),
+            None => self.op(Op::LoadLocal(slot)),
+        };
+    }
+
+    fn store(&mut self, slot: u32) {
+        match self.global_of(slot) {
+            Some(g) => self.op(Op::StoreGlobal(g)),
+            None => self.op(Op::StoreLocal(slot)),
+        };
+    }
+
+    /// Emit an instruction that changes a variable in place. A global is moved
+    /// into a scratch local around it, so it is not copied; its operands are
+    /// already on the stack, so nothing else runs in between.
+    fn in_place(&mut self, slot: u32, instruction: impl FnOnce(u32) -> Op) {
+        let Some(global) = self.global_of(slot) else {
+            self.op(instruction(slot));
+            return;
+        };
+        let scratch = self.scratch;
+        self.scratch_used = true;
+        self.op(Op::SwapGlobal(global, scratch));
+        self.op(instruction(scratch));
+        self.op(Op::SwapGlobal(global, scratch));
     }
 
     /// Emit one instruction, tracking operand-stack depth so that code which
@@ -198,6 +257,8 @@ impl Emitter<'_> {
         self.lines = Vec::new();
         self.loops.clear();
         self.depth = 0;
+        self.scratch = local_count; // one past the function's own slots
+        self.scratch_used = false;
         if local_count > MAX_LOCALS {
             let span = body.first().map_or(Span::default(), |s| s.span);
             self.fail(
@@ -223,7 +284,7 @@ impl Emitter<'_> {
         Function {
             name: name.to_string(),
             arity,
-            local_count,
+            local_count: local_count.saturating_add(u32::from(self.scratch_used)),
             code: std::mem::take(&mut self.code).finish(),
             lines: std::mem::take(&mut self.lines),
         }
@@ -262,41 +323,42 @@ impl Emitter<'_> {
         match &s.kind {
             StmtKind::Let { slot, init } => {
                 self.expr(init);
-                self.op(Op::StoreLocal(*slot));
+                self.store(*slot);
             }
             StmtKind::Assign { slot, value } => {
                 self.expr(value);
-                self.op(Op::StoreLocal(*slot));
+                self.store(*slot);
             }
             StmtKind::SetField { slot, field, value } => {
                 self.expr(value);
                 self.mark(s.span);
-                self.op(Op::FieldSet(*slot, u8::try_from(*field).unwrap_or(u8::MAX)));
+                let field = u8::try_from(*field).unwrap_or(u8::MAX);
+                self.in_place(*slot, |s| Op::FieldSet(s, field));
             }
             StmtKind::Push { slot, value } => {
                 self.expr(value);
-                self.op(Op::ListPush(*slot));
+                self.in_place(*slot, Op::ListPush);
             }
             StmtKind::SetIndex { slot, index, value } => {
                 self.expr(index);
                 self.expr(value);
                 self.mark(s.span);
-                self.op(Op::ListSet(*slot));
+                self.in_place(*slot, Op::ListSet);
             }
             StmtKind::MapSet { slot, key, value } => {
                 self.expr(key);
                 self.expr(value);
                 self.mark(s.span);
-                self.op(Op::MapSet(*slot));
+                self.in_place(*slot, Op::MapSet);
             }
             StmtKind::SetAdd { slot, value } => {
                 self.expr(value);
                 self.mark(s.span);
-                self.op(Op::SetAdd(*slot));
+                self.in_place(*slot, Op::SetAdd);
             }
             StmtKind::Remove { slot, key } => {
                 self.expr(key);
-                self.op(Op::Remove(*slot));
+                self.in_place(*slot, Op::Remove);
             }
             StmtKind::Block(body) => self.stmts(body),
             StmtKind::Return(value) => {
@@ -413,7 +475,7 @@ impl Emitter<'_> {
                 self.op(Op::PushString(i));
             }
             ExprKind::Local(slot) => {
-                self.op(Op::LoadLocal(*slot));
+                self.load(*slot);
             }
             ExprKind::Float(n) => {
                 self.op(Op::PushFloat(*n));

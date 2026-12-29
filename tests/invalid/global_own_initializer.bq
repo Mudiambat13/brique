@@ -1,0 +1,5 @@
+// error: `next` uses the variable `x`, which is not initialized yet
+fn next() -> Int {
+    return x + 1;
+}
+let x = next();

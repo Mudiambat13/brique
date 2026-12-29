@@ -437,6 +437,33 @@ names declared inside the body). Redeclaring a name in the *same* block is an er
 block may shadow an outer name. The initializer cannot refer to the name being
 declared.
 
+### Top-level variables
+
+A function of the entry file can read a variable declared directly at the top
+level (not inside a block), and change it if it is a `var`:
+
+```bq
+var total = 0;
+
+fn add(n: Int) {
+    total += n;
+}
+
+add(2);
+print(total);   // 2
+```
+
+* There is one variable, shared by the top-level code, every function and every
+  task.
+* A parameter or a local of the same name hides it.
+* It must be initialized first. A call written in the top-level code before the
+  declaration (or inside its initializer) is a compile error when the function,
+  directly or through other functions, uses the variable.
+* Functions of an imported module cannot see it.
+* In an assignment through several levels, such as `grid[0][0] = f();`, `f` runs
+  before `grid[0]` is copied, so changes `f` makes to `grid` are kept.
+* The native backend does not support them yet; `--native` says so.
+
 ## Assignment
 
 `x = expr;` stores a new value in a `var`. The value must have exactly the
@@ -470,8 +497,8 @@ fn greet(name: String) {      // no `->`: returns Unit
   it is a compile error ("may finish without returning a value"). The analysis
   is conservative: `if`/`else` where both branches return and an endless `loop`
   (one with no `break`) count; a `while` loop never does, even `while true`.
-* Function bodies cannot see top-level variables of the program, only their
-  parameters, their own locals and other functions. Pass values as arguments.
+* A function body sees its parameters, its own locals, other functions and the
+  variables declared at the top level of the entry file (see below).
 * Arguments are evaluated left to right and passed by value. A call has the
   function's result type; calls returning `Unit` can only be used as
   statements. A non-`Unit` result may be discarded: `f(1);`.

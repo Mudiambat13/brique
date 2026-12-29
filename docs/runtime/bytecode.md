@@ -5,7 +5,8 @@
 All integers little-endian.
 
 ```
-"BQBC"  u16 version(=17)  u16 reserved(=0)
+"BQBC"  u16 version(=18)  u16 reserved(=0)
+u32 global_count  (at most 65,536)
 u32 const_count   { u8 tag(=1 string)  u32 len  utf8 bytes }*
 u32 extern_count  { u8 has_lib [u32 len lib] · u32 len name · u8 nparams ·
                     u8 param_type* · u8 ret_type }*      (types: Int 0, Int32 1, Float 2, Unit 3)
@@ -29,6 +30,8 @@ remaining input are rejected.
 | PUSH_UNIT | 04 | | → unit |
 | PUSH_FLOAT | 05 | f64 (8 bytes LE) | → v |
 | LOAD_LOCAL / STORE_LOCAL | 10 / 11 | u32 slot | → v / v → |
+| LOAD_GLOBAL / STORE_GLOBAL | 14 / 15 | u32 global | → v / v → |
+| SWAP_GLOBAL | 16 | u32 global · u32 slot | exchanges the two, no stack effect |
 | DUP / POP | 12 / 13 | | v → v v / v → |
 | ADD SUB MUL DIV REM | 20–24 | | a b → r (checked) |
 | NEG | 25 | | a → r (checked) |
@@ -123,6 +126,18 @@ Lists are reference-counted and copy-on-write: copying a list value (`LOAD_LOCAL
 `DUP`, argument passing) is O(1) and the first write to a shared list copies it,
 so lists behave as values. `LIST_PUSH`/`LIST_SET` verify that the slot is in
 range; the VM re-checks operand types and never trusts them.
+
+## Globals
+
+A top-level variable that functions use lives in a global slot, shared by all
+frames and tasks. The verifier bounds the indices. A slot starts as unit; the
+checker rejects programs that could read one early, and hand-written bytecode
+that does gets a type mismatch, not undefined behaviour.
+
+The in-place instructions (`LIST_PUSH`, `LIST_SET`, `FIELD_SET`, `MAP_SET`,
+`SET_ADD`, `REMOVE`) only address locals. To apply one to a global, the compiler
+emits `SWAP_GLOBAL g t`, the instruction on the scratch local `t`, then
+`SWAP_GLOBAL g t` again, so the collection is never copied.
 
 ## Calls
 

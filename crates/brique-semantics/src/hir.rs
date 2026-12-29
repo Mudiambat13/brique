@@ -6,12 +6,19 @@ use brique_ast::{BinaryOp, UnaryOp};
 use brique_diagnostics::Span;
 use brique_types::Type;
 
+/// Set in a variable slot used inside a function when the variable is a
+/// top-level one of the entry file; the other bits are its slot in `main`.
+pub const GLOBAL_SLOT: u32 = 1 << 31;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     /// Statements of the entry function (`main`, bytecode function 0).
     pub body: Vec<Stmt>,
     /// Number of local slots the entry function needs.
     pub local_count: u32,
+    /// Slots of `main` whose variables functions use, in ascending order.
+    /// Backends must give them storage that every function can reach.
+    pub globals: Vec<u32>,
     /// User functions in declaration order. `Call { func }` indexes the
     /// bytecode function table, where `main` is 0, so function `i` of this
     /// vector has index `i + 1`.

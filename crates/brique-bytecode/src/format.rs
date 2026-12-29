@@ -2,8 +2,9 @@
 //!
 //! ```text
 //! magic        4 bytes   "BQBC"
-//! version      u16 LE    FORMAT_VERSION (18 since `SHOW`; 17 since `STR` `ParseInt` returns a `Result`; 16 since `UNWRAP`, the built-in `Result` enum and `IO` returning it; 15 since `SPAWN`/`AWAIT`/`YIELD`; 14 added `externs` and `CALL_EXTERN`; 13 added `IO`; 12 added `MATH`; 11 added `LIST`; 10 added `STR`; 9 added `ASSERT_FAIL`; 8 added fused instructions)
+//! version      u16 LE    FORMAT_VERSION (18 since `SHOW` and the globals; 17 since `STR` `ParseInt` returns a `Result`; 16 since `UNWRAP`, the built-in `Result` enum and `IO` returning it; 15 since `SPAWN`/`AWAIT`/`YIELD`; 14 added `externs` and `CALL_EXTERN`; 13 added `IO`; 12 added `MATH`; 11 added `LIST`; 10 added `STR`; 9 added `ASSERT_FAIL`; 8 added fused instructions)
 //! reserved     u16 LE    must be 0 (flags / target info, none defined yet)
+//! global_count u32 LE    global slots (added with format 18)
 //! const_count  u32 LE
 //!   const*     tag u8 (1 = string) · len u32 · UTF-8 bytes
 //! struct_count u32 LE
@@ -123,6 +124,7 @@ impl Module {
         out.extend_from_slice(&MAGIC);
         out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&self.global_count.to_le_bytes());
 
         out.extend_from_slice(&len32(self.constants.len(), "constant pool")?.to_le_bytes());
         for c in &self.constants {
@@ -212,6 +214,7 @@ impl Module {
         if reserved != 0 {
             return Err(DecodeError::NonZeroReserved(reserved));
         }
+        let global_count = r.u32()?; // bounded by the verifier
 
         let nconst = r.count(5)?;
         let mut constants = Vec::with_capacity(nconst);
@@ -302,6 +305,7 @@ impl Module {
             return Err(DecodeError::TrailingBytes);
         }
         Ok(Module {
+            global_count,
             constants,
             externs,
             structs,
@@ -317,6 +321,7 @@ mod tests {
 
     fn sample() -> Module {
         Module {
+            global_count: 3,
             externs: vec![
                 ExternDef {
                     lib: None,
@@ -403,6 +408,7 @@ mod tests {
         b.extend_from_slice(&MAGIC);
         b.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
         b.extend_from_slice(&0u16.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // no globals
         b.extend_from_slice(&u32::MAX.to_le_bytes()); // absurd constant count
         assert_eq!(Module::decode(&b), Err(DecodeError::UnexpectedEof));
     }
@@ -413,6 +419,7 @@ mod tests {
         b.extend_from_slice(&MAGIC);
         b.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
         b.extend_from_slice(&0u16.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // no globals
         b.extend_from_slice(&1u32.to_le_bytes());
         b.push(1);
         b.extend_from_slice(&1u32.to_le_bytes());
@@ -420,7 +427,7 @@ mod tests {
         b.extend_from_slice(&0u32.to_le_bytes());
         assert_eq!(Module::decode(&b), Err(DecodeError::InvalidUtf8));
 
-        let mut b2 = b[..12].to_vec();
+        let mut b2 = b[..16].to_vec();
         b2.push(9);
         b2.extend_from_slice(&[0; 4]);
         assert_eq!(Module::decode(&b2), Err(DecodeError::BadConstTag(9)));
