@@ -190,6 +190,10 @@ struct Prev {
     generic_open: bool,
     generic_close: bool,
     unary: bool,
+    /// An integer that could start a float (it does not follow a `.`).
+    bare_int: bool,
+    /// The `.` following such an integer: `1.0` is one token, not three.
+    dot_after_int: bool,
 }
 
 struct Cur<'a> {
@@ -241,6 +245,17 @@ fn need_space(p: &Prev, c: &Cur) -> bool {
     // two word-like tokens, or a keyword next to a value
     let _ = (is_word_like(&p.kind), is_keyword(&p.kind));
     true
+}
+
+/// Would writing the token `b` right after `a` make the lexer read something
+/// else, as `: :` would become `::` and `! =` would become `!=`?
+fn would_glue(a: &str, first: &TokenKind, b: &str, second: &TokenKind) -> bool {
+    let (tokens, diags) = lex(&format!("{a}{b}"));
+    !diags.is_empty()
+        || !matches!(
+            tokens.as_slice(),
+            [x, y, _eof] if x.kind.same_as(first) && y.kind.same_as(second)
+        )
 }
 
 struct Out {
@@ -308,6 +323,7 @@ pub fn format(source: &str) -> Result<String, FormatError> {
     };
     let mut prev: Option<Prev> = None;
     let mut prev_end = 0;
+    let mut prev_text = "";
     let mut generic_depth = 0usize;
     // Block comment just written on this line: next token gets a space.
     let mut after_inline_comment = false;
@@ -389,6 +405,7 @@ pub fn format(source: &str) -> Result<String, FormatError> {
         };
         let was_line_start = out.at_line_start;
         out.begin_line(closed);
+        let text = &src[tok.span.start..tok.span.end];
         if !was_line_start {
             let space = match &prev {
                 None => false,
@@ -402,6 +419,8 @@ pub fn format(source: &str) -> Result<String, FormatError> {
                                 generic_close,
                             },
                         )
+                        || would_glue(prev_text, &p.kind, text, kind)
+                        || (p.dot_after_int && matches!(kind, TokenKind::Int(_)))
                 }
             };
             if space {
@@ -409,18 +428,24 @@ pub fn format(source: &str) -> Result<String, FormatError> {
             }
         }
         after_inline_comment = false;
-        out.text.push_str(&src[tok.span.start..tok.span.end]);
+        out.text.push_str(text);
+        prev_text = text;
         if matches!(
             kind,
             TokenKind::LBrace | TokenKind::LParen | TokenKind::LBracket
         ) {
             out.open_lines.push(out.line);
         }
+        let bare_int = matches!(kind, TokenKind::Int(_))
+            && !prev.as_ref().is_some_and(|p| p.kind == TokenKind::Dot);
+        let dot_after_int = *kind == TokenKind::Dot && prev.as_ref().is_some_and(|p| p.bare_int);
         prev = Some(Prev {
             kind: kind.clone(),
             generic_open,
             generic_close,
             unary,
+            bare_int,
+            dot_after_int,
         });
         prev_end = tok.span.end;
         let _ = idx;
@@ -542,6 +567,25 @@ mod tests {
             format("let s = \"oops;\n"),
             Err(FormatError::Syntax(_))
         ));
+    }
+
+    #[test]
+    fn tokens_are_never_glued_together() {
+        // not valid programs, but formatting must not change their tokens
+        for src in [
+            ": :",
+            "a ! = b",
+            "x - > y",
+            ". .",
+            "1 . . 2",
+            "a / / b\n",
+            "1 . 0",
+            "p.1.0",
+        ] {
+            let out = format(src).unwrap();
+            assert_eq!(format(&out).unwrap(), out, "{src:?} -> {out:?}");
+        }
+        assert_eq!(f(": :"), ": :\n");
     }
 
     #[test]
