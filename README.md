@@ -1,4 +1,6 @@
-# BRIQUE
+<h1 align="center">
+  <img src="assets/brique-banner.svg" alt="BRIQUE programming language" width="100%">
+</h1>
 
 BRIQUE is a statically typed programming language implemented in Rust. This
 repository is a Cargo monorepo containing the compiler, bytecode format,
