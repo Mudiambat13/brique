@@ -39,7 +39,6 @@ recompiled.
 ### Fixed
 - The `brique` command no longer panics (exit code 101) when its output pipe is
   closed, as in `brique help | head -1`.
-- CI now also runs on pushes to `master`.
 - `grid[0][0] = f();` no longer drops changes made to `grid` while `f` ran.
 - An unknown field in `a.b[i] = v` is reported once, not twice.
 - After syntax errors, later valid code could be rejected as "nested too

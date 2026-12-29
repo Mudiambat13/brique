@@ -148,7 +148,7 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 | 1.0.0 Stable | ❌ | spécification figée, binaires, politique de compatibilité |
 
 - ✅ Commits conventionnels, aucun artefact de build versionné.
-- ❌ Branches `main` et `develop` (seule `master` existe).
+- ⚠️ Branche principale `main` ; pas de branche `develop`.
 
 ## Ordre proposé
 
