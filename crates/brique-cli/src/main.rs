@@ -54,12 +54,15 @@ COMMANDS:
                                    --max-depth N   nested call limit (default 10000)
                                    --allow-ffi     let `extern fn` call C code (off by default:
                                                    foreign code can do anything)
+                                   --allow-fs      let the program read and write files (off by
+                                                   default)
                                    --native        run as machine code (JIT, Cranelift) instead of
                                                    the VM; scalar programs only (Int/Float/Bool/String)
     check [file.bq]                Parse and type-check without running
     fmt [--check] [files or dirs]  Format .bq files in place (default: the project's source
                                    directory). --check only reports files that would change
-    test [files or dirs]           Run .bq programs as tests (default: ./tests). A test passes
+    test [--allow-fs] [files or dirs]
+                                   Run .bq programs as tests (default: ./tests). A test passes
                                    when it runs without error and matches NAME.expected if that
                                    file exists; `// error: TEXT` / `// runtime-error: TEXT` as
                                    the first line expect that failure instead
@@ -202,6 +205,7 @@ fn parse_run_args(args: &[String]) -> u8 {
         match a.as_str() {
             "--native" => native = true,
             "--allow-ffi" => limits.allow_ffi = true,
+            "--allow-fs" => limits.allow_fs = true,
             "--max-steps" => match it.next().map(|v| v.parse::<u64>()) {
                 Some(Ok(n)) if n > 0 => limits.max_steps = n,
                 _ => return usage_error("`--max-steps` needs a positive integer"),
@@ -537,7 +541,12 @@ fn cmd_fmt(args: &[String]) -> u8 {
 /// `brique test`: exit 0 when every test passes, 1 otherwise, 4 on I/O errors.
 fn cmd_test(args: &[String]) -> u8 {
     let mut targets: Vec<PathBuf> = Vec::new();
+    let mut limits = Limits::default();
     for a in args {
+        if a == "--allow-fs" {
+            limits.allow_fs = true;
+            continue;
+        }
         if a.starts_with('-') {
             return usage_error(&format!("unknown option `{a}`"));
         }
@@ -559,7 +568,7 @@ fn cmd_test(args: &[String]) -> u8 {
     }
     let (mut passed, mut failed) = (0usize, 0usize);
     for f in &files {
-        for (name, outcome) in testrun::run_file(f) {
+        for (name, outcome) in testrun::run_file(f, limits) {
             match outcome {
                 testrun::Outcome::Pass => {
                     passed += 1;

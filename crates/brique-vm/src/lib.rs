@@ -38,6 +38,11 @@ pub struct Limits {
     /// Whether `extern fn` calls may run. Foreign code can do anything, so
     /// this is off unless the user asks (`--allow-ffi`).
     pub allow_ffi: bool,
+    /// Whether the program may touch the file system (`read_file`,
+    /// `write_file`, `append_file`, `file_exists`). Off unless the user asks
+    /// (`--allow-fs`): a program can otherwise read and overwrite any file
+    /// its user can.
+    pub allow_fs: bool,
 }
 
 impl Default for Limits {
@@ -50,6 +55,7 @@ impl Default for Limits {
             max_tasks: 100_000,
             max_total_frames: 1_000_000,
             allow_ffi: false,
+            allow_fs: false,
         }
     }
 }
@@ -1582,6 +1588,22 @@ impl Frame<'_> {
         out: &mut W,
     ) -> Result<(), RuntimeError> {
         use std::io::{BufRead, Write as _};
+        let file_function = match f {
+            IoFn::ReadLine => None,
+            IoFn::ReadFile => Some("read_file"),
+            IoFn::WriteFile => Some("write_file"),
+            IoFn::AppendFile => Some("append_file"),
+            IoFn::FileExists => Some("file_exists"),
+        };
+        if let Some(name) = file_function.filter(|_| !limits.allow_fs) {
+            return Err(self.fail(
+                at,
+                RuntimeErrorKind::Io,
+                format!(
+                    "`{name}` refused: file access is disabled (`brique run` and `brique test` allow it with --allow-fs)"
+                ),
+            ));
+        }
         match f {
             IoFn::ReadLine => {
                 // Prompts printed with `print` must be visible before we block.

@@ -27,6 +27,10 @@ recompiled.
   on `Err`.
 
 ### Changed
+- **Breaking:** `read_file`, `write_file`, `append_file` and `file_exists` are
+  refused unless the program is run with `--allow-fs` (`brique run` or
+  `brique test`). The REPL never allows them, since it replays the session at
+  every input.
 - **Breaking:** input/output failures no longer stop the program.
   `read_line` and `read_file` return `Result<String, String>`; `write_file` and
   `append_file` return `Result<Unit, String>`. To keep the previous behaviour

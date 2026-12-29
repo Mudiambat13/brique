@@ -152,6 +152,10 @@ function with one of these names takes precedence.
 | `append_file(path, text)` | String, String → Result<Unit, String> | creates if missing |
 | `file_exists(path)` | String → Bool | |
 
+The four file functions are refused (a run-time error) unless the program is
+run with `brique run --allow-fs` or `brique test --allow-fs`; the REPL never
+allows them.
+
 Standard output is flushed before `read_line` waits, so prompts appear first.
 A failure (missing file, no permission, text that is not UTF-8, ...) is an `Err`
 holding a message; the message comes partly from the operating system, so do not

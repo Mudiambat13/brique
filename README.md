@@ -99,13 +99,13 @@ while i < 10 {
 
 | Command | Purpose |
 |---|---|
-| `brique run [--native] [--allow-ffi] [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run (`--native`: JIT, see below) |
+| `brique run [--native] [--allow-ffi] [--allow-fs] [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run (`--native`: JIT, see below) |
 | `brique check <file.bq>` | parse and type-check only |
 | `brique compile <file.bq> [-o out.bbc]` | write verified bytecode |
 | `brique lsp` | language server over stdin/stdout (Language Server Protocol): live diagnostics (errors and warnings) of the open file, with imported modules read from disk. No hover, go-to-definition or completion yet |
 | `brique doc [file.bq] [-o out.md]` | Markdown API documentation from `///` comments on top-level `fn`/`struct`/`enum` (the run of `///` lines directly above the item) and `//!` lines at the top of a file, for the entry file and its modules |
 | `brique repl` | interactive session: statements, `fn`/`struct`/`enum` declarations and bare expressions (printed); `:help`, `:source`, `:reset`, `:quit` |
-| `brique test [files or dirs]` | run `.bq` programs as tests (default `./tests`): pass = runs without error and matches `NAME.expected`; first line `// error: TEXT` or `// runtime-error: TEXT` expects that failure. A file with `fn test_NAME()` functions (no parameters; no return value, or a `Result`) runs each as its own test, failing on `assert`, on any run-time error or on a returned `Err` |
+| `brique test [--allow-fs] [files or dirs]` | run `.bq` programs as tests (default `./tests`): pass = runs without error and matches `NAME.expected`; first line `// error: TEXT` or `// runtime-error: TEXT` expects that failure. A file with `fn test_NAME()` functions (no parameters; no return value, or a `Result`) runs each as its own test, failing on `assert`, on any run-time error or on a returned `Err` |
 | `brique fmt [--check] [files or dirs]` | format `.bq` files in place (default: the project's source directory); `--check` lists files that would change and exits 1 |
 | `brique version` / `brique help` | |
 

@@ -79,7 +79,12 @@ fn invalid_programs_are_rejected_with_the_expected_diagnostic() {
 fn runtime_errors_exit_3_and_keep_prior_output() {
     for p in fixtures("runtime") {
         let want = marker(&p, "runtime-error");
-        let out = brique().arg("run").arg(&p).output().unwrap();
+        // some fixtures fail inside a file operation
+        let out = brique()
+            .args(["run", "--allow-fs"])
+            .arg(&p)
+            .output()
+            .unwrap();
         assert_eq!(out.status.code(), Some(3), "{}", p.display());
         let err = stderr(&out);
         assert!(err.contains(&want), "{}: {err}", p.display());
@@ -912,6 +917,69 @@ fn lsp_reports_diagnostics_over_stdio() {
 }
 
 #[test]
+fn file_access_needs_allow_fs() {
+    let dir = std::env::temp_dir().join(format!("brique_nofs_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("out.txt").to_string_lossy().replace('\\', "/");
+    let kept = dir.join("kept.txt").to_string_lossy().replace('\\', "/");
+    fs::write(&kept, "original").unwrap();
+    let src = dir.join("fs.bq");
+    let bytecode = dir.join("fs.bbc");
+    for (call, name) in [
+        (format!("print(read_file(\"{kept}\"));"), "read_file"),
+        (
+            format!("print(write_file(\"{kept}\", \"gone\"));"),
+            "write_file",
+        ),
+        (
+            format!("print(append_file(\"{target}\", \"x\"));"),
+            "append_file",
+        ),
+        (format!("print(file_exists(\"{kept}\"));"), "file_exists"),
+    ] {
+        fs::write(&src, format!("print(1);\n{call}\n")).unwrap();
+        let compiled = brique()
+            .arg("compile")
+            .arg(&src)
+            .arg("-o")
+            .arg(&bytecode)
+            .output()
+            .unwrap();
+        assert!(compiled.status.success(), "{}", stderr(&compiled));
+        // from source, from bytecode and under `brique test`
+        for args in [["run"], ["test"]] {
+            let out = brique().args(args).arg(&src).output().unwrap();
+            let text = format!("{}{}", stdout(&out), stderr(&out));
+            assert!(
+                text.contains(&format!("`{name}` refused")),
+                "{name}: {text}"
+            );
+        }
+        let out = brique().arg("run").arg(&bytecode).output().unwrap();
+        assert_eq!(out.status.code(), Some(3), "{name}");
+        assert_eq!(stdout(&out), "1\n");
+        assert!(stderr(&out).contains("--allow-fs"), "{}", stderr(&out));
+    }
+    // nothing was touched
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "original");
+    assert!(!Path::new(&target).exists());
+
+    for command in ["run", "test"] {
+        fs::write(&src, format!("unwrap(write_file(\"{target}\", \"ok\"));\n")).unwrap();
+        let out = brique()
+            .args([command, "--allow-fs"])
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{command}: {}", stderr(&out));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "ok");
+        fs::remove_file(&target).unwrap();
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn io_library_reads_stdin_and_files() {
     use std::io::Write;
     use std::process::Stdio;
@@ -938,7 +1006,7 @@ fn io_library_reads_stdin_and_files() {
     )
     .unwrap();
     let mut child = brique()
-        .arg("run")
+        .args(["run", "--allow-fs"])
         .arg(&src)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

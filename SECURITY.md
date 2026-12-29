@@ -5,15 +5,17 @@ privately to the maintainers rather than in a public issue.
 
 ## Running a program is running code you trust
 
-**A BRIQUE program is not sandboxed.** `run`, `test`, the REPL and a compiled
-`.bbc` file can read, create and overwrite any file your user account can
-(`read_file`, `write_file`, `append_file`, `file_exists`). There is no
-permission flag for this yet. Only run programs you trust. `check` and
-`compile` do not execute the program.
+`check` and `compile` do not execute the program. When a program runs, two
+things are refused unless you ask for them:
 
-Foreign calls (`extern fn`) are refused unless `run --allow-ffi` is given. With
-that flag the program can do anything, and loading a library runs its
-initializers.
+* **Files** (`read_file`, `write_file`, `append_file`, `file_exists`): allowed
+  by `run --allow-fs` and `test --allow-fs`, never in the REPL. The permission
+  is all or nothing: the program can then read, create and overwrite any file
+  your user account can.
+* **Foreign calls** (`extern fn`): allowed by `run --allow-ffi`. With that flag
+  the program can do anything, and loading a library runs its initializers.
+
+These flags are not a sandbox: only grant them to programs you trust.
 
 There is no built-in access to the network, the environment or other processes.
 

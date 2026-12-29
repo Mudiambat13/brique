@@ -26,7 +26,7 @@ pub enum Outcome {
 
 /// Run one test file: one result per test (a whole file, or each `test_*`
 /// function), named for display.
-pub fn run_file(path: &Path) -> Vec<(String, Outcome)> {
+pub fn run_file(path: &Path, limits: Limits) -> Vec<(String, Outcome)> {
     let display = path.display().to_string();
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
@@ -41,7 +41,10 @@ pub fn run_file(path: &Path) -> Vec<(String, Outcome)> {
             Ok(f) => f,
             Err(m) => return vec![(display, Outcome::Fail(m))],
         };
-        return vec![(display, execute(path, &file, want_error, want_runtime))];
+        return vec![(
+            display,
+            execute(path, &file, want_error, want_runtime, limits),
+        )];
     }
     tests
         .into_iter()
@@ -57,14 +60,14 @@ pub fn run_file(path: &Path) -> Vec<(String, Outcome)> {
                 Ok(f) => f,
                 Err(m) => return (format!("{display}::{name}"), Outcome::Fail(m)),
             };
-            let outcome = execute_plain(&file);
+            let outcome = execute_plain(&file, limits);
             (format!("{display}::{name}"), outcome)
         })
         .collect()
 }
 
 /// Compile and run; pass when nothing fails (no `.expected` comparison).
-fn execute_plain(file: &SourceFile) -> Outcome {
+fn execute_plain(file: &SourceFile, limits: Limits) -> Outcome {
     let module = match compile_verified(file) {
         Ok(m) => m,
         Err(diags) => {
@@ -74,7 +77,7 @@ fn execute_plain(file: &SourceFile) -> Outcome {
             ))
         }
     };
-    match run(&module, &mut Vec::new(), Limits::default()) {
+    match run(&module, &mut Vec::new(), limits) {
         Ok(()) => Outcome::Pass,
         Err(e) => Outcome::Fail(format!("{e}")),
     }
@@ -85,6 +88,7 @@ fn execute(
     file: &SourceFile,
     want_error: Option<&str>,
     want_runtime: Option<&str>,
+    limits: Limits,
 ) -> Outcome {
     let module = match compile_verified(file) {
         Ok(m) => {
@@ -110,7 +114,7 @@ fn execute(
         }
     };
     let mut out = Vec::new();
-    let result = run(&module, &mut out, Limits::default());
+    let result = run(&module, &mut out, limits);
     let text = String::from_utf8_lossy(&out).into_owned();
     match (result, want_runtime) {
         (Err(e), Some(w)) if e.message.contains(w) => Outcome::Pass,
