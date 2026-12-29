@@ -15,6 +15,21 @@ pub use brique_semantics::hir;
 /// Most modules (files) one program may consist of.
 pub const MAX_MODULES: usize = 256;
 
+/// Standard library modules a program may name in an `import`. Their functions
+/// are built in and always in scope, so such an import adds nothing. A module
+/// file of the same name next to the entry file takes precedence.
+pub const STANDARD_MODULES: &[&str] = &[
+    "math",
+    "strings",
+    "collections",
+    "collections::List",
+    "collections::Map",
+    "collections::Set",
+    "io",
+    "filesystem",
+    "system::files",
+];
+
 fn read_text(path: &Path) -> Result<String, String> {
     let bytes =
         std::fs::read(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
@@ -100,6 +115,12 @@ pub fn load_project_text(entry: &Path, text: String, suffix: &str) -> Result<Sou
             if !path.exists() {
                 continue;
             }
+            // A script (statements at top level) cannot be a module, so one
+            // that happens to be called `strings.bq` does not hide `strings`.
+            let standard = STANDARD_MODULES.contains(&target.as_str());
+            if standard && !brique_parser::parse(&read_text(&path)?).0.stmts.is_empty() {
+                continue;
+            }
             if files.len() >= MAX_MODULES {
                 return Err(format!("too many modules (limit is {MAX_MODULES})"));
             }
@@ -135,6 +156,11 @@ fn parse_all(file: &SourceFile) -> Result<brique_ast::Program, Vec<Diagnostic>> 
         for e in &mut prog.enums {
             e.name.name.insert_str(0, &prefix);
         }
+        // standard modules that no file replaces need nothing further
+        prog.imports.retain(|imp| {
+            let target = imp.target();
+            modules.contains(target.as_str()) || !STANDARD_MODULES.contains(&target.as_str())
+        });
         for imp in &mut prog.imports {
             imp.module = part.module.clone();
             if !modules.contains(imp.target().as_str()) {

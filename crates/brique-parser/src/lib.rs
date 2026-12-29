@@ -568,11 +568,11 @@ impl Parser {
         })
     }
 
-    /// `import a::b;`
+    /// `import a::b;`, also written `import a.b;`
     fn import_decl(&mut self) -> PResult<ImportDecl> {
         let start = self.advance().span.start; // `import`
         let mut path = vec![self.ident("as a module name")?];
-        while self.at(&TokenKind::ColonColon) {
+        while self.at(&TokenKind::ColonColon) || self.at(&TokenKind::Dot) {
             self.advance();
             if path.len() >= MAX_IMPORT_SEGMENTS {
                 let span = self.cur().span;
@@ -581,7 +581,7 @@ impl Parser {
                     span,
                 ));
             }
-            path.push(self.ident("as a module name after `::`")?);
+            path.push(self.ident("as a module name after `::` or `.`")?);
         }
         self.expect_semi(" after the import")?;
         let span = Span::new(start, self.prev_end());

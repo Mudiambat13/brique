@@ -1,0 +1,10 @@
+// The imports of the specification: the standard library is always in scope.
+import math;
+import collections.List;
+import system.files;
+import strings;
+import io;
+
+let xs: List<Float> = [9.0, 16.0];
+print(sqrt(xs[0]) + sqrt(xs[1]));
+print(to_upper("ok"));

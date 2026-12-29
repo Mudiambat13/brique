@@ -273,7 +273,8 @@ variant and other struct patterns, and take part in the exhaustiveness check.
 
 ## Modules
 
-A program is an entry file plus the modules it imports. `import a::b;` loads
+A program is an entry file plus the modules it imports. `import a::b;` (or
+`import a.b;`) loads
 `a/b.bq`, found relative to the **entry file's directory** (not the importing
 file), and makes the module available under its last segment, `b`:
 
@@ -285,6 +286,11 @@ print(shapes::area(shapes::Shape::Circle(2.0)));
 match p { shapes::Point { x, .. } => { print(x); } }
 ```
 
+* The standard library is always in scope, without a prefix. These imports are
+  accepted to state what a file uses and change nothing: `math`, `strings`,
+  `collections` (also `collections.List`, `.Map`, `.Set`), `io`, `filesystem`
+  and `system.files`. A module of yours with the same name takes precedence
+  (a script, with statements at top level, does not count).
 * Qualified names work wherever a name does: functions (`b::f(x)`), struct
   literals and types (`b::P { .. }`, `x: b::P`), enums (`b::E::V(..)`) and
   patterns. Items of the module itself are used unqualified.

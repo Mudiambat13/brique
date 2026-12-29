@@ -32,7 +32,7 @@ pattern        = "_" | identifier | [ "-" ] integer | "true" | "false" | string
                | identifier , "::" , identifier , [ "(" , [ pattern , { "," , pattern } ] , ")" ]
                | ( "Ok" | "Err" ) , "(" , [ pattern ] , ")"
                | "(" , pattern , ")" ;
-import_decl   = "import" , identifier , { "::" , identifier } , ";" ;   (* at most 8 segments *)
+import_decl   = "import" , identifier , { ( "::" | "." ) , identifier } , ";" ;   (* at most 8 segments *)
 visibility    = [ "pub" ] ;   (* before fn, struct, enum *)
 (* qualified_name = alias "::" identifier, where alias is the last segment of an import *)
 struct_pattern = identifier , "{" , [ field_pat , { "," , field_pat } , [ "," ] ] , [ ".." ] , "}" ;

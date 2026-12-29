@@ -4588,10 +4588,24 @@ impl Checker {
             });
         }
         let Some(sig) = sig else {
-            self.error(Diagnostic::error(
-                format!("unknown function `{}`", callee.name),
-                callee.span,
-            ));
+            let mut diag =
+                Diagnostic::error(format!("unknown function `{}`", callee.name), callee.span);
+            let standard = [
+                "math",
+                "strings",
+                "collections",
+                "io",
+                "filesystem",
+                "files",
+            ];
+            if let Some((module, name)) = callee.name.split_once("::") {
+                if standard.contains(&module) {
+                    diag = diag.with_note(format!(
+                        "standard library functions take no module prefix: write `{name}(..)`"
+                    ));
+                }
+            }
+            self.error(diag);
             return None;
         };
         if !sig.ok {

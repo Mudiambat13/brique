@@ -1,0 +1,6 @@
+// A dotted import path, and a user file that takes the place of a standard module.
+import geo.shapes;
+import math;
+
+print(shapes::double(21));
+print(math::answer());
