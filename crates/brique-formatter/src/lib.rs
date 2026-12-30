@@ -379,7 +379,10 @@ pub fn format(source: &str) -> Result<String, FormatError> {
         let mut generic_close = false;
         if let (TokenKind::Lt, Some(p)) = (kind, &prev) {
             if let TokenKind::Ident(n) = &p.kind {
-                if matches!(n.as_str(), "List" | "Map" | "Set" | "Task" | "Result") {
+                if matches!(
+                    n.as_str(),
+                    "List" | "Map" | "Set" | "Task" | "Result" | "Option"
+                ) {
                     generic_open = true;
                     generic_depth += 1;
                 }

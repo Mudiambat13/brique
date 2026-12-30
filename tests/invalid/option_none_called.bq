@@ -1,0 +1,2 @@
+// error: `None` takes no value
+let x: Option<Int> = None();

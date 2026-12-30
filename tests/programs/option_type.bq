@@ -1,0 +1,71 @@
+fn first_even(xs: List<Int>) -> Option<Int> {
+    for x in xs {
+        if x % 2 == 0 {
+            return Some(x);
+        }
+    }
+    return None;
+}
+
+fn double_first_even(xs: List<Int>) -> Option<Int> {
+    let x = first_even(xs)?;
+    return Some(x * 2);
+}
+
+fn show(o: Option<Int>) {
+    match o {
+        Some(0) => print("zero"),
+        Some(n) => print("value {n}"),
+        None => print("nothing"),
+    }
+}
+
+struct Node { value: Int, next: Option<Node> }
+
+impl Node {
+    fn total(self) -> Int {
+        match self.next {
+            Some(n) => { return self.value + n.total(); }
+            None => { return self.value; }
+        }
+    }
+}
+
+show(first_even([1, 3, 4]));
+show(first_even([1, 3]));
+show(Some(0));
+print(first_even([2]));
+print(first_even([]));
+print(Some("a"));
+print(double_first_even([5, 6]));
+print(double_first_even([5]));
+
+let none: Option<Int> = None;
+print(is_some(none));
+print(is_none(none));
+print(is_some(Some(1)));
+print(unwrap_or(none, 7));
+print(unwrap_or(Some(1), 7));
+print(unwrap(Some("ok")));
+
+let list = Node { value: 1, next: Some(Node { value: 2, next: None }) };
+print(list.total());
+print(list);
+
+let both = [Some(1), None, Option::Some(3), Option::None];
+print(both);
+print(both[1] == None);
+print(both[0] == Some(1));
+
+let label = match first_even([9, 8]) {
+    Some(n) => "even: " + "{n}",
+    None => "none",
+};
+print(label);
+
+let nested: Option<Option<Int>> = Some(None);
+match nested {
+    Some(Some(_)) => print("a number"),
+    Some(None) => print("an empty option"),
+    None => print("nothing at all"),
+}

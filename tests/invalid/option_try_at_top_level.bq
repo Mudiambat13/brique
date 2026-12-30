@@ -1,0 +1,2 @@
+// error: `?` can only be used inside a function
+let x = Some(1)?;

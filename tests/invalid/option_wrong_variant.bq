@@ -1,0 +1,2 @@
+// error: `Option` has no variant `Nothing`
+let x: Option<Int> = Option::Nothing;

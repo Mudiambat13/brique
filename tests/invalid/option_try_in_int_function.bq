@@ -1,0 +1,4 @@
+// error: needs a function that returns an `Option`
+fn f() -> Int {
+    return Some(1)?;
+}

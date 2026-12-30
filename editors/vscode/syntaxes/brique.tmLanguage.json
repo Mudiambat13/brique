@@ -52,11 +52,11 @@
     },
     "types": {
       "name": "support.type.brique",
-      "match": "\\b(Int|Float|Bool|String|Unit|List|Map|Set|Task|Result)\\b"
+      "match": "\\b(Int|Float|Bool|String|Unit|List|Map|Set|Task|Result|Option)\\b"
     },
     "builtins": {
       "name": "support.function.builtin.brique",
-      "match": "\\b(print|assert|to_float|to_int|len|push|contains|keys|values|insert|remove|Ok|Err|is_ok|is_err|unwrap|unwrap_or)(?=\\s*\\()"
+      "match": "\\b(print|assert|to_float|to_int|len|push|contains|keys|values|insert|remove|Ok|Err|Some|is_some|is_none|is_ok|is_err|unwrap|unwrap_or)(?=\\s*\\()"
     },
     "functions": {
       "patterns": [

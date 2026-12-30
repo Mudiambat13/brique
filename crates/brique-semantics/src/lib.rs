@@ -27,6 +27,10 @@ const BUILTINS: &[&str] = &[
     "print", "to_float", "to_int", "len", "push", "contains", "keys", "values", "insert", "remove",
 ];
 
+/// Table index of the built-in `Option`, and how many built-in enums there are.
+const OPTION_ENUM: u32 = 1;
+const BUILTIN_ENUMS: u32 = 2;
+
 /// Most members a tuple may have; tuple members live on the VM operand stack.
 const MAX_TUPLE: usize = 255;
 
@@ -93,11 +97,18 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
             local_count,
             globals,
             functions,
-            // `Result` is always enum 0; user enums follow it.
-            enums: std::iter::once(hir::EnumDef {
-                name: "Result".to_string(),
-                variants: vec![("Ok".to_string(), 1), ("Err".to_string(), 1)],
-            })
+            // `Result` is always enum 0 and `Option` enum 1; user enums follow.
+            enums: [
+                hir::EnumDef {
+                    name: "Result".to_string(),
+                    variants: vec![("Ok".to_string(), 1), ("Err".to_string(), 1)],
+                },
+                hir::EnumDef {
+                    name: "Option".to_string(),
+                    variants: vec![("Some".to_string(), 1), ("None".to_string(), 0)],
+                },
+            ]
+            .into_iter()
             .chain(c.enum_list.iter().map(|n| {
                 hir::EnumDef {
                     name: short_name(n).to_string(),
@@ -393,6 +404,7 @@ fn wildcard_is_useful(
             .get(n)
             .map(|i| i.variants.iter().map(|(_, p)| p.clone()).collect()),
         Type::Result(ok, err) => Some(vec![vec![(**ok).clone()], vec![(**err).clone()]]),
+        Type::Option(some) => Some(vec![vec![(**some).clone()], vec![]]),
         _ => None,
     };
     let ctor_id = |p: &CPat| -> Option<usize> {
@@ -471,7 +483,7 @@ impl Checker {
     fn register_type_name(&mut self, kind: &str, name: &ast::Ident) -> bool {
         let short = name.name.rsplit("::").next().unwrap_or(&name.name);
         let reserved = Type::from_name(short).is_some()
-            || matches!(short, "List" | "Result")
+            || matches!(short, "List" | "Result" | "Option")
             || Type::is_planned(short);
         if reserved {
             self.error(Diagnostic::error(
@@ -525,7 +537,8 @@ impl Checker {
                 self.enums.insert(
                     d.name.name.clone(),
                     EnumInfo {
-                        index: self.enum_list.len() as u32 + 1, // after `Result`
+                        // after the built-in `Result` and `Option`
+                        index: self.enum_list.len() as u32 + BUILTIN_ENUMS,
                         variants: Vec::new(),
                         ok: false,
                     },
@@ -688,6 +701,8 @@ impl Checker {
                 Type::Tuple(ts) => ts.iter().all(|t| has_values(t, done)),
                 Type::Struct(n) | Type::Enum(n) => done.contains(n),
                 Type::Result(ok, err) => has_values(ok, done) || has_values(err, done),
+                // `None` needs nothing
+                Type::Option(_) => true,
                 _ => true,
             }
         }
@@ -1533,7 +1548,19 @@ impl Checker {
         match &p.kind {
             P::Wild => Some(CPat::Wild),
             P::Bind(name) => {
-                if matches!(ty, Type::Result(..)) && matches!(name.as_str(), "Ok" | "Err") {
+                // `None` is the variant of `Option` without a value, not a name.
+                if name == "None" {
+                    if !matches!(ty, Type::Option(_)) {
+                        return mismatch(self, "`None`, a variant of `Option`");
+                    }
+                    return Some(CPat::Variant {
+                        variant: 1,
+                        args: Vec::new(),
+                    });
+                }
+                if matches!(ty, Type::Result(..)) && matches!(name.as_str(), "Ok" | "Err")
+                    || matches!(ty, Type::Option(_)) && name == "Some"
+                {
                     self.error(Diagnostic::error(
                         format!("`{name}` needs parentheses here: write `{name}(x)`"),
                         p.span,
@@ -1595,6 +1622,9 @@ impl Checker {
             P::Struct(sp) => self.check_struct_pattern(sp, ty, p.span, binds),
             P::Variant { path, args } if path.enum_name.name == "Result" => {
                 self.check_result_pattern(&path.variant, args, ty, p.span, binds)
+            }
+            P::Variant { path, args } if path.enum_name.name == "Option" => {
+                self.check_option_pattern(&path.variant, args, ty, p.span, binds)
             }
             P::Variant { path, args } => {
                 let (ename, vname) = (&path.enum_name, &path.variant);
@@ -1722,6 +1752,7 @@ impl Checker {
                     Type::Result(ok, err) => {
                         vec![(**if *variant == 0 { ok } else { err }).clone()]
                     }
+                    Type::Option(some) if *variant == 0 => vec![(**some).clone()],
                     _ => Vec::new(),
                 };
                 for (i, (sp, t)) in args.iter().zip(&payload).enumerate() {
@@ -1795,6 +1826,133 @@ impl Checker {
         })
     }
 
+    fn check_option_pattern(
+        &mut self,
+        vname: &ast::Ident,
+        args: &[ast::Pattern],
+        ty: &Type,
+        span: Span,
+        binds: &mut Vec<(String, u32, Type, Span)>,
+    ) -> Option<CPat> {
+        let Type::Option(some) = ty else {
+            self.error(Diagnostic::error(
+                format!(
+                    "mismatched types: this pattern is a variant of `Option`, but the matched value has type `{ty}`"
+                ),
+                span,
+            ));
+            return None;
+        };
+        let (variant, payload) = match vname.name.as_str() {
+            "Some" => (0, Some(some)),
+            "None" => (1, None),
+            other => {
+                self.error(Diagnostic::error(
+                    format!("`Option` has no variant `{other}`; it has `Some` and `None`"),
+                    vname.span,
+                ));
+                return None;
+            }
+        };
+        if args.len() != usize::from(payload.is_some()) {
+            self.error(Diagnostic::error(
+                format!(
+                    "`{}` carries {} value{}, but the pattern has {}",
+                    vname.name,
+                    usize::from(payload.is_some()),
+                    if payload.is_some() { "" } else { "s" },
+                    args.len()
+                ),
+                span,
+            ));
+            return None;
+        }
+        let mut subs = Vec::new();
+        if let (Some(payload), [arg]) = (payload, args) {
+            subs.push(self.check_pattern(arg, payload, binds)?);
+        }
+        Some(CPat::Variant {
+            variant,
+            args: subs,
+        })
+    }
+
+    /// `Some(x)`: the argument gives the whole type.
+    fn option_some(
+        &mut self,
+        args: &[ast::Expr],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let want = match expected {
+            Some(Type::Option(t)) => Some(&**t),
+            _ => None,
+        };
+        let [arg] = args else {
+            for a in args {
+                self.expr(a);
+            }
+            self.error(Diagnostic::error(
+                format!(
+                    "`Some` takes 1 value, but {} {} supplied",
+                    args.len(),
+                    if args.len() == 1 { "was" } else { "were" }
+                ),
+                span,
+            ));
+            return None;
+        };
+        let value = self.expr_with(arg, want)?;
+        if let Some(want) = want.filter(|w| **w != value.ty) {
+            self.error(Diagnostic::error(
+                format!("mismatched types: expected `{want}`, found `{}`", value.ty),
+                value.span,
+            ));
+            return None;
+        }
+        if !value.ty.is_value() {
+            self.error(Diagnostic::error(
+                "an `Option` cannot hold a value of type `Unit`",
+                value.span,
+            ));
+            return None;
+        }
+        Some(hir::Expr {
+            ty: Type::Option(Box::new(value.ty.clone())),
+            kind: hir::ExprKind::EnumNew {
+                def: OPTION_ENUM,
+                variant: 0,
+                fields: vec![value],
+            },
+            span,
+        })
+    }
+
+    /// `None`: its type comes from the context.
+    fn option_none(&mut self, expected: Option<&Type>, span: Span) -> Option<hir::Expr> {
+        let Some(ty @ Type::Option(_)) = expected else {
+            let message = match expected {
+                Some(other) => format!("mismatched types: expected `{other}`, found an `Option`"),
+                None => "cannot infer the type of this `None`".to_string(),
+            };
+            self.error(
+                Diagnostic::error(message, span).with_note(
+                    "the type comes from the context, e.g. `let x: Option<Int> = None;`",
+                ),
+            );
+            return None;
+        };
+        Some(hir::Expr {
+            kind: hir::ExprKind::EnumNew {
+                def: OPTION_ENUM,
+                variant: 1,
+                fields: Vec::new(),
+            },
+            ty: ty.clone(),
+            span,
+        })
+    }
+
     /// `Ok(x)` / `Err(e)`. The argument determines only one of the two type
     /// parameters, so the whole type comes from the context.
     fn result_new(
@@ -1864,7 +2022,7 @@ impl Checker {
         })
     }
 
-    /// `is_ok`, `is_err`, `unwrap` and `unwrap_or`.
+    /// `is_ok`, `is_err`, `is_some`, `is_none`, `unwrap` and `unwrap_or`.
     fn result_lib(
         &mut self,
         name: &str,
@@ -1872,7 +2030,7 @@ impl Checker {
         span: Span,
     ) -> Option<Option<hir::Expr>> {
         let arity = match name {
-            "is_ok" | "is_err" | "unwrap" => 1,
+            "is_ok" | "is_err" | "is_some" | "is_none" | "unwrap" => 1,
             "unwrap_or" => 2,
             _ => return None,
         };
@@ -1893,21 +2051,27 @@ impl Checker {
         };
         let fallback = (arity == 2).then(|| args.pop()).flatten();
         let value = args.pop()?;
-        let Type::Result(ok, _) = value.ty.clone() else {
-            self.error(Diagnostic::error(
-                format!(
-                    "mismatched types: `{name}` expects a `Result`, found `{}`",
-                    value.ty
-                ),
-                value.span,
-            ));
-            return Some(None);
+        let ok = match (name, value.ty.clone()) {
+            ("is_ok" | "is_err" | "unwrap" | "unwrap_or", Type::Result(ok, _)) => ok,
+            ("is_some" | "is_none" | "unwrap" | "unwrap_or", Type::Option(some)) => some,
+            (_, other) => {
+                let wants = match name {
+                    "is_ok" | "is_err" => "a `Result`",
+                    "is_some" | "is_none" => "an `Option`",
+                    _ => "a `Result` or an `Option`",
+                };
+                self.error(Diagnostic::error(
+                    format!("mismatched types: `{name}` expects {wants}, found `{other}`"),
+                    value.span,
+                ));
+                return Some(None);
+            }
         };
         let (kind, ty) = match (name, fallback) {
-            ("is_ok" | "is_err", _) => (
+            ("is_ok" | "is_err" | "is_some" | "is_none", _) => (
                 hir::ExprKind::IsVariant {
                     base: Box::new(value),
-                    variant: u32::from(name == "is_err"),
+                    variant: u32::from(matches!(name, "is_err" | "is_none")),
                 },
                 Type::Bool,
             ),
@@ -1989,12 +2153,16 @@ impl Checker {
     /// `result?` inside a function returning a `Result` with the same error.
     fn try_expr(&mut self, inner: &ast::Expr, span: Span) -> Option<hir::Expr> {
         let inner = self.expr(inner)?;
-        let Type::Result(ok, err) = inner.ty.clone() else {
-            self.error(Diagnostic::error(
-                format!("`?` expects a `Result`, found `{}`", inner.ty),
-                span,
-            ));
-            return None;
+        let (ok, err) = match inner.ty.clone() {
+            Type::Result(ok, err) => (ok, err),
+            Type::Option(some) => return self.try_option(inner, *some, span),
+            other => {
+                self.error(Diagnostic::error(
+                    format!("`?` expects a `Result` or an `Option`, found `{other}`"),
+                    span,
+                ));
+                return None;
+            }
         };
         let problem = match &self.ret {
             None => Diagnostic::error("`?` can only be used inside a function", span)
@@ -2022,6 +2190,35 @@ impl Checker {
             Some(Some(t)) => Diagnostic::error(
                 format!(
                     "`?` needs a function that returns a `Result`, but `{}` returns `{t}`",
+                    self.fn_name
+                ),
+                span,
+            ),
+        };
+        self.error(problem);
+        None
+    }
+
+    /// `option?` inside a function returning an `Option`: `None` leaves it.
+    fn try_option(&mut self, inner: hir::Expr, some: Type, span: Span) -> Option<hir::Expr> {
+        let problem = match &self.ret {
+            None => Diagnostic::error("`?` can only be used inside a function", span)
+                .with_note("top-level code cannot return; use `match` or `unwrap` here"),
+            Some(None) => return None, // bad signature, already reported
+            Some(Some(Type::Option(_))) => {
+                let slot = self.hidden_slot();
+                return Some(hir::Expr {
+                    kind: hir::ExprKind::Try {
+                        inner: Box::new(inner),
+                        slot,
+                    },
+                    ty: some,
+                    span,
+                });
+            }
+            Some(Some(t)) => Diagnostic::error(
+                format!(
+                    "`?` on an `Option` needs a function that returns an `Option`, but `{}` returns `{t}`",
                     self.fn_name
                 ),
                 span,
@@ -2746,6 +2943,30 @@ impl Checker {
             let err = self.resolve_type(&t.args[1]);
             return Some(Type::Result(Box::new(ok?), Box::new(err?)));
         }
+        if t.name == "Option" {
+            if t.args.len() != 1 {
+                self.error(
+                    Diagnostic::error(
+                        format!(
+                            "`Option` takes exactly 1 type argument, but {} were supplied",
+                            t.args.len()
+                        ),
+                        t.span,
+                    )
+                    .with_note("write it as `Option<Int>`, `Option<String>`, ..."),
+                );
+                return None;
+            }
+            let inner = self.resolve_type(&t.args[0])?;
+            if !inner.is_value() {
+                self.error(Diagnostic::error(
+                    "an `Option` cannot hold a value of type `Unit`",
+                    t.args[0].span,
+                ));
+                return None;
+            }
+            return Some(Type::Option(Box::new(inner)));
+        }
         if t.name == "Map" || t.name == "Set" {
             return self.resolve_collection_type(t);
         }
@@ -2788,7 +3009,7 @@ impl Checker {
             ));
         } else {
             d = d.with_note(
-                "available types: Int, Float, Bool, String, Unit, List<T>, Map<K, V>, Set<T>, Result<T, E>, (T1, T2) and declared structs and enums",
+                "available types: Int, Float, Bool, String, Unit, List<T>, Map<K, V>, Set<T>, Result<T, E>, Option<T>, (T1, T2) and declared structs and enums",
             );
         }
         self.error(d);
@@ -4207,6 +4428,7 @@ impl Checker {
             AE::Str(s) => (hir::ExprKind::Str(s.clone()), Type::String),
             AE::Interp(parts) => return self.interpolation(parts, span),
             AE::Ident(name) => match self.lookup(name) {
+                None if name == "None" => return self.option_none(expected, span),
                 Some(Var {
                     value: Some(value),
                     ty,
@@ -4324,95 +4546,12 @@ impl Checker {
                 let ty = Type::Tuple(elems.iter().map(|x| x.ty.clone()).collect());
                 (hir::ExprKind::Tuple(elems), ty)
             }
-            AE::Variant { path, args, .. } if path.enum_name.name == "Result" => {
-                let name = path.variant.name.as_str();
-                if !matches!(name, "Ok" | "Err") {
-                    self.error(Diagnostic::error(
-                        format!("`Result` has no variant `{name}`; it has `Ok` and `Err`"),
-                        path.variant.span,
-                    ));
-                    return None;
-                }
-                return self.result_new(name, args, expected, span);
-            }
             AE::Try(inner) => return self.try_expr(inner, span),
             AE::MethodCall { base, method, args } => {
                 return self.method_call(base, method, args, span)
             }
             AE::Variant { path, args, parens } => {
-                if let Some(call) = self.associated_call(path, args, *parens, span) {
-                    return call;
-                }
-                let (ename, vname) = (&path.enum_name, &path.variant);
-                let ekey = self.resolve_item(&ename.name, ename.span);
-                let Some(info) = self.enums.get(&ekey) else {
-                    for a in args {
-                        self.expr(a);
-                    }
-                    self.error(
-                        Diagnostic::error(format!("unknown enum `{}`", ename.name), ename.span)
-                            .with_note("enums are declared with `enum Name { Variant, ... }`"),
-                    );
-                    return None;
-                };
-                let (def, ok) = (info.index, info.ok);
-                let Some(vi) = info.variants.iter().position(|(n, _)| *n == vname.name) else {
-                    for a in args {
-                        self.expr(a);
-                    }
-                    if ok {
-                        self.error(Diagnostic::error(
-                            format!("enum `{}` has no variant `{}`", ename.name, vname.name),
-                            vname.span,
-                        ));
-                    }
-                    return None;
-                };
-                let payload: Vec<Type> = info.variants[vi].1.clone();
-                if args.len() != payload.len() {
-                    for a in args {
-                        self.expr(a);
-                    }
-                    self.error(Diagnostic::error(
-                        format!(
-                            "variant `{}::{}` takes {} value{}, but {} {} supplied",
-                            ename.name,
-                            vname.name,
-                            payload.len(),
-                            if payload.len() == 1 { "" } else { "s" },
-                            args.len(),
-                            if args.len() == 1 { "was" } else { "were" }
-                        ),
-                        span,
-                    ));
-                    return None;
-                }
-                let mut good = true;
-                let mut fields = Vec::with_capacity(args.len());
-                for (a, want) in args.iter().zip(&payload) {
-                    match self.expr_with(a, Some(want)) {
-                        Some(v) if v.ty == *want => fields.push(v),
-                        Some(v) => {
-                            good = false;
-                            self.error(Diagnostic::error(
-                                format!("mismatched types: expected `{want}`, found `{}`", v.ty),
-                                v.span,
-                            ));
-                        }
-                        None => good = false,
-                    }
-                }
-                if !good {
-                    return None;
-                }
-                (
-                    hir::ExprKind::EnumNew {
-                        def,
-                        variant: vi as u32,
-                        fields,
-                    },
-                    Type::Enum(ekey),
-                )
+                return self.variant_value(path, args, *parens, expected, span)
             }
             AE::StructLit { name, fields } => {
                 let skey = self.resolve_item(&name.name, name.span);
@@ -4729,11 +4868,128 @@ impl Checker {
         Some(hir::Expr { kind, ty, span })
     }
 
+    /// `Enum::Variant`, `Type::function(..)` and the built-in variants. Kept
+    /// out of `expr_with`, which recurses once per nesting level, so that its
+    /// stack frame stays small.
+    #[inline(never)]
+    fn variant_value(
+        &mut self,
+        path: &ast::VariantPath,
+        args: &[ast::Expr],
+        parens: bool,
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let (ename, vname) = (&path.enum_name, &path.variant);
+        match (ename.name.as_str(), vname.name.as_str()) {
+            ("Result", name @ ("Ok" | "Err")) => {
+                return self.result_new(name, args, expected, span)
+            }
+            ("Result", name) => {
+                self.error(Diagnostic::error(
+                    format!("`Result` has no variant `{name}`; it has `Ok` and `Err`"),
+                    vname.span,
+                ));
+                return None;
+            }
+            ("Option", "Some") => return self.option_some(args, expected, span),
+            ("Option", "None") if !parens => return self.option_none(expected, span),
+            ("Option", "None") => {
+                self.error(Diagnostic::error(
+                    "`None` takes no value: write `None`",
+                    span,
+                ));
+                return None;
+            }
+            ("Option", name) => {
+                self.error(Diagnostic::error(
+                    format!("`Option` has no variant `{name}`; it has `Some` and `None`"),
+                    vname.span,
+                ));
+                return None;
+            }
+            _ => {}
+        }
+        if let Some(call) = self.associated_call(path, args, parens, span) {
+            return call;
+        }
+        let ekey = self.resolve_item(&ename.name, ename.span);
+        let Some(info) = self.enums.get(&ekey) else {
+            for a in args {
+                self.expr(a);
+            }
+            self.error(
+                Diagnostic::error(format!("unknown enum `{}`", ename.name), ename.span)
+                    .with_note("enums are declared with `enum Name { Variant, ... }`"),
+            );
+            return None;
+        };
+        let (def, ok) = (info.index, info.ok);
+        let Some(vi) = info.variants.iter().position(|(n, _)| *n == vname.name) else {
+            for a in args {
+                self.expr(a);
+            }
+            if ok {
+                self.error(Diagnostic::error(
+                    format!("enum `{}` has no variant `{}`", ename.name, vname.name),
+                    vname.span,
+                ));
+            }
+            return None;
+        };
+        let payload: Vec<Type> = info.variants[vi].1.clone();
+        if args.len() != payload.len() {
+            for a in args {
+                self.expr(a);
+            }
+            self.error(Diagnostic::error(
+                format!(
+                    "variant `{}::{}` takes {} value{}, but {} {} supplied",
+                    ename.name,
+                    vname.name,
+                    payload.len(),
+                    if payload.len() == 1 { "" } else { "s" },
+                    args.len(),
+                    if args.len() == 1 { "was" } else { "were" }
+                ),
+                span,
+            ));
+            return None;
+        }
+        let mut good = true;
+        let mut fields = Vec::with_capacity(args.len());
+        for (a, want) in args.iter().zip(&payload) {
+            match self.expr_with(a, Some(want)) {
+                Some(v) if v.ty == *want => fields.push(v),
+                Some(v) => {
+                    good = false;
+                    self.error(Diagnostic::error(
+                        format!("mismatched types: expected `{want}`, found `{}`", v.ty),
+                        v.span,
+                    ));
+                }
+                None => good = false,
+            }
+        }
+        if !good {
+            return None;
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::EnumNew {
+                def,
+                variant: vi as u32,
+                fields,
+            },
+            ty: Type::Enum(ekey),
+            span,
+        })
+    }
+
     /// Whether a value of type `ty` can hold a task handle.
     fn holds_task(&self, ty: &Type, seen: &mut HashSet<String>) -> bool {
         match ty {
             Type::Task(_) => true,
-            Type::List(t) | Type::Set(t) => self.holds_task(t, seen),
+            Type::List(t) | Type::Set(t) | Type::Option(t) => self.holds_task(t, seen),
             Type::Map(k, v) | Type::Result(k, v) => {
                 self.holds_task(k, seen) || self.holds_task(v, seen)
             }
@@ -5171,13 +5427,23 @@ impl Checker {
         if sig.is_none() && matches!(callee.name.as_str(), "Ok" | "Err") {
             return self.result_new(&callee.name, args, expected_ty, span);
         }
+        if sig.is_none() && callee.name == "Some" {
+            return self.option_some(args, expected_ty, span);
+        }
+        if sig.is_none() && callee.name == "None" {
+            self.error(Diagnostic::error(
+                "`None` takes no value: write `None`",
+                span,
+            ));
+            return None;
+        }
         let mut checked: Vec<Option<hir::Expr>> = Vec::with_capacity(args.len());
         let join_list = Type::List(Box::new(Type::String));
         for (i, a) in args.iter().enumerate() {
             // The fallback of `unwrap_or` has the `Ok` type of the first argument.
             let fallback_ty = match checked.first() {
                 Some(Some(hir::Expr {
-                    ty: Type::Result(ok, _),
+                    ty: Type::Result(ok, _) | Type::Option(ok),
                     ..
                 })) if sig.is_none() && i == 1 && callee.name == "unwrap_or" => {
                     Some((**ok).clone())
@@ -5417,7 +5683,9 @@ fn type_depth(
     visiting: &mut HashSet<String>,
 ) -> Option<usize> {
     match ty {
-        Type::List(t) | Type::Set(t) => Some(type_depth(t, env, memo, visiting)? + 1),
+        Type::List(t) | Type::Set(t) | Type::Option(t) => {
+            Some(type_depth(t, env, memo, visiting)? + 1)
+        }
         Type::Map(k, v) | Type::Result(k, v) => {
             let (a, b) = (
                 type_depth(k, env, memo, visiting)?,
@@ -5979,7 +6247,8 @@ mod tests {
         assert!(errors("let x: List = [1];")[0].contains("exactly 1 type argument"));
         assert!(errors("let x: Int<Int> = 1;")[0].contains("takes no type arguments"));
         assert!(errors("let x: List<Unit> = [];")[0].contains("`Unit`"));
-        assert!(errors("let x: Option<Int> = 1;")[0].contains("unknown type `Option`"));
+        assert!(errors("let x: Option<Int> = 1;")[0].contains("expected `Option<Int>`"));
+        assert!(errors("let x: Maybe<Int> = 1;")[0].contains("unknown type `Maybe`"));
         assert!(!errors("let x = push(y, 1);").is_empty());
     }
 

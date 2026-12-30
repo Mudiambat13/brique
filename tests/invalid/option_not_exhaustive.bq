@@ -1,0 +1,4 @@
+// error: non-exhaustive
+match Some(1) {
+    Some(n) => print(n),
+}

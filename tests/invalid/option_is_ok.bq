@@ -1,0 +1,2 @@
+// error: `is_ok` expects a `Result`, found `Option<Int>`
+print(is_ok(Some(1)));

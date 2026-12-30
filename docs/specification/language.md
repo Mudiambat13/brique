@@ -22,6 +22,7 @@ UTF-8. A leading byte-order mark is ignored. Line endings may be `\n` or
 | `Map<K, V>` | ordered map from keys `K` to values `V` (`V` is any type except `Unit`) |
 | `Set<T>` | ordered set of elements `T` |
 | `Result<T, E>` | `Ok(T)` or `Err(E)`; see [Results](#results) |
+| `Option<T>` | `Some(T)` or `None`; see [Options](#options) |
 | `Name` | a struct declared with `struct Name { ... }` or an enum declared with `enum Name { ... }` |
 
 There are **no implicit conversions**. `Int` and `String` never mix; `1 + "a"`
@@ -114,6 +115,51 @@ match quarter(6) {
 A user function with one of these names (or `Ok`, `Err`) takes precedence;
 `Result::Ok` always constructs. `Result` cannot be used as the name of a struct
 or enum. The native backend does not support results.
+
+### Options
+
+`Option<T>` is a built-in type for a value that may be missing: it holds either
+`Some(value)` with a `T`, or `None`. `T` is any type except `Unit`.
+
+```bq
+fn first_even(xs: List<Int>) -> Option<Int> {
+    for x in xs {
+        if x % 2 == 0 {
+            return Some(x);
+        }
+    }
+    return None;
+}
+
+match first_even([1, 3, 4]) {
+    Some(n) => print(n),        // 4
+    None => print("none"),
+}
+```
+
+* **Constructing.** `Some(x)` takes its type from `x`. `None` needs the context
+  to give the type, like `[]`: a `let` annotation, a parameter, a return type, a
+  field, the other side of `==`. `let x = None;` is an error. `Option::Some(x)`
+  and `Option::None` also work.
+* **Matching.** `Some(p)` and `None`; `match` must cover both. In a pattern,
+  `None` is always the variant, never a new name.
+* **`?`.** `o?` is the value inside `Some`; on `None` the enclosing function
+  returns `None`. The function must return an `Option` (of any type). `?` does
+  not convert between `Option` and `Result`.
+* `==` / `!=` compare structurally; `print` shows `Some(3)` and `None`.
+* There is no null: a `T` always holds a value, and only an `Option<T>` can be
+  empty. A struct may refer to itself through `Option`, as in
+  `struct Node { value: Int, next: Option<Node> }`.
+
+| Function | Type | Notes |
+|---|---|---|
+| `is_some(o)`, `is_none(o)` | Option<T> → Bool | |
+| `unwrap(o)` | Option<T> → T | on `None`, stops the program with a run-time error |
+| `unwrap_or(o, other)` | Option<T>, T → T | `other` is evaluated in both cases, like any argument |
+
+A user function with one of these names (or `Some`) takes precedence;
+`Option::Some` always constructs. `Option` cannot be used as the name of a
+struct or enum. The native backend does not support options.
 
 ### List library
 

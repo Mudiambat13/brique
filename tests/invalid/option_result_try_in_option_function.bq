@@ -1,0 +1,4 @@
+// error: needs a function that returns a `Result`
+fn f(r: Result<Int, String>) -> Option<Int> {
+    return Some(r?);
+}

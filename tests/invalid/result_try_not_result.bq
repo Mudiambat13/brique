@@ -1,4 +1,4 @@
-// error: `?` expects a `Result`, found `Int`
+// error: `?` expects a `Result` or an `Option`, found `Int`
 fn f() -> Result<Int, String> {
     let n = 1;
     return Ok(n?);

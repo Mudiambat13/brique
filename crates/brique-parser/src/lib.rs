@@ -1819,8 +1819,9 @@ impl Parser {
                         span,
                     );
                 }
-                // `Ok(..)` and `Err(..)` are the variants of `Result`.
-                if (name == "Ok" || name == "Err") && self.at(&TokenKind::LParen) {
+                // `Ok(..)` and `Err(..)` are the variants of `Result`, `Some(..)`
+                // the one of `Option` that carries a value.
+                if matches!(name.as_str(), "Ok" | "Err" | "Some") && self.at(&TokenKind::LParen) {
                     self.advance();
                     let mut args = Vec::new();
                     while !self.at(&TokenKind::RParen) {
@@ -1838,7 +1839,11 @@ impl Parser {
                         PatKind::Variant {
                             path: Box::new(VariantPath {
                                 enum_name: Ident {
-                                    name: "Result".to_string(),
+                                    name: if name == "Some" {
+                                        "Option".to_string()
+                                    } else {
+                                        "Result".to_string()
+                                    },
                                     span: tok.span,
                                 },
                                 variant: Ident {

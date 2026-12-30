@@ -1,0 +1,2 @@
+// error: cannot hold a value of type `Unit`
+let x: Option<Unit> = None;

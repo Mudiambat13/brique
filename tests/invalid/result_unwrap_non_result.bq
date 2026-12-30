@@ -1,2 +1,2 @@
-// error: `unwrap` expects a `Result`, found `Int`
+// error: `unwrap` expects a `Result` or an `Option`, found `Int`
 print(unwrap(1));

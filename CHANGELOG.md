@@ -10,6 +10,9 @@ The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
+- `Option<T>` with `Some(..)` / `None`, `match` patterns, the `?` operator and
+  `is_some`, `is_none`, `unwrap`, `unwrap_or`. **Breaking:** `Option` can no
+  longer be the name of a struct or enum.
 - Methods and associated functions: `impl Type { fn area(self) .. }`, called
   with `value.area()` and `Type::new(..)`. `impl` is no longer a reserved word.
 - `const NAME [: Type] = expr;`, at the top level (with `pub`) or in a block:

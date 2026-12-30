@@ -1,0 +1,5 @@
+// error: this pattern is a variant of `Option`
+match 1 {
+    Some(n) => print(n),
+    _ => print("no"),
+}

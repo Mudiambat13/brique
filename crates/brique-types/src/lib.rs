@@ -30,6 +30,8 @@ pub enum Type {
     Task(Box<Type>),
     /// `Result<T, E>`: the built-in enum `Ok(T) | Err(E)`.
     Result(Box<Type>, Box<Type>),
+    /// `Option<T>`: the built-in enum `Some(T) | None`.
+    Option(Box<Type>),
 }
 
 impl Type {
@@ -63,7 +65,6 @@ impl Type {
                 | "Char"
                 | "Byte"
                 | "Array"
-                | "Option"
         )
     }
 }
@@ -95,6 +96,7 @@ impl fmt::Display for Type {
             Type::Set(t) => write!(f, "Set<{t}>"),
             Type::Task(t) => write!(f, "Task<{t}>"),
             Type::Result(t, e) => write!(f, "Result<{t}, {e}>"),
+            Type::Option(t) => write!(f, "Option<{t}>"),
             Type::Tuple(ts) => {
                 f.write_str("(")?;
                 for (i, t) in ts.iter().enumerate() {

@@ -1,0 +1,21 @@
+value 4
+nothing
+zero
+Some(2)
+None
+Some("a")
+Some(12)
+None
+false
+true
+true
+7
+1
+ok
+3
+Node { value: 1, next: Some(Node { value: 2, next: None }) }
+[Some(1), None, Some(3), None]
+true
+true
+even: 8
+an empty option

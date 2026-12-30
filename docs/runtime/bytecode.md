@@ -73,7 +73,7 @@ remaining input are rejected.
 | FIELD_SET | 89 | u32 slot, u8 k | v → (sets field `k` of the struct in that local, in place) |
 | MAKE_VARIANT | 8A | u32 enum, u8 variant, u8 n | v₁ … vₙ → enum value (`n` = payload size of that variant) |
 | IS_VARIANT | 8B | u8 variant | enum → Bool |
-| UNWRAP | 8C | | result → value of `Ok`; on `Err` raises the run-time error `Unwrap` |
+| UNWRAP | 8C | | result or option → value of `Ok` / `Some`; on `Err` / `None` raises the run-time error `Unwrap` |
 | HALT | FF | | |
 | INC_LOCAL | A0 | u32 slot, i32 delta | (adds `delta` to an Int local, checked) |
 | ADD_IMM / SUB_IMM / MUL_IMM | A1 / A2 / A3 | i64 | int → int |
@@ -108,8 +108,9 @@ between the struct table and the function table. Payload values are read with
 has no instructions of its own: the checker lowers it to `IS_VARIANT`, `EQ` and
 jumps.
 
-The built-in `Result` is an ordinary enum that the compiler always puts at index
-0 (`Ok` is variant 0, `Err` is variant 1); user enums follow. The verifier
+The built-in `Result` and `Option` are ordinary enums that the compiler always
+puts at indexes 0 (`Ok` is variant 0, `Err` is variant 1) and 1 (`Some` is
+variant 0, `None` is variant 1); user enums follow. The verifier
 rejects a module that uses a `Result`-returning `IO` or `STR` function unless
 enum 0 has that shape. `?` also has no instruction of its own: the result is kept in a
 hidden local, and on `Err` the function pops whatever the unfinished expression

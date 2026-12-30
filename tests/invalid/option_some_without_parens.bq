@@ -1,0 +1,5 @@
+// error: `Some` needs parentheses here
+match Some(1) {
+    Some => print("yes"),
+    None => print("no"),
+}

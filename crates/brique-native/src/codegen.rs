@@ -729,8 +729,8 @@ impl Gen<'_, '_> {
             ExprKind::IoCall { .. } => return unsupported("input/output functions", line),
             ExprKind::MathCall { .. } => return unsupported("math library functions", line),
             ExprKind::StructNew { .. } => return unsupported("structs", line),
-            ExprKind::EnumNew { def: 0, .. } | ExprKind::Unwrap(_) | ExprKind::Try { .. } => {
-                return unsupported("`Result` values", line)
+            ExprKind::EnumNew { def: 0 | 1, .. } | ExprKind::Unwrap(_) | ExprKind::Try { .. } => {
+                return unsupported("`Result` and `Option` values", line)
             }
             ExprKind::EnumNew { .. } | ExprKind::IsVariant { .. } => {
                 return unsupported("enums", line)

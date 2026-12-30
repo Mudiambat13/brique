@@ -38,7 +38,7 @@ bare_arm       = statement_without_semicolon , "," ;  (* the last "," may be omi
 pattern        = "_" | identifier | [ "-" ] integer | "true" | "false" | string
                | "(" , pattern , "," , pattern , { "," , pattern } , [ "," ] , ")"
                | identifier , "::" , identifier , [ "(" , [ pattern , { "," , pattern } ] , ")" ]
-               | ( "Ok" | "Err" ) , "(" , [ pattern ] , ")"
+               | ( "Ok" | "Err" | "Some" ) , "(" , [ pattern ] , ")"
                | "(" , pattern , ")" ;
 import_decl   = "import" , identifier , { ( "::" | "." ) , identifier } , ";" ;   (* at most 8 segments *)
 visibility    = [ "pub" ] ;   (* before const, fn, struct, enum *)
@@ -54,7 +54,7 @@ block          = "{" , { statement } , "}" ;
 
 type           = identifier , [ "<" , type , { "," , type } , ">" ]   (* List<T> *)
                | "(" , type , { "," , type } , ")" ;                    (* tuple, 2+ *)
-                                         (* names: Int Float Float64 Bool String Unit List Map Set Task Result *)
+                                         (* names: Int Float Float64 Bool String Unit List Map Set Task Result Option *)
 
 expression     = binary ;                (* precedence table below *)
 binary         = unary , { binary_op , unary } ;

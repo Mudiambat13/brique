@@ -34,6 +34,9 @@ warnings. Only what is listed below exists; the rest of the
   `pow`, `floor`, …) and I/O (`read_line`, `read_file`, `write_file`, …)
 * `Result<T, E>` with `Ok`, `Err`, `match` and `?`: I/O failures and invalid
   number input are values the program can handle
+* `Option<T>` with `Some`, `None`, `match` and `?`; there is no null
+* Structs and enums with methods (`impl`), and constants computed by the
+  compiler (`const`)
 * Cooperative tasks: `async fn`, `await`, `yield_now()` (one thread, no
   parallelism, no timers or channels)
 * Calls into C: `extern "lib" fn` with `Int`, `Int32`, `Float` and `Unit` only,
@@ -47,8 +50,7 @@ warnings. Only what is listed below exists; the rest of the
 * VM resource limits (instruction count, string size)
 
 Not yet implemented: traits, generics (beyond the built-in containers),
-`Option`, parallelism, the other numeric types, string interpolation, the
-package manager.
+parallelism, the other numeric types, the package manager.
 
 ## Projects
 
@@ -143,7 +145,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-CI runs these on Linux, Windows and macOS (`.github/workflows/ci.yml`).
+The CI workflow (`.github/workflows/ci.yml`) is set up to run these on Linux,
+Windows and macOS; so far they have only been run on Linux.
 
 ## Layout
 

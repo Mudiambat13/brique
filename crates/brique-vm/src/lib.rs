@@ -405,8 +405,9 @@ fn write_value<W: Write>(
             let variant = def
                 .and_then(|d| d.variants.get(ev.variant as usize))
                 .map_or("?", |v| v.name.as_str());
-            // `Result` is written the way it is usually typed: `Ok(..)`.
-            if name == "Result" {
+            // The built-in enums are written the way they are usually typed:
+            // `Ok(..)`, `Some(..)`, `None`.
+            if name == "Result" || name == "Option" {
                 write!(out, "{variant}")?;
                 if let [Value::Unit] = ev.fields.as_slice() {
                     return out.write_all(b"()");
@@ -1180,7 +1181,17 @@ impl Frame<'_> {
                         return Err(self.mismatch(at, "expected a Result operand"));
                     };
                     let Some(v) = e.fields.first() else {
-                        return Err(self.mismatch(at, "expected a Result operand"));
+                        // only `None` has a variant without a value
+                        let none = e.variant != 0
+                            && module
+                                .enums
+                                .get(e.def as usize)
+                                .is_some_and(|d| d.name == "Option");
+                        return Err(if none {
+                            self.fail(at, RuntimeErrorKind::Unwrap, "called `unwrap` on `None`")
+                        } else {
+                            self.mismatch(at, "expected a Result operand")
+                        });
                     };
                     if e.variant != 0 {
                         let defs = Defs {

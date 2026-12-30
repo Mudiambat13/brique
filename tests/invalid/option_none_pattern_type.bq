@@ -1,0 +1,5 @@
+// error: this pattern is `None`, a variant of `Option`
+match 1 {
+    None => print("no"),
+    _ => print("yes"),
+}

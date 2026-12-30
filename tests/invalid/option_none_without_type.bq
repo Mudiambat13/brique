@@ -1,0 +1,2 @@
+// error: cannot infer the type of this `None`
+let x = None;
