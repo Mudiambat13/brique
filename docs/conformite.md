@@ -1,6 +1,6 @@
 # Conformité au cahier des charges
 
-État au 29 décembre 2026. Référence :
+État au 30 décembre 2026. Référence :
 [cahier des charges](specification/cahier-des-charges.txt).
 
 ✅ fait · 🟡 partiel · ❌ absent · ⚠️ contredit le cahier
@@ -17,6 +17,17 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | 10 | variables globales | ✅ les fonctions du fichier principal les voient |
 | 13 | `edition` et `[dependencies]` dans `brique.toml` | ✅ accepté (`[dependencies]` doit rester vide) |
 | 17 | accès aux fichiers contrôlé | ✅ refusé sans `--allow-fs` |
+
+## Ajouté depuis le 29 décembre
+
+| Ajout | Exemple |
+|---|---|
+| Constantes | `const MAX = 10 * 2;` |
+| Méthodes et fonctions associées | `impl Point { fn norm(self) -> Int { .. } }` |
+| `Option` | `Some(1)`, `None`, `?`, `match` |
+
+Incompatibilité : `Option` ne peut plus nommer un type à vous, et `const` et
+`impl` ne sont plus des mots réservés mais des mots-clés actifs.
 
 ## Sections 3 à 5 : décisions, dépôt, architecture
 
@@ -40,7 +51,7 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 |---|---|---|
 | `let`, `var`, inférence, initialisation obligatoire | ✅ | |
 | Variables globales | 🟡 | lisibles depuis le fichier principal, pas depuis les modules ni avec `--native` |
-| `const` | ❌ | mot réservé |
+| `const` | ✅ | `Int`, `Float`, `Bool`, `String`, calculées à la compilation |
 | `Int`, `Float64`, `Bool`, `String`, `Unit` | ✅ | dépassement d'entier = erreur |
 | `UInt`, `Int8` à `Int64`, `UInt8` à `UInt64`, `Float32`, `Char`, `Byte` | ❌ | |
 | `List`, `Map`, `Set`, tuples | ✅ | |
@@ -49,11 +60,12 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | Fonctions, retours, récursion | ✅ | |
 | Fonctions génériques, fermetures, surcharge | ❌ | surcharge facultative, fermetures prévues plus tard |
 | Structures : construction et champs | ✅ | |
-| Méthodes | ❌ | |
-| `trait`, `impl` | ❌ | mots réservés |
+| Méthodes | ✅ | |
+| `impl` | ✅ | sur les structures et les enums |
+| `trait` | ❌ | mot réservé |
 | `match` exhaustif | ✅ | |
 | `Result`, `Ok`, `Err`, `?` | ✅ | |
-| `Option`, `Some`, `None` | ❌ | |
+| `Option`, `Some`, `None` | ✅ | |
 | Modules et visibilité `pub` | ✅ | les modules standard s'importent, mais leurs fonctions restent sans préfixe (`sqrt`, pas `math.sqrt`) |
 | `async`/`await` | 🟡 | tâches coopératives ; pas d'annulation explicite, les tâches inachevées sont abandonnées à la fin |
 
@@ -64,13 +76,14 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | EBNF, parseur de Pratt, reprise après erreur | ✅ | sans génériques ni traits |
 | Inférence, annotations, signatures, retours, portées, exhaustivité | ✅ | |
 | Aucune conversion implicite | ✅ | `1 + 2.0` est refusé |
-| Types génériques | 🟡 | conteneurs intégrés et `Result` seulement |
-| Contraintes génériques, constantes de compilation | ❌ | |
-| Sûreté face à `null` | 🟡 | pas de `null`, mais pas d'`Option` |
+| Types génériques | 🟡 | conteneurs intégrés, `Result` et `Option` seulement |
+| Contraintes génériques | ❌ | |
+| Constantes de compilation | ✅ | pas d’appels de fonctions dans une constante |
+| Sûreté face à `null` | ✅ | pas de `null` ; l'absence s'écrit `Option` |
 | `unsafe` isolé, commenté et testé | ✅ | deux crates |
 | Pile, cadres, appels, erreurs, lignes sources, limites | ✅ | |
 | Format : en-tête, version, constantes, fonctions | ✅ | |
-| Vérification avant exécution | ✅ | essai ponctuel : 6 000 `.bbc` altérés, aucun plantage |
+| Vérification avant exécution | ✅ | essai du 30 décembre : 12 000 `.bbc` altérés, aucun plantage |
 
 ## Section 11 : compilation native
 
@@ -94,7 +107,7 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 
 | Module | État | Manque |
 |---|---|---|
-| Core | 🟡 | `Option` |
+| Core | ✅ | les autres types numériques sont comptés au §6 |
 | Collections | 🟡 | itérateurs, `map`/`filter` |
 | Math | 🟡 | constantes |
 | Strings | 🟡 | formatage (l'interpolation existe) |
@@ -121,7 +134,7 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | `fmt`, `clippy -D warnings`, `cargo test` | ✅ | sous Linux |
 | Tests de propriétés, benchmarks | ❌ | |
 | CI Windows, Linux, macOS | 🟡 | écrite, **pas encore vérifiée** (ce dépôt n'a pas de distant) |
-| Sources et bytecode malformés | ✅ | |
+| Sources et bytecode malformés | ✅ | essai du 30 décembre : 10 000 sources mutées, aucun plantage |
 | Limites de ressources | 🟡 | mémoire totale non plafonnée |
 | Accès aux fichiers contrôlé | ✅ | `--allow-fs`, tout ou rien |
 | FFI fermé par défaut, pas de scripts de build | ✅ | `--allow-ffi` |
@@ -154,6 +167,5 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Le cœur du langage : `const`, méthodes et `impl`, `Option`, traits,
-   génériques.
+1. Le cœur du langage : traits, puis génériques.
 2. BPM, puis les exécutables natifs.
