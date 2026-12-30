@@ -1,0 +1,11 @@
+// error: has no method `gte`
+struct P { x: Int }
+impl P {
+    fn get(self) -> Int {
+        return self.x;
+    }
+    fn origin() -> P {
+        return P { x: 0 };
+    }
+}
+print(P::origin().gte());

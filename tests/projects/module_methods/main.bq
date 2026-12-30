@@ -1,0 +1,6 @@
+import geo;
+
+let p = geo::Point::origin().moved(2, 3);
+print(p.sum());
+print(geo::Point::moved(p, 1, 1).x);
+print(geo::Way::Down.step());

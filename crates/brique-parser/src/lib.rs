@@ -44,6 +44,7 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
         depth: 0,
         no_struct: false,
         bare_arm: false,
+        owner: None,
     };
     let mut stmts = Vec::new();
     let mut funcs = Vec::new();
@@ -94,6 +95,8 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
             p.struct_decl(public).map(|d| structs.push(d))
         } else if p.at(&TokenKind::Import) {
             p.import_decl().map(|d| imports.push(d))
+        } else if p.at(&TokenKind::Impl) {
+            p.impl_block(&mut funcs)
         } else if p.at(&TokenKind::Const) {
             p.const_decl(public).map(|d| consts.push(d))
         } else {
@@ -140,6 +143,8 @@ struct Parser {
     /// `true` while parsing a match arm written without braces: its statement
     /// ends at `,` or `}` instead of `;`.
     bare_arm: bool,
+    /// The type of the `impl` block being parsed.
+    owner: Option<String>,
 }
 
 fn same_variant(a: &TokenKind, b: &TokenKind) -> bool {
@@ -255,6 +260,7 @@ impl Parser {
                 TokenKind::Let
                 | TokenKind::Var
                 | TokenKind::Const
+                | TokenKind::Impl
                 | TokenKind::If
                 | TokenKind::While
                 | TokenKind::For
@@ -301,8 +307,10 @@ impl Parser {
             TokenKind::Fn => ("functions", "fn"),
             TokenKind::Async => ("functions", "async fn"),
             TokenKind::Struct => ("structs", "struct"),
+            TokenKind::Impl => ("`impl` blocks", "impl"),
             _ => ("enums", "enum"),
         };
+        self.skip_braces();
         self.err(
             Diagnostic::error(
                 format!("{what} can only be declared at the top level"),
@@ -323,9 +331,11 @@ impl Parser {
             TokenKind::Match => self.match_stmt(),
             TokenKind::Break | TokenKind::Continue => self.jump_stmt(),
             TokenKind::Return => self.return_stmt(),
-            TokenKind::Fn | TokenKind::Async | TokenKind::Struct | TokenKind::Enum => {
-                self.top_level_only()
-            }
+            TokenKind::Fn
+            | TokenKind::Async
+            | TokenKind::Struct
+            | TokenKind::Enum
+            | TokenKind::Impl => self.top_level_only(),
             TokenKind::LBrace => {
                 let b = self.block()?;
                 Ok(Stmt {
@@ -691,6 +701,113 @@ impl Parser {
         Ok(f)
     }
 
+    /// `impl Type { fn ... }`: each function is returned as `Type.name`.
+    fn impl_block(&mut self, funcs: &mut Vec<FnDecl>) -> PResult<()> {
+        self.advance(); // `impl`
+        let name = self.ident("as the type name after `impl`")?;
+        if self.at(&TokenKind::For) {
+            let span = self.cur().span;
+            self.skip_braces();
+            return self.err(
+                Diagnostic::error("traits are not implemented yet", span)
+                    .with_note("write the methods in `impl Type { .. }`"),
+            );
+        }
+        if self.at(&TokenKind::ColonColon) {
+            let span = self.cur().span;
+            self.skip_braces();
+            return self.err(
+                Diagnostic::error("expected `{` after the type name", span)
+                    .with_note("an `impl` block belongs to the module that declares its type"),
+            );
+        }
+        self.expect(TokenKind::LBrace, " after the type name")?;
+        self.owner = Some(name.name.clone());
+        while !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Eof) && !self.too_many_errors() {
+            let before = self.pos;
+            let depth = self.depth;
+            let public = self.at(&TokenKind::Pub);
+            if public {
+                self.advance();
+            }
+            let res = if self.at(&TokenKind::Fn) {
+                self.fn_decl(public)
+            } else if self.at(&TokenKind::Async) {
+                self.async_decl(public)
+            } else {
+                let span = self.cur().span;
+                let found = self.cur().kind.describe();
+                self.err(Diagnostic::error(
+                    format!("expected `fn` in this `impl` block, found {found}"),
+                    span,
+                ))
+            };
+            match res {
+                Ok(mut f) => {
+                    f.owner = Some(name.clone());
+                    f.name.name = format!("{}.{}", name.name, f.name.name);
+                    funcs.push(f);
+                }
+                Err(()) => {
+                    self.depth = depth;
+                    self.recover_method(before);
+                }
+            }
+        }
+        self.owner = None;
+        self.expect(TokenKind::RBrace, " to close the `impl` block")?;
+        Ok(())
+    }
+
+    /// Skip to the end of the next `{ .. }`, to recover from a declaration
+    /// that cannot be used at all. An enclosing block's `}` is left alone.
+    fn skip_braces(&mut self) {
+        let mut depth = 0usize;
+        while !self.at(&TokenKind::Eof) {
+            match self.cur().kind {
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace if depth == 0 => return,
+                TokenKind::RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        self.advance();
+                        return;
+                    }
+                }
+                _ => {}
+            }
+            self.advance();
+        }
+    }
+
+    /// After a bad method: go to the next one, or to the `}` of the `impl`
+    /// block, counting braces from where the bad one started.
+    fn recover_method(&mut self, start: usize) {
+        self.pos = start;
+        let mut depth = 0usize;
+        loop {
+            match self.cur().kind {
+                TokenKind::Eof => return,
+                TokenKind::RBrace if depth == 0 => return,
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace => depth -= 1,
+                // `pub async fn`: stop at its first word only
+                TokenKind::Fn | TokenKind::Async | TokenKind::Pub
+                    if depth == 0
+                        && self.pos > start
+                        && !matches!(
+                            self.tokens[self.pos - 1].kind,
+                            TokenKind::Pub | TokenKind::Async
+                        ) =>
+                {
+                    return
+                }
+                _ => {}
+            }
+            self.advance();
+        }
+    }
+
     fn fn_decl(&mut self, public: bool) -> PResult<FnDecl> {
         self.fn_decl_inner(public, false)
     }
@@ -703,8 +820,17 @@ impl Parser {
         if !self.at(&TokenKind::RParen) {
             loop {
                 let pname = self.ident("as a parameter name")?;
-                self.expect(TokenKind::Colon, " (parameters need a type)")?;
-                let ty = self.type_ref()?;
+                let ty = if pname.name == "self" && self.owner.is_some() {
+                    self.receiver(&pname, params.is_empty())?
+                } else {
+                    let note = if pname.name == "self" {
+                        " (`self` needs no type only in a method of an `impl` block)"
+                    } else {
+                        " (parameters need a type)"
+                    };
+                    self.expect(TokenKind::Colon, note)?;
+                    self.type_ref()?
+                };
                 params.push(Param { name: pname, ty });
                 if self.at(&TokenKind::Comma) {
                     self.advance();
@@ -739,11 +865,32 @@ impl Parser {
             public,
             ext: None,
             is_async: false,
+            owner: None,
             name,
             params,
             ret,
             span: Span::new(start, self.prev_end()),
             body,
+        })
+    }
+
+    /// The type of the `self` parameter: the one of the `impl` block.
+    fn receiver(&mut self, name: &Ident, first: bool) -> PResult<TypeRef> {
+        if !first {
+            return self.err(Diagnostic::error(
+                "`self` must be the first parameter",
+                name.span,
+            ));
+        }
+        if self.at(&TokenKind::Colon) {
+            let span = self.cur().span;
+            return self.err(Diagnostic::error("write `self` without a type", span));
+        }
+        Ok(TypeRef {
+            name: self.owner.clone().unwrap_or_default(),
+            args: Vec::new(),
+            is_tuple: false,
+            span: name.span,
         })
     }
 
@@ -1074,6 +1221,22 @@ impl Parser {
                 let tok = self.cur().clone();
                 if let TokenKind::Ident(name) = &tok.kind {
                     self.advance();
+                    if self.at(&TokenKind::LParen) {
+                        let method = Ident {
+                            name: name.clone(),
+                            span: tok.span,
+                        };
+                        let (args, close) = self.call_args()?;
+                        e = Expr {
+                            span: e.span.merge(close),
+                            kind: ExprKind::MethodCall {
+                                base: Box::new(e),
+                                method,
+                                args,
+                            },
+                        };
+                        continue;
+                    }
                     let span = e.span.merge(tok.span);
                     e = Expr {
                         kind: ExprKind::Field {
@@ -1421,7 +1584,8 @@ impl Parser {
         let variant = self.ident("as the variant name after `::`")?;
         let mut args = Vec::new();
         let mut end = variant.span;
-        if self.at(&TokenKind::LParen) {
+        let parens = self.at(&TokenKind::LParen);
+        if parens {
             self.advance();
             while !self.at(&TokenKind::RParen) {
                 args.push(self.nested_expr()?);
@@ -1440,6 +1604,7 @@ impl Parser {
             kind: ExprKind::Variant {
                 path: Box::new(VariantPath { enum_name, variant }),
                 args,
+                parens,
             },
         })
     }
@@ -1814,6 +1979,16 @@ impl Parser {
     }
 
     fn call(&mut self, callee: Ident) -> PResult<Expr> {
+        let (args, close) = self.call_args()?;
+        let span = callee.span.merge(close);
+        Ok(Expr {
+            kind: ExprKind::Call { callee, args },
+            span,
+        })
+    }
+
+    /// `(a, b)` of a call, and the span of the closing parenthesis.
+    fn call_args(&mut self) -> PResult<(Vec<Expr>, Span)> {
         self.expect(TokenKind::LParen, "")?;
         let mut args = Vec::new();
         if !self.at(&TokenKind::RParen) {
@@ -1830,11 +2005,7 @@ impl Parser {
             }
         }
         let close = self.expect(TokenKind::RParen, " to close this call")?;
-        let span = callee.span.merge(close.span);
-        Ok(Expr {
-            kind: ExprKind::Call { callee, args },
-            span,
-        })
+        Ok((args, close.span))
     }
 }
 
@@ -1894,7 +2065,11 @@ mod tests {
                 format!("set{{{}}}", xs.join(", "))
             }
             ExprKind::Field { base, name } => format!("{}.{}", sexp(base), name.name),
-            ExprKind::Variant { path, args } => {
+            ExprKind::MethodCall { base, method, args } => {
+                let xs: Vec<String> = args.iter().map(sexp).collect();
+                format!("{}.{}({})", sexp(base), method.name, xs.join(", "))
+            }
+            ExprKind::Variant { path, args, .. } => {
                 let xs: Vec<String> = args.iter().map(sexp).collect();
                 format!(
                     "{}::{}({})",
@@ -2188,6 +2363,32 @@ mod tests {
         assert!(errs("fn f() -> { }")[0].contains("expected identifier as a type name"));
         assert!(errs("fn f()")[0].contains("expected `{`"));
         assert!(errs("return 1")[0].contains("expected `;` after `return`"));
+    }
+
+    #[test]
+    fn impl_blocks_declare_qualified_functions() {
+        let p = ok("impl P { pub fn a(self, n: Int) {} async fn b() {} }");
+        let names: Vec<&str> = p.funcs.iter().map(|f| f.name.name.as_str()).collect();
+        assert_eq!(names, ["P.a", "P.b"]);
+        assert_eq!(p.funcs[0].params[0].ty.name, "P");
+        assert!(p.funcs[0].public && p.funcs[1].is_async);
+        assert_eq!(
+            p.funcs[1].owner.as_ref().map(|o| o.name.as_str()),
+            Some("P")
+        );
+    }
+
+    #[test]
+    fn a_bad_method_does_not_break_the_rest_of_the_impl() {
+        let (p, d) = parse("impl P { fn a(x) { if true {} } pub async fn b() {} } let z = 1;");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert!(d[0].message.contains("parameters need a type"));
+        assert_eq!(p.funcs.len(), 1);
+        assert_eq!(p.funcs[0].name.name, "P.b");
+        assert_eq!(p.stmts.len(), 1);
+        let e = errs("impl P { let y = 1; fn b() {} }");
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].contains("expected `fn` in this `impl` block"));
     }
 
     #[test]

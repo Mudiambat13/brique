@@ -1,0 +1,5 @@
+// error: there is no struct or enum named `Q`
+impl Q {
+    fn a(self) { }
+    fn b() { }
+}

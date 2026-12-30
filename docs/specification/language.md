@@ -298,8 +298,8 @@ match p { shapes::Point { x, .. } => { print(x); } }
 * Qualified names work wherever a name does: functions (`b::f(x)`), struct
   literals and types (`b::P { .. }`, `x: b::P`), enums (`b::E::V(..)`) and
   patterns. Items of the module itself are used unqualified.
-* Only items declared `pub` (`pub const`, `pub fn`, `pub struct`, `pub enum`)
-  can be used from other modules; fields of a public struct are all accessible.
+* Only items declared `pub` (`pub const`, `pub fn`, `pub struct`, `pub enum`,
+  and `pub fn` inside `impl`) can be used from other modules; fields of a public struct are all accessible.
 * A module file contains only declarations and `import`s; statements belong in
   the entry file. Imports must come before the code that uses them.
 * Imports may be circular. Two imports with the same last segment in one file
@@ -341,6 +341,50 @@ print(p == q);                           // structural ==, !=
   field type may nest at most 64 levels; a program may declare at most 1000 structs. Struct names cannot reuse
   built-in type names.
 * `print` shows `Point { x: 1, y: 2 }`; strings inside are quoted.
+
+### Methods
+
+`impl` adds functions to a struct or an enum:
+
+```bq
+struct Circle { radius: Float }
+
+impl Circle {
+    fn new(radius: Float) -> Circle {      // associated function
+        return Circle { radius: radius };
+    }
+
+    fn area(self) -> Float {               // method
+        return 3.14159 * self.radius * self.radius;
+    }
+
+    fn scaled(self, k: Float) -> Circle {
+        var copy = self;
+        copy.radius *= k;
+        return copy;
+    }
+}
+
+let c = Circle::new(2.0);
+print(c.area());
+print(c.scaled(2.0).radius);               // 4.0
+```
+
+* A method takes `self` as its first parameter, written without a type, and is
+  called with `value.name(..)`. A function without `self` is called with
+  `Type::name(..)`; a method can also be called that way, passing the value
+  first (`Circle::area(c)`).
+* `self` cannot be assigned to: values are copied, so a method that "changes"
+  its value works on a `var copy = self;` and returns it.
+* `impl` is written at the top level of the module that declares the type. A
+  type may have several `impl` blocks, but each name only once, and an enum
+  cannot have a function named like one of its variants.
+* A field and a method may share a name: `p.x` reads the field, `p.x()` calls
+  the method.
+* Methods may be `async`. Like other items they are private to their module
+  unless written `pub fn`.
+* Built-in types have no methods: write `len(xs)`, not `xs.len()`.
+* Traits are not implemented yet.
 
 ### Enums and `match`
 

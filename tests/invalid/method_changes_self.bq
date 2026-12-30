@@ -1,0 +1,7 @@
+// error: cannot assign to a field of immutable variable `self`
+struct P { x: Int }
+impl P {
+    fn bump(self) {
+        self.x += 1;
+    }
+}

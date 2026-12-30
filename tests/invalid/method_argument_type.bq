@@ -1,0 +1,8 @@
+// error: mismatched types: expected `Int`, found `Bool`
+struct P { x: Int }
+impl P {
+    fn add(self, n: Int) -> Int {
+        return self.x + n;
+    }
+}
+print(P { x: 1 }.add(true));

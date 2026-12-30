@@ -1,0 +1,5 @@
+// error: `self` must be the first parameter
+struct C { r: Int }
+impl C {
+    fn f(a: Int, self) { }
+}

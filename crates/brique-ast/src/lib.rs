@@ -162,6 +162,9 @@ pub struct FnDecl {
     pub ext: Option<ExternDecl>,
     /// `async fn`: calling it starts a task and returns a `Task<T>`.
     pub is_async: bool,
+    /// The type named by the enclosing `impl` block. The function's name is
+    /// then `Type.name`, and a first parameter `self` has that type.
+    pub owner: Option<Ident>,
     pub name: Ident,
     pub params: Vec<Param>,
     /// `None` means the function returns `Unit`.
@@ -314,9 +317,18 @@ pub enum ExprKind {
         base: Box<Expr>,
         index: Box<Expr>,
     },
-    /// `Enum::Variant` or `Enum::Variant(a, b)`
+    /// `Enum::Variant` or `Enum::Variant(a, b)`; also the call of an
+    /// associated function, `Type::name(a, b)`.
     Variant {
         path: Box<VariantPath>,
+        args: Vec<Expr>,
+        /// Whether `(..)` was written.
+        parens: bool,
+    },
+    /// `base.method(args)`
+    MethodCall {
+        base: Box<Expr>,
+        method: Ident,
         args: Vec<Expr>,
     },
     /// `Name { field: value, ... }`

@@ -1,0 +1,5 @@
+// error: `impl` blocks can only be declared at the top level
+struct C { r: Int }
+if true {
+    impl C { }
+}

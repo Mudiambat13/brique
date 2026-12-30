@@ -1,0 +1,8 @@
+// error: function `P::a` is already defined
+struct P { x: Int }
+impl P {
+    fn a(self) { }
+}
+impl P {
+    fn a(self) { }
+}

@@ -1,0 +1,12 @@
+// error: takes no `self`
+struct P { x: Int }
+impl P {
+    fn get(self) -> Int {
+        return self.x;
+    }
+    fn origin() -> P {
+        return P { x: 0 };
+    }
+}
+let p = P::origin();
+print(p.origin());

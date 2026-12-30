@@ -1,0 +1,5 @@
+// error: already has a variant named `A`
+enum E { A, B }
+impl E {
+    fn A() { }
+}

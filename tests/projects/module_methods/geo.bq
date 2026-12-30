@@ -1,0 +1,31 @@
+/// A point of the plane.
+pub struct Point { x: Int, y: Int }
+
+impl Point {
+    pub fn origin() -> Point {
+        return Point { x: 0, y: 0 };
+    }
+
+    pub fn moved(self, dx: Int, dy: Int) -> Point {
+        return Point { x: self.x + dx, y: self.y + dy };
+    }
+
+    pub fn sum(self) -> Int {
+        return self.helper();
+    }
+
+    fn helper(self) -> Int {
+        return self.x + self.y;
+    }
+}
+
+pub enum Way { Up, Down }
+
+impl Way {
+    pub fn step(self) -> Int {
+        match self {
+            Way::Up => { return 1; }
+            Way::Down => { return -1; }
+        }
+    }
+}

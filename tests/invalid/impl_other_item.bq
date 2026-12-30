@@ -1,0 +1,5 @@
+// error: expected `fn` in this `impl` block
+struct C { r: Int }
+impl C {
+    let x = 1;
+}

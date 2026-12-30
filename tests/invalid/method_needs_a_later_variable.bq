@@ -1,0 +1,9 @@
+// error: which is not initialized yet
+struct C { r: Int }
+impl C {
+    fn show(self) {
+        print(total);
+    }
+}
+C { r: 1 }.show();
+let total = 2;

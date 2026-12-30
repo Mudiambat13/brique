@@ -4,7 +4,7 @@ use brique_lexer::{lex, TokenKind, RESERVED};
 
 const KEYWORDS: &[&str] = &[
     "let", "var", "fn", "return", "while", "for", "struct", "import", "pub", "enum", "match", "in",
-    "loop", "break", "continue", "if", "else", "true", "false", "async", "await",
+    "loop", "break", "continue", "if", "else", "true", "false", "async", "await", "const", "impl",
 ];
 
 fn grammar() -> String {

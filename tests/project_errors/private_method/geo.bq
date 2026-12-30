@@ -1,0 +1,7 @@
+pub struct P { x: Int }
+
+impl P {
+    fn hidden(self) -> Int {
+        return self.x;
+    }
+}

@@ -1,0 +1,5 @@
+// error: traits are not implemented yet
+struct C { r: Int }
+impl Drawable for C {
+    fn draw(self) { }
+}

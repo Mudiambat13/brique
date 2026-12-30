@@ -60,6 +60,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         public: HashSet::new(),
         consts: HashMap::new(),
         const_text: 0,
+        methods: HashSet::new(),
     };
     c.collect_imports(program);
     c.collect_types(&program.structs, &program.enums);
@@ -203,6 +204,8 @@ struct Checker {
     imports: HashMap<String, HashMap<String, String>>,
     /// Keys of items declared `pub`.
     public: HashSet<String>,
+    /// Keys (`Type.name`) of the functions that take `self`.
+    methods: HashSet<String>,
     /// Top-level constants of every module, by key.
     consts: HashMap<String, Var>,
     /// Bytes of constant strings copied into their uses so far.
@@ -313,6 +316,11 @@ fn fold_const(e: &hir::Expr) -> Result<hir::ExprKind, Diagnostic> {
         }
         _ => return Err(fail("this expression cannot be computed by the compiler")),
     })
+}
+
+/// A function key as written in a program: `Type.method` is `Type::method`.
+fn display_fn(key: &str) -> String {
+    key.replace('.', "::")
 }
 
 fn and_all(mut conds: Vec<hir::Expr>, span: Span) -> hir::Expr {
@@ -798,6 +806,12 @@ impl Checker {
         for (i, f) in funcs.iter().enumerate() {
             let name = &f.name.name;
             self.cur_mod = module_of(name).to_string();
+            if let Some(owner) = &f.owner {
+                if !self.check_owner(owner, name) {
+                    self.decl_sigs.push(None);
+                    continue;
+                }
+            }
             if BUILTINS.contains(&short_name(name)) {
                 self.error(
                     Diagnostic::error(
@@ -811,7 +825,7 @@ impl Checker {
             }
             if self.fns.contains_key(name) {
                 self.error(Diagnostic::error(
-                    format!("function `{name}` is already defined"),
+                    format!("function `{}` is already defined", display_fn(name)),
                     f.name.span,
                 ));
                 self.decl_sigs.push(None);
@@ -857,6 +871,9 @@ impl Checker {
                 is_async: f.is_async,
                 ok,
             };
+            if f.owner.is_some() && f.params.first().is_some_and(|p| p.name.name == "self") {
+                self.methods.insert(name.clone());
+            }
             self.fns.insert(name.clone(), sig.clone());
             self.decl_sigs.push(Some(sig));
         }
@@ -990,6 +1007,252 @@ impl Checker {
         }
     }
 
+    /// `impl Type` needs a struct or enum of the same module, and a method of
+    /// an enum cannot be named like one of its variants.
+    fn check_owner(&mut self, owner: &ast::Ident, function: &str) -> bool {
+        let key = if self.cur_mod.is_empty() {
+            owner.name.clone()
+        } else {
+            format!("{}::{}", self.cur_mod, owner.name)
+        };
+        if !self.structs.contains_key(&key) && !self.enums.contains_key(&key) {
+            self.error(
+                Diagnostic::error(
+                    format!("there is no struct or enum named `{}` here", owner.name),
+                    owner.span,
+                )
+                .with_note("`impl` adds methods to a type declared in the same module"),
+            );
+            return false;
+        }
+        let method = function.rsplit('.').next().unwrap_or(function);
+        let clash = self
+            .enums
+            .get(&key)
+            .is_some_and(|e| e.variants.iter().any(|(v, _)| v == method));
+        if clash {
+            self.error(Diagnostic::error(
+                format!("`{}` already has a variant named `{method}`", owner.name),
+                owner.span,
+            ));
+        }
+        !clash
+    }
+
+    /// `base.method(args)`.
+    fn method_call(
+        &mut self,
+        base: &ast::Expr,
+        method: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let receiver = self.expr(base);
+        let found = match receiver.as_ref().map(|r| &r.ty) {
+            Some(Type::Struct(key) | Type::Enum(key)) => {
+                let fkey = format!("{key}.{}", method.name);
+                match self.fns.get(&fkey) {
+                    Some(sig) => Some((fkey, sig.clone())),
+                    None => {
+                        let field = self
+                            .structs
+                            .get(key)
+                            .is_some_and(|s| s.fields.iter().any(|(f, _)| *f == method.name));
+                        let mut problem = Diagnostic::error(
+                            format!("`{key}` has no method `{}`", method.name),
+                            method.span,
+                        );
+                        if field {
+                            problem = problem.with_note(format!(
+                                "`{}` is a field: read it without `()`",
+                                method.name
+                            ));
+                        }
+                        self.error(problem);
+                        None
+                    }
+                }
+            }
+            Some(ty) => {
+                let mut problem = Diagnostic::error(
+                    format!("a value of type `{ty}` has no methods"),
+                    method.span,
+                );
+                let name = method.name.as_str();
+                if BUILTINS.contains(&name) || matches!(name, "unwrap" | "unwrap_or") {
+                    problem = problem.with_note(format!("write `{name}(value, ..)`"));
+                }
+                self.error(problem);
+                None
+            }
+            None => None,
+        };
+        let found = found.filter(|(fkey, _)| {
+            let is_method = self.methods.contains(fkey);
+            if !is_method {
+                self.error(Diagnostic::error(
+                    format!(
+                        "`{0}` takes no `self`: call it as `{0}(..)`",
+                        display_fn(fkey)
+                    ),
+                    method.span,
+                ));
+            }
+            is_method
+        });
+        let Some((fkey, sig)) = found else {
+            for a in args {
+                self.expr(a);
+            }
+            return None;
+        };
+        self.check_visible(&fkey, method.span);
+        let checked = self.arguments(&sig, 1, args);
+        self.user_call(&display_fn(&fkey), sig, receiver, checked, span)
+    }
+
+    /// `Type::name(args)`, when it is not a variant of an enum. `None` means
+    /// "not an associated function".
+    fn associated_call(
+        &mut self,
+        path: &ast::VariantPath,
+        args: &[ast::Expr],
+        parens: bool,
+        span: Span,
+    ) -> Option<Option<hir::Expr>> {
+        let (tname, fname) = (&path.enum_name, &path.variant);
+        let key = self.resolve_item(&tname.name, tname.span);
+        let is_struct = self.structs.contains_key(&key);
+        let is_variant = self
+            .enums
+            .get(&key)
+            .is_some_and(|e| e.variants.iter().any(|(v, _)| *v == fname.name));
+        if is_variant || !(is_struct || self.enums.contains_key(&key)) {
+            return None;
+        }
+        let fkey = format!("{key}.{}", fname.name);
+        let Some(sig) = self.fns.get(&fkey).cloned() else {
+            if !is_struct {
+                return None; // reported as a missing variant
+            }
+            for a in args {
+                self.expr(a);
+            }
+            self.error(Diagnostic::error(
+                format!("`{}` has no function `{}`", tname.name, fname.name),
+                fname.span,
+            ));
+            return Some(None);
+        };
+        self.check_visible(&fkey, fname.span);
+        let checked = self.arguments(&sig, 0, args);
+        if !parens {
+            self.error(Diagnostic::error(
+                format!("`{0}` is a function: write `{0}(..)`", display_fn(&fkey)),
+                span,
+            ));
+            return Some(None);
+        }
+        Some(self.user_call(&display_fn(&fkey), sig, None, checked, span))
+    }
+
+    fn check_visible(&mut self, fkey: &str, span: Span) {
+        if module_of(fkey) != self.cur_mod && !self.public.contains(fkey) {
+            self.error(
+                Diagnostic::error(
+                    format!(
+                        "`{}` is private to module `{}`",
+                        display_fn(fkey),
+                        module_of(fkey)
+                    ),
+                    span,
+                )
+                .with_note("declare it with `pub` to use it from other modules"),
+            );
+        }
+    }
+
+    /// Check the arguments of a call to `sig`, after `skip` parameters.
+    fn arguments(&mut self, sig: &Sig, skip: usize, args: &[ast::Expr]) -> Vec<Option<hir::Expr>> {
+        args.iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let expected = sig.params.get(i + skip).filter(|_| sig.ok);
+                self.expr_with(a, expected)
+            })
+            .collect()
+    }
+
+    /// The call of a user function once its arguments are checked. `receiver`
+    /// is the value before the `.` of a method call.
+    fn user_call(
+        &mut self,
+        name: &str,
+        sig: Sig,
+        receiver: Option<hir::Expr>,
+        checked: Vec<Option<hir::Expr>>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if !sig.ok {
+            return None; // the signature's own error was reported
+        }
+        let wanted = &sig.params[usize::from(receiver.is_some())..];
+        if checked.len() != wanted.len() {
+            let plural = if wanted.len() == 1 { "" } else { "s" };
+            self.error(Diagnostic::error(
+                format!(
+                    "function `{name}` takes {} argument{plural}, but {} {} supplied",
+                    wanted.len(),
+                    checked.len(),
+                    if checked.len() == 1 { "was" } else { "were" }
+                ),
+                span,
+            ));
+            return None;
+        }
+        let mut good = true;
+        let mut hir_args: Vec<hir::Expr> = receiver.into_iter().collect();
+        for (i, (arg, want)) in checked.into_iter().zip(wanted).enumerate() {
+            match arg {
+                Some(a) if a.ty == *want => hir_args.push(a),
+                Some(a) => {
+                    good = false;
+                    self.error(
+                        Diagnostic::error(
+                            format!("mismatched types: expected `{want}`, found `{}`", a.ty),
+                            a.span,
+                        )
+                        .with_note(format!("in argument {} of the call to `{name}`", i + 1)),
+                    );
+                }
+                None => good = false,
+            }
+        }
+        if !good {
+            return None;
+        }
+        let caller = if self.ret.is_some() { self.cur_fn } else { 0 };
+        self.calls.push((caller, sig.index, span));
+        let (kind, ty) = if sig.is_async {
+            (
+                hir::ExprKind::Spawn {
+                    func: sig.index,
+                    args: hir_args,
+                },
+                Type::Task(Box::new(sig.ret)),
+            )
+        } else {
+            (
+                hir::ExprKind::Call {
+                    func: sig.index,
+                    args: hir_args,
+                },
+                sig.ret,
+            )
+        };
+        Some(hir::Expr { kind, ty, span })
+    }
+
     /// Check one function body. Returns `None` if the declaration was rejected
     /// or its body has errors.
     fn function(&mut self, f: &ast::FnDecl, decl_index: usize) -> Option<hir::Function> {
@@ -1002,7 +1265,7 @@ impl Checker {
         self.next_slot = 0;
         self.loop_depth = 0;
         self.cur_mod = module_of(&f.name.name).to_string();
-        self.fn_name = f.name.name.clone();
+        self.fn_name = display_fn(&f.name.name);
         self.ret = Some(sig.ok.then(|| sig.ret.clone()));
         self.cur_fn = sig.index;
 
@@ -1035,7 +1298,7 @@ impl Checker {
                 Diagnostic::error(
                     format!(
                         "function `{}` may finish without returning a value",
-                        f.name.name
+                        display_fn(&f.name.name)
                     ),
                     f.name.span,
                 )
@@ -1051,7 +1314,7 @@ impl Checker {
         }
         Some(hir::Function {
             ext: None,
-            name: f.name.name.clone(),
+            name: display_fn(&f.name.name),
             arity: f.params.len() as u32,
             params: sig.params.clone(),
             local_count: self.next_slot,
@@ -1181,6 +1444,7 @@ impl Checker {
                 .position(|s| s.as_ref().is_some_and(|s| s.index == callee))
                 .and_then(|i| funcs.get(i))
                 .map_or("?", |f| f.name.name.as_str());
+            let function = display_fn(function);
             early.push(
                 Diagnostic::error(
                     format!(
@@ -3131,7 +3395,11 @@ impl Checker {
                     ),
                     target.span,
                 )
-                .with_note("declare it with `var` instead of `let` to allow changes"),
+                .with_note(if target.name == "self" && self.ret.is_some() {
+                    "`self` is a copy: change `var copy = self;` and return the result"
+                } else {
+                    "declare it with `var` instead of `let` to allow changes"
+                }),
             );
             return None;
         }
@@ -4056,7 +4324,7 @@ impl Checker {
                 let ty = Type::Tuple(elems.iter().map(|x| x.ty.clone()).collect());
                 (hir::ExprKind::Tuple(elems), ty)
             }
-            AE::Variant { path, args } if path.enum_name.name == "Result" => {
+            AE::Variant { path, args, .. } if path.enum_name.name == "Result" => {
                 let name = path.variant.name.as_str();
                 if !matches!(name, "Ok" | "Err") {
                     self.error(Diagnostic::error(
@@ -4068,7 +4336,13 @@ impl Checker {
                 return self.result_new(name, args, expected, span);
             }
             AE::Try(inner) => return self.try_expr(inner, span),
-            AE::Variant { path, args } => {
+            AE::MethodCall { base, method, args } => {
+                return self.method_call(base, method, args, span)
+            }
+            AE::Variant { path, args, parens } => {
+                if let Some(call) = self.associated_call(path, args, *parens, span) {
+                    return call;
+                }
                 let (ename, vname) = (&path.enum_name, &path.variant);
                 let ekey = self.resolve_item(&ename.name, ename.span);
                 let Some(info) = self.enums.get(&ekey) else {
@@ -4250,10 +4524,17 @@ impl Checker {
                     .enumerate()
                     .find(|(_, (n, _))| *n == name.name)
                 else {
-                    self.error(Diagnostic::error(
+                    let mut problem = Diagnostic::error(
                         format!("struct `{sname}` has no field `{}`", name.name),
                         name.span,
-                    ));
+                    );
+                    if self.methods.contains(&format!("{sname}.{}", name.name)) {
+                        problem = problem.with_note(format!(
+                            "`{0}` is a method: call it with `{0}()`",
+                            name.name
+                        ));
+                    }
+                    self.error(problem);
                     return None;
                 };
                 let (idx, ty) = (idx as u32, ty.clone());
@@ -5082,68 +5363,7 @@ impl Checker {
             self.error(diag);
             return None;
         };
-        if !sig.ok {
-            return None; // the signature's own error was reported
-        }
-        if checked.len() != sig.params.len() {
-            let plural = if sig.params.len() == 1 { "" } else { "s" };
-            self.error(Diagnostic::error(
-                format!(
-                    "function `{}` takes {} argument{plural}, but {} {} supplied",
-                    callee.name,
-                    sig.params.len(),
-                    checked.len(),
-                    if checked.len() == 1 { "was" } else { "were" }
-                ),
-                span,
-            ));
-            return None;
-        }
-        let mut good = true;
-        let mut hir_args = Vec::with_capacity(checked.len());
-        for (i, (arg, want)) in checked.into_iter().zip(sig.params.iter()).enumerate() {
-            match arg {
-                Some(a) if a.ty == *want => hir_args.push(a),
-                Some(a) => {
-                    good = false;
-                    self.error(
-                        Diagnostic::error(
-                            format!("mismatched types: expected `{want}`, found `{}`", a.ty),
-                            a.span,
-                        )
-                        .with_note(format!(
-                            "in argument {} of the call to `{}`",
-                            i + 1,
-                            callee.name
-                        )),
-                    );
-                }
-                None => good = false,
-            }
-        }
-        if !good {
-            return None;
-        }
-        let caller = if self.ret.is_some() { self.cur_fn } else { 0 };
-        self.calls.push((caller, sig.index, span));
-        if sig.is_async {
-            return Some(hir::Expr {
-                kind: hir::ExprKind::Spawn {
-                    func: sig.index,
-                    args: hir_args,
-                },
-                ty: Type::Task(Box::new(sig.ret)),
-                span,
-            });
-        }
-        Some(hir::Expr {
-            kind: hir::ExprKind::Call {
-                func: sig.index,
-                args: hir_args,
-            },
-            ty: sig.ret,
-            span,
-        })
+        self.user_call(&callee.name, sig, None, checked, span)
     }
 }
 

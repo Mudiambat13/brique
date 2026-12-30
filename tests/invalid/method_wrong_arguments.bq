@@ -1,0 +1,11 @@
+// error: takes 0 arguments, but 1 was supplied
+struct P { x: Int }
+impl P {
+    fn get(self) -> Int {
+        return self.x;
+    }
+    fn origin() -> P {
+        return P { x: 0 };
+    }
+}
+print(P::origin().get(1));

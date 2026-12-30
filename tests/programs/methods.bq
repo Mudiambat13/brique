@@ -1,0 +1,75 @@
+struct Circle { radius: Float }
+
+impl Circle {
+    fn new(radius: Float) -> Circle {
+        return Circle { radius: radius };
+    }
+
+    fn unit() -> Circle {
+        return Circle::new(1.0);
+    }
+
+    fn area(self) -> Float {
+        return 3.0 * self.radius * self.radius;
+    }
+
+    fn scaled(self, factor: Float) -> Circle {
+        var copy = self;
+        copy.radius *= factor;
+        return copy;
+    }
+
+    fn draw(self) {
+        print("cercle de rayon {self.radius}");
+    }
+}
+
+enum Shape { Square(Int), Empty }
+
+impl Shape {
+    fn side(self) -> Int {
+        match self {
+            Shape::Square(n) => { return n; }
+            Shape::Empty => { return 0; }
+        }
+    }
+
+    fn square(n: Int) -> Shape {
+        return Shape::Square(n);
+    }
+}
+
+var drawn = 0;
+
+struct Counter { n: Int }
+
+impl Counter {
+    fn next(self) -> Counter {
+        drawn += 1;
+        return Counter { n: self.n + 1 };
+    }
+
+    async fn later(self) -> Int {
+        return self.n * 10;
+    }
+}
+
+let c = Circle::new(2.0);
+print(c.area());
+c.scaled(2.0).draw();
+print(c.radius);
+print(Circle::unit().area());
+print(Circle::area(c));
+print(Circle::scaled(c, 0.5).radius);
+
+let shapes = [Shape::square(3), Shape::Empty];
+for s in shapes {
+    print(s.side());
+}
+print(shapes[0].side() + Shape::side(shapes[1]));
+
+var k = Counter { n: 0 };
+k = k.next().next().next();
+print(k.n);
+print(drawn);
+print(await k.later());

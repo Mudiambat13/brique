@@ -1,0 +1,2 @@
+// error: only in a method of an `impl` block
+fn f(self) { }

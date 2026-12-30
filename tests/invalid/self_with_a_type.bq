@@ -1,0 +1,5 @@
+// error: write `self` without a type
+struct C { r: Int }
+impl C {
+    fn f(self: C) { }
+}

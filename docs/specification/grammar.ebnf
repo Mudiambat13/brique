@@ -1,6 +1,11 @@
 (* BRIQUE 0.4.0-dev grammar. Notation: ISO-style EBNF; {x} zero or more, [x] optional. *)
 
-program        = { const_decl | function | struct_decl | enum_decl | statement } ;
+program        = { const_decl | function | struct_decl | enum_decl | impl_block | statement } ;
+
+impl_block     = "impl" , identifier , "{" , { [ "pub" ] , method } , "}" ;
+method         = [ "async" ] , "fn" , identifier , "(" , [ receiver_or_params ] , ")" ,
+                 [ "->" , type ] , block ;
+receiver_or_params = ( "self" | param ) , { "," , param } , [ "," ] ;
 
 const_decl     = "const" , identifier , [ ":" , type ] , "=" , expression , ";" ;
                  (* also a statement; the value is computed by the compiler *)
@@ -54,14 +59,16 @@ type           = identifier , [ "<" , type , { "," , type } , ">" ]   (* List<T>
 expression     = binary ;                (* precedence table below *)
 binary         = unary , { binary_op , unary } ;
 unary          = ( "-" | "!" | "await" ) , unary | postfix ;
-postfix        = primary , { "[" , expression , "]" | "." , integer | "." , identifier | "?" } ;
+postfix        = primary , { "[" , expression , "]" | "." , integer | "." , identifier
+                          | "." , identifier , arguments | "?" } ;
+arguments      = "(" , [ expression , { "," , expression } , [ "," ] ] , ")" ;
                  (* the operand of `await` takes no "?": `await t?` is `(await t)?` *)
 primary        = integer | float | string | "true" | "false"
                | identifier
                | identifier , "(" , [ expression , { "," , expression } , [ "," ] ] , ")"
                | "(" , expression , ")"
                | "(" , expression , "," , expression , { "," , expression } , [ "," ] , ")"
-               | identifier , "::" , identifier , [ "(" , [ expression , { "," , expression } ] , ")" ]
+               | identifier , "::" , identifier , [ arguments ]   (* variant, or Type::function(..) *)
                | identifier , "{" , [ identifier , ":" , expression , { "," , identifier , ":" , expression } , [ "," ] ] , "}"
                                          (* struct literal; name starts uppercase; not directly in if/while/for headers *)
                | "[" , [ expression , { "," , expression } , [ "," ] ] , "]" ;
@@ -86,4 +93,4 @@ escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
 comment        = "//" , { any - newline } | "/*" , { any } , "*/" ;
 
 (* Reserved, not yet usable:
-   trait impl                                     *)
+   trait                                          *)

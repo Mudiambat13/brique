@@ -2,7 +2,8 @@
 //!
 //! Token based, like the formatter: it never parses expressions. A doc comment
 //! is the run of `///` lines that ends on the line just above a top-level
-//! `const`, `fn`, `struct` or `enum` (with an optional `pub`). `//!` lines at the very
+//! `const`, `fn`, `struct` or `enum` (with an optional `pub`), or above a
+//! function of an `impl` block. `//!` lines at the very
 //! top of a file document the module. Signatures are taken from the source
 //! text, so they are exactly what the author wrote (normalized by the
 //! formatter).
@@ -13,6 +14,8 @@ use brique_lexer::{lex, Token, TokenKind};
 pub enum ItemKind {
     Constant,
     Function,
+    /// A function of an `impl` block; its name is `Type::name`.
+    Method,
     Struct,
     Enum,
 }
@@ -104,15 +107,27 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
         return doc;
     }
     let mut depth = 0i64;
+    // The type of the `impl` block being read.
+    let mut owner: Option<String> = None;
     let mut i = 0;
     while i < tokens.len() {
         let t = &tokens[i];
         match t.kind {
             TokenKind::LBrace => depth += 1,
-            TokenKind::RBrace => depth -= 1,
+            TokenKind::RBrace => {
+                depth -= 1;
+                if depth == 0 {
+                    owner = None;
+                }
+            }
+            TokenKind::Impl if depth == 0 => {
+                if let Some(TokenKind::Ident(n)) = tokens.get(i + 1).map(|t| &t.kind) {
+                    owner = Some(n.clone());
+                }
+            }
             _ => {}
         }
-        let starts_item = depth == 0
+        let starts_item = depth == i64::from(owner.is_some())
             && (matches!(
                 t.kind,
                 TokenKind::Pub
@@ -164,6 +179,10 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
             extent(&tokens, kw, &kind)
         };
         let slice = &src[t.span.start..tokens[end_tok].span.end];
+        let (kind, item_name) = match &owner {
+            Some(o) => (ItemKind::Method, format!("{o}::{item_name}")),
+            None => (kind, item_name),
+        };
         doc.items.push(Item {
             kind,
             name: item_name,
@@ -250,6 +269,7 @@ pub fn render(title: &str, modules: &[ModuleDoc]) -> String {
         for (kind, heading) in [
             (ItemKind::Constant, "Constants"),
             (ItemKind::Function, "Functions"),
+            (ItemKind::Method, "Methods"),
             (ItemKind::Struct, "Structs"),
             (ItemKind::Enum, "Enums"),
         ] {
@@ -345,6 +365,31 @@ mod tests {
         assert!(m.items[0].public);
         assert_eq!(m.items[0].signature, "pub const MAX: Int = 10;");
         assert!(render("demo", &[m]).contains("## Constants"));
+    }
+
+    #[test]
+    fn methods_are_documented_under_their_type() {
+        let m = document(
+            "",
+            "struct P { x: Int }\nimpl P {\n    /// The x coordinate.\n    pub fn x(self)->Int {\n        if true { }\n        return self.x;\n    }\n    fn twice(self) {}\n}\nfn after() {}\n",
+        );
+        let seen: Vec<(&str, bool)> = m
+            .items
+            .iter()
+            .map(|i| (i.name.as_str(), i.public))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("P", false),
+                ("P::x", true),
+                ("P::twice", false),
+                ("after", false)
+            ]
+        );
+        assert_eq!(m.items[1].signature, "pub fn x(self) -> Int");
+        assert_eq!(m.items[1].doc, "The x coordinate.");
+        assert!(render("demo", &[m]).contains("## Methods"));
     }
 
     #[test]
