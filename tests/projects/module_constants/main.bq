@@ -1,0 +1,12 @@
+import limits;
+
+const DOUBLE = limits::MAX * 2;
+
+fn show() {
+    print(limits::GREETING);
+}
+
+show();
+print(limits::MAX);
+print(DOUBLE);
+print(limits::limit());

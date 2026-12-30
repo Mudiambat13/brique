@@ -1,0 +1,2 @@
+// error: a constant needs a value
+const N: Int;

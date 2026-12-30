@@ -1,0 +1,38 @@
+const PI: Float = 3.1415926535;
+const AREA = PI * RADIUS * RADIUS; // RADIUS is declared below
+const RADIUS: Float = 2.0;
+const WEEK = 7 * DAY;
+const DAY: Int = 24 * 60;
+const NAME = "BRI" + "QUE";
+const BIG = DAY > 1000 && !(WEEK == 0);
+const SKIPPED = false && 1 / 0 == 0;
+const LOW: Int = -5;
+
+fn label(n: Int) -> String {
+    const PREFIX = NAME + " #";
+    return PREFIX + "{n}";
+}
+
+fn shadow(DAY: Int) -> Int {
+    return DAY + 1;
+}
+
+print(AREA);
+print(WEEK);
+print(label(LOW));
+print(BIG);
+print(SKIPPED);
+print(shadow(1));
+
+for i in 0..2 {
+    const STEP = 10;
+    print(i * STEP);
+}
+
+if true {
+    let DAY = "monday";
+    print(DAY);
+}
+var total = 0;
+total += DAY;
+print(total);

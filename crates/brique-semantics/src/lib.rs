@@ -58,10 +58,13 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         cur_mod: String::new(),
         imports: HashMap::new(),
         public: HashSet::new(),
+        consts: HashMap::new(),
+        const_text: 0,
     };
     c.collect_imports(program);
     c.collect_types(&program.structs, &program.enums);
     c.collect_signatures(&program.funcs, MAX_PARAMS);
+    c.collect_consts(&program.consts);
     c.cur_mod = String::new();
 
     // Entry code first: function bodies can use its top-level variables.
@@ -143,6 +146,25 @@ struct Var {
     /// `None`: the declaration had an error; uses are accepted silently.
     ty: Option<Type>,
     mutable: bool,
+    /// `Some` for a `const`: the literal every use is replaced with. A
+    /// constant occupies no slot.
+    value: Option<hir::ExprKind>,
+}
+
+impl Var {
+    /// A constant; `known` is `None` when its declaration had an error.
+    fn constant(known: Option<(Type, hir::ExprKind)>) -> Var {
+        let (ty, value) = match known {
+            Some((ty, value)) => (Some(ty), value),
+            None => (None, hir::ExprKind::Unit),
+        };
+        Var {
+            slot: 0,
+            ty,
+            mutable: false,
+            value: Some(value),
+        }
+    }
 }
 
 struct Checker {
@@ -181,6 +203,10 @@ struct Checker {
     imports: HashMap<String, HashMap<String, String>>,
     /// Keys of items declared `pub`.
     public: HashSet<String>,
+    /// Top-level constants of every module, by key.
+    consts: HashMap<String, Var>,
+    /// Bytes of constant strings copied into their uses so far.
+    const_text: usize,
 }
 
 struct StructInfo {
@@ -204,6 +230,90 @@ enum CPat {
 /// Work allowed for one exhaustiveness check before giving up, so a hostile
 /// `match` cannot make the compiler run forever.
 const EXHAUSTIVENESS_BUDGET: usize = 200_000;
+
+fn constant_change(name: &str, span: Span) -> Diagnostic {
+    Diagnostic::error(format!("cannot change the constant `{name}`"), span)
+        .with_note("a `const` never changes; use `var` for a value that does")
+}
+
+/// Longest `String` one constant may hold, and the most constant text a
+/// program may copy into its uses. Constants can be built from constants, so
+/// without bounds a few lines could ask the compiler for gigabytes.
+const MAX_CONST_STRING: usize = 64 * 1024;
+const MAX_CONST_TEXT: usize = 16 * 1024 * 1024;
+
+/// The names a constant expression mentions.
+fn mentioned<'a>(e: &'a ast::Expr, out: &mut Vec<&'a str>) {
+    match &e.kind {
+        AE::Ident(n) => out.push(n),
+        AE::Unary { operand, .. } => mentioned(operand, out),
+        AE::Binary { lhs, rhs, .. } => {
+            mentioned(lhs, out);
+            mentioned(rhs, out);
+        }
+        _ => {}
+    }
+}
+
+/// Compute a constant expression with the rules of run time: `Int` overflow
+/// and division by zero are errors, reported here by the compiler.
+fn fold_const(e: &hir::Expr) -> Result<hir::ExprKind, Diagnostic> {
+    use hir::ExprKind as H;
+    let fail = |what: &str| Diagnostic::error(what.to_string(), e.span);
+    let overflow = || fail("this constant overflows `Int`");
+    let by_zero = || fail("division by zero in a constant");
+    Ok(match &e.kind {
+        H::Int(_) | H::Float(_) | H::Bool(_) | H::Str(_) => e.kind.clone(),
+        H::Unary { op, operand } => match (op, fold_const(operand)?) {
+            (UnaryOp::Neg, H::Int(n)) => H::Int(n.checked_neg().ok_or_else(overflow)?),
+            (UnaryOp::Neg, H::Float(n)) => H::Float(-n),
+            (UnaryOp::Not, H::Bool(b)) => H::Bool(!b),
+            _ => return Err(fail("this expression cannot be computed by the compiler")),
+        },
+        H::Binary { op, lhs, rhs } => {
+            use BinaryOp::*;
+            let l = fold_const(lhs)?;
+            // As at run time, the right side is skipped when the left decides.
+            match (op, &l) {
+                (And, H::Bool(false)) => return Ok(H::Bool(false)),
+                (Or, H::Bool(true)) => return Ok(H::Bool(true)),
+                _ => {}
+            }
+            match (op, l, fold_const(rhs)?) {
+                (Add, H::Int(a), H::Int(b)) => H::Int(a.checked_add(b).ok_or_else(overflow)?),
+                (Sub, H::Int(a), H::Int(b)) => H::Int(a.checked_sub(b).ok_or_else(overflow)?),
+                (Mul, H::Int(a), H::Int(b)) => H::Int(a.checked_mul(b).ok_or_else(overflow)?),
+                (Div | Rem, H::Int(_), H::Int(0)) => return Err(by_zero()),
+                (Div, H::Int(a), H::Int(b)) => H::Int(a.checked_div(b).ok_or_else(overflow)?),
+                (Rem, H::Int(a), H::Int(b)) => H::Int(a.checked_rem(b).ok_or_else(overflow)?),
+                (Add, H::Float(a), H::Float(b)) => H::Float(a + b),
+                (Sub, H::Float(a), H::Float(b)) => H::Float(a - b),
+                (Mul, H::Float(a), H::Float(b)) => H::Float(a * b),
+                (Div, H::Float(a), H::Float(b)) => H::Float(a / b),
+                (Rem, H::Float(a), H::Float(b)) => H::Float(a % b),
+                (Add, H::Str(a), H::Str(b)) => {
+                    if a.len() + b.len() > MAX_CONST_STRING {
+                        return Err(fail("this constant string is too long"));
+                    }
+                    H::Str(a + &b)
+                }
+                (Lt, H::Int(a), H::Int(b)) => H::Bool(a < b),
+                (Le, H::Int(a), H::Int(b)) => H::Bool(a <= b),
+                (Gt, H::Int(a), H::Int(b)) => H::Bool(a > b),
+                (Ge, H::Int(a), H::Int(b)) => H::Bool(a >= b),
+                (Lt, H::Float(a), H::Float(b)) => H::Bool(a < b),
+                (Le, H::Float(a), H::Float(b)) => H::Bool(a <= b),
+                (Gt, H::Float(a), H::Float(b)) => H::Bool(a > b),
+                (Ge, H::Float(a), H::Float(b)) => H::Bool(a >= b),
+                (Eq, a, b) => H::Bool(a == b),
+                (Ne, a, b) => H::Bool(a != b),
+                (And | Or, H::Bool(_), H::Bool(b)) => H::Bool(b),
+                _ => return Err(fail("this expression cannot be computed by the compiler")),
+            }
+        }
+        _ => return Err(fail("this expression cannot be computed by the compiler")),
+    })
+}
 
 fn and_all(mut conds: Vec<hir::Expr>, span: Span) -> hir::Expr {
     if conds.is_empty() {
@@ -670,7 +780,8 @@ impl Checker {
         };
         let known = self.fns.contains_key(&key)
             || self.structs.contains_key(&key)
-            || self.enums.contains_key(&key);
+            || self.enums.contains_key(&key)
+            || self.consts.contains_key(&key);
         if known && module_of(&key) != self.cur_mod && !self.public.contains(&key) {
             self.error(
                 Diagnostic::error(
@@ -751,6 +862,134 @@ impl Checker {
         }
     }
 
+    /// Evaluate the top-level constants. A constant may use one declared
+    /// later, or in another module, so they are computed in dependency order
+    /// (without recursion: a long chain must not overflow the stack).
+    fn collect_consts(&mut self, decls: &[ast::ConstDecl]) {
+        let mut index: HashMap<&str, usize> = HashMap::new();
+        for (i, d) in decls.iter().enumerate() {
+            let name = d.name.name.as_str();
+            if self.fns.contains_key(name) || self.consts.contains_key(name) {
+                let what = if self.consts.contains_key(name) {
+                    "constant"
+                } else {
+                    "function"
+                };
+                self.error(Diagnostic::error(
+                    format!("a {what} named `{name}` is already defined"),
+                    d.name.span,
+                ));
+                continue;
+            }
+            index.insert(name, i);
+            // A placeholder, so that uses stay silent if the value fails.
+            self.consts.insert(name.to_string(), Var::constant(None));
+            if d.public {
+                self.public.insert(name.to_string());
+            }
+        }
+
+        const NEW: u8 = 0;
+        const OPEN: u8 = 1;
+        const DONE: u8 = 2;
+        let mut state = vec![NEW; decls.len()];
+        for root in 0..decls.len() {
+            if index.get(decls[root].name.name.as_str()) != Some(&root) {
+                continue;
+            }
+            let mut stack = vec![root];
+            while let Some(&i) = stack.last() {
+                let d = &decls[i];
+                self.cur_mod = module_of(&d.name.name).to_string();
+                match state[i] {
+                    NEW => {
+                        state[i] = OPEN;
+                        let mut names = Vec::new();
+                        mentioned(&d.value, &mut names);
+                        for name in names {
+                            let Some(key) = self.const_key(name) else {
+                                continue;
+                            };
+                            let Some(&j) = index.get(key.as_str()) else {
+                                continue;
+                            };
+                            if state[j] == NEW {
+                                stack.push(j);
+                            } else if state[j] == OPEN {
+                                self.error(Diagnostic::error(
+                                    format!(
+                                        "the constant `{}` depends on itself",
+                                        decls[j].name.name
+                                    ),
+                                    d.value.span,
+                                ));
+                            }
+                        }
+                    }
+                    OPEN => {
+                        let known = self.const_value(d);
+                        self.consts
+                            .insert(d.name.name.clone(), Var::constant(known));
+                        state[i] = DONE;
+                        stack.pop();
+                    }
+                    _ => {
+                        stack.pop();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The type and value of one `const`, or `None` after reporting why it has
+    /// none.
+    fn const_value(&mut self, d: &ast::ConstDecl) -> Option<(Type, hir::ExprKind)> {
+        let declared = match &d.ty {
+            Some(t) => Some(self.resolve_type(t)?),
+            None => None,
+        };
+        if let Some((span, what)) = self.not_constant(&d.value) {
+            self.error(Diagnostic::error(what, span).with_note(
+                "a `const` is computed by the compiler from literals and other constants",
+            ));
+            return None;
+        }
+        let e = self.expr(&d.value)?;
+        if let Some(t) = declared {
+            if e.ty != t {
+                self.error(Diagnostic::error(
+                    format!("mismatched types: expected `{t}`, found `{}`", e.ty),
+                    e.span,
+                ));
+                return None;
+            }
+        }
+        match fold_const(&e) {
+            Ok(value) => Some((e.ty, value)),
+            Err(problem) => {
+                self.error(problem);
+                None
+            }
+        }
+    }
+
+    /// The first part of `e` that the compiler cannot compute.
+    fn not_constant(&self, e: &ast::Expr) -> Option<(Span, String)> {
+        match &e.kind {
+            AE::Int(_) | AE::Float(_) | AE::Bool(_) | AE::Str(_) => None,
+            AE::Ident(n) if self.is_constant(n) => None,
+            AE::Ident(n) => Some((e.span, format!("`{n}` is not a constant"))),
+            AE::Unary { operand, .. } => self.not_constant(operand),
+            AE::Binary { lhs, rhs, .. } => {
+                self.not_constant(lhs).or_else(|| self.not_constant(rhs))
+            }
+            _ => Some((
+                e.span,
+                "this expression cannot be computed by the compiler".to_string(),
+            )),
+        }
+    }
+
     /// Check one function body. Returns `None` if the declaration was rejected
     /// or its body has errors.
     fn function(&mut self, f: &ast::FnDecl, decl_index: usize) -> Option<hir::Function> {
@@ -784,6 +1023,7 @@ impl Checker {
                     slot,
                     ty: sig.ok.then(|| ty.clone()),
                     mutable: false,
+                    value: None,
                 },
             );
         }
@@ -958,19 +1198,45 @@ impl Checker {
         self.diags.push(d);
     }
 
-    /// The variable `name` stands for: a parameter or local first, then, in a
-    /// function of the entry file, a top-level variable.
+    /// What `name` stands for: a parameter, local or block constant first,
+    /// then, in a function of the entry file, a top-level variable, and
+    /// finally a top-level constant.
     fn lookup(&mut self, name: &str) -> Option<Var> {
         if let Some(v) = self.scopes.iter().rev().find_map(|s| s.get(name)) {
             return Some(v.clone());
         }
-        if self.ret.is_none() || !self.cur_mod.is_empty() {
-            return None;
+        if self.ret.is_some() && self.cur_mod.is_empty() {
+            if let Some(v) = self.main_vars.get(name).filter(|v| v.value.is_none()) {
+                let mut v = v.clone();
+                self.global_uses.push((self.cur_fn, v.slot));
+                v.slot |= hir::GLOBAL_SLOT;
+                return Some(v);
+            }
         }
-        let mut v = self.main_vars.get(name)?.clone();
-        self.global_uses.push((self.cur_fn, v.slot));
-        v.slot |= hir::GLOBAL_SLOT;
-        Some(v)
+        let key = self.const_key(name)?;
+        self.consts.get(&key).cloned()
+    }
+
+    /// The key of the top-level constant `name` refers to from the current
+    /// module, if there is one.
+    fn const_key(&self, name: &str) -> Option<String> {
+        let key = match name.split_once("::") {
+            Some((alias, rest)) => {
+                let target = self.imports.get(&self.cur_mod)?.get(alias)?;
+                format!("{target}::{rest}")
+            }
+            None if self.cur_mod.is_empty() => name.to_string(),
+            None => format!("{}::{name}", self.cur_mod),
+        };
+        self.consts.contains_key(&key).then_some(key)
+    }
+
+    /// Whether `name` currently stands for a constant.
+    fn is_constant(&self, name: &str) -> bool {
+        match self.scopes.iter().rev().find_map(|s| s.get(name)) {
+            Some(v) => v.value.is_some(),
+            None => self.const_key(name).is_some(),
+        }
     }
 
     fn stmts(&mut self, stmts: &[ast::Stmt]) -> Vec<hir::Stmt> {
@@ -1008,6 +1274,16 @@ impl Checker {
                         format!("`{name}` needs parentheses here: write `{name}(x)`"),
                         p.span,
                     ));
+                    return None;
+                }
+                if self.is_constant(name) {
+                    self.error(
+                        Diagnostic::error(
+                            format!("the constant `{name}` cannot be used as a pattern"),
+                            p.span,
+                        )
+                        .with_note("compare with `==`, or choose another name to bind the value"),
+                    );
                     return None;
                 }
                 if binds.iter().any(|(n, ..)| n == name) {
@@ -1640,6 +1916,7 @@ impl Checker {
                             slot: *slot,
                             ty: Some(vty.clone()),
                             mutable: false,
+                            value: None,
                         },
                     );
                 }
@@ -2023,6 +2300,7 @@ impl Checker {
                 slot: var_slot,
                 ty: Some(elem_ty),
                 mutable: false,
+                value: None,
             },
         );
         self.loop_depth += 1;
@@ -2255,6 +2533,19 @@ impl Checker {
 
     fn stmt(&mut self, s: &ast::Stmt) -> Option<hir::Stmt> {
         match &s.kind {
+            AS::Const(d) => {
+                let known = self.const_value(d);
+                let scope = self.scopes.last_mut().expect("scope stack is never empty");
+                if scope.contains_key(&d.name.name) {
+                    self.diags.push(Diagnostic::error(
+                        format!("`{}` is already declared in this scope", d.name.name),
+                        d.name.span,
+                    ));
+                } else {
+                    scope.insert(d.name.name.clone(), Var::constant(known));
+                }
+                None // nothing happens at run time
+            }
             AS::Let {
                 name,
                 mutable,
@@ -2297,8 +2588,10 @@ impl Checker {
                     (None, None) => None,
                 };
 
+                let top_level = self.ret.is_none() && self.scopes.len() == 1;
+                let taken = top_level && self.consts.contains_key(&name.name);
                 let scope = self.scopes.last_mut().expect("scope stack is never empty");
-                if scope.contains_key(&name.name) {
+                if scope.contains_key(&name.name) || taken {
                     self.diags.push(
                         Diagnostic::error(
                             format!("`{}` is already declared in this scope", name.name),
@@ -2318,6 +2611,7 @@ impl Checker {
                         slot,
                         ty: var_ty,
                         mutable: *mutable,
+                        value: None,
                     },
                 );
                 if self.ret.is_none() && self.scopes.len() == 1 {
@@ -2531,6 +2825,10 @@ impl Checker {
             self.unknown_variable(&target.name, target.span);
             return None;
         };
+        if var.value.is_some() {
+            self.error(constant_change(&target.name, target.span));
+            return None;
+        }
         if !var.mutable {
             self.error(
                 Diagnostic::error(
@@ -2770,6 +3068,7 @@ impl Checker {
                 slot,
                 ty: init.as_ref().map(|v| v.ty.clone()),
                 mutable: false,
+                value: None,
             };
             if let Some(scope) = self.scopes.last_mut() {
                 scope.insert("$v".to_string(), var);
@@ -2819,6 +3118,10 @@ impl Checker {
             self.unknown_variable(&target.name, target.span);
             return None;
         };
+        if var.value.is_some() {
+            self.error(constant_change(&target.name, target.span));
+            return None;
+        }
         if !var.mutable {
             self.error(
                 Diagnostic::error(
@@ -2962,6 +3265,10 @@ impl Checker {
             self.unknown_variable(&target.name, target.span);
             return None;
         };
+        if var.value.is_some() {
+            self.error(constant_change(&target.name, target.span));
+            return None;
+        }
         if !var.mutable {
             self.error(
                 Diagnostic::error(
@@ -3111,6 +3418,10 @@ impl Checker {
             None => None, // poisoned declaration, already reported
         };
         let value = self.expr_with(&args[1], elem.as_ref());
+        if var.value.is_some() {
+            self.error(constant_change(name, args[0].span));
+            return None;
+        }
         if !var.mutable {
             self.error(
                 Diagnostic::error(
@@ -3200,6 +3511,10 @@ impl Checker {
             (None, _) => None,
         };
         let value = self.expr_with(&args[1], key_ty.as_ref());
+        if var.value.is_some() {
+            self.error(constant_change(var_name, args[0].span));
+            return None;
+        }
         if !var.mutable {
             self.error(
                 Diagnostic::error(
@@ -3624,6 +3939,27 @@ impl Checker {
             AE::Str(s) => (hir::ExprKind::Str(s.clone()), Type::String),
             AE::Interp(parts) => return self.interpolation(parts, span),
             AE::Ident(name) => match self.lookup(name) {
+                Some(Var {
+                    value: Some(value),
+                    ty,
+                    ..
+                }) => {
+                    if name.contains("::") {
+                        self.resolve_item(name, span); // reports a private one
+                    }
+                    let ty = ty?;
+                    if let hir::ExprKind::Str(s) = &value {
+                        self.const_text += s.len();
+                        if self.const_text > MAX_CONST_TEXT {
+                            self.error(Diagnostic::error(
+                                "constant strings are copied too many times",
+                                span,
+                            ));
+                            return None;
+                        }
+                    }
+                    (value, ty)
+                }
                 Some(v) => (hir::ExprKind::Local(v.slot), v.ty?),
                 None => {
                     self.unknown_variable(name, span);

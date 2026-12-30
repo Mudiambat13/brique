@@ -1,0 +1,6 @@
+// error: unknown variable `K`
+if true {
+    const K = 1;
+    print(K);
+}
+print(K);

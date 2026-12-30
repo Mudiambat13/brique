@@ -1,0 +1,2 @@
+// error: depends on itself
+const A: Int = A * 2;

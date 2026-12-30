@@ -1,0 +1,7 @@
+pub const MAX: Int = 3 * LIMIT;
+const LIMIT = 4;
+pub const GREETING = "salut";
+
+pub fn limit() -> Int {
+    return LIMIT;
+}

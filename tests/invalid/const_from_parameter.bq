@@ -1,0 +1,5 @@
+// error: is not a constant
+fn f(a: Int) -> Int {
+    const B = a;
+    return B;
+}

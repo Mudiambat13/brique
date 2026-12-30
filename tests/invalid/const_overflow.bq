@@ -1,0 +1,2 @@
+// error: overflows `Int`
+const BIG: Int = 9000000000000000000 * 2;

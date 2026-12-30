@@ -1,6 +1,9 @@
 (* BRIQUE 0.4.0-dev grammar. Notation: ISO-style EBNF; {x} zero or more, [x] optional. *)
 
-program        = { function | struct_decl | enum_decl | statement } ;
+program        = { const_decl | function | struct_decl | enum_decl | statement } ;
+
+const_decl     = "const" , identifier , [ ":" , type ] , "=" , expression , ";" ;
+                 (* also a statement; the value is computed by the compiler *)
 
 enum_decl      = "enum" , identifier , "{" , [ variant , { "," , variant } , [ "," ] ] , "}" ;
 variant        = identifier , [ "(" , type , { "," , type } , [ "," ] , ")" ] ;
@@ -11,7 +14,7 @@ function       = [ "async" ] , "fn" , identifier , "(" , [ param , { "," , param
                  [ "->" , type ] , block ;     (* top level only *)
 param          = identifier , ":" , type ;
 
-statement      = let_stmt | assign_stmt | if_stmt | while_stmt | loop_stmt | for_stmt
+statement      = let_stmt | const_decl | assign_stmt | if_stmt | while_stmt | loop_stmt | for_stmt
                | match_stmt
                | "break" , ";" | "continue" , ";"
                | "return" , [ expression ] , ";" | block | expr_stmt ;
@@ -33,7 +36,7 @@ pattern        = "_" | identifier | [ "-" ] integer | "true" | "false" | string
                | ( "Ok" | "Err" ) , "(" , [ pattern ] , ")"
                | "(" , pattern , ")" ;
 import_decl   = "import" , identifier , { ( "::" | "." ) , identifier } , ";" ;   (* at most 8 segments *)
-visibility    = [ "pub" ] ;   (* before fn, struct, enum *)
+visibility    = [ "pub" ] ;   (* before const, fn, struct, enum *)
 (* qualified_name = alias "::" identifier, where alias is the last segment of an import *)
 struct_pattern = identifier , "{" , [ field_pat , { "," , field_pat } , [ "," ] ] , [ ".." ] , "}" ;
 field_pat     = identifier , [ ":" , pattern ] ;
@@ -83,4 +86,4 @@ escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
 comment        = "//" , { any - newline } | "/*" , { any } , "*/" ;
 
 (* Reserved, not yet usable:
-   const trait impl                               *)
+   trait impl                                     *)

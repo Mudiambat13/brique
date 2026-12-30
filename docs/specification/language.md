@@ -298,8 +298,8 @@ match p { shapes::Point { x, .. } => { print(x); } }
 * Qualified names work wherever a name does: functions (`b::f(x)`), struct
   literals and types (`b::P { .. }`, `x: b::P`), enums (`b::E::V(..)`) and
   patterns. Items of the module itself are used unqualified.
-* Only items declared `pub` (`pub fn`, `pub struct`, `pub enum`) can be used
-  from other modules; fields of a public struct are all accessible.
+* Only items declared `pub` (`pub const`, `pub fn`, `pub struct`, `pub enum`)
+  can be used from other modules; fields of a public struct are all accessible.
 * A module file contains only declarations and `import`s; statements belong in
   the entry file. Imports must come before the code that uses them.
 * Imports may be circular. Two imports with the same last segment in one file
@@ -467,6 +467,28 @@ print(total);   // 2
 * In an assignment through several levels, such as `grid[0][0] = f();`, `f` runs
   before `grid[0]` is copied, so changes `f` makes to `grid` are kept.
 * The native backend does not support them yet; `--native` says so.
+
+### Constants
+
+`const NAME [: Type] = expr;` names a value the compiler computes:
+
+```bq
+const DAY: Int = 24 * 60;
+const WEEK = 7 * DAY;
+const TITLE = "BRI" + "QUE";
+```
+
+* The expression may use literals, other constants, operators and parentheses;
+  no variables and no calls. Its type is `Int`, `Float`, `Bool` or `String`.
+* What would fail at run time fails at compile time: `Int` overflow and
+  division by zero. As at run time, `&&` and `||` skip the right side when the
+  left one decides. A constant string is at most 64 KiB.
+* At the top level a constant is visible everywhere in its module, including
+  before its declaration and inside functions, and `pub const` exports it.
+  Constants may not depend on each other in a circle. Inside a block it follows
+  the same scope rules as `let`.
+* A constant cannot be assigned to, and cannot be used as a `match` pattern.
+* Naming conventions are free; `UPPER_CASE` is customary.
 
 ## Assignment
 

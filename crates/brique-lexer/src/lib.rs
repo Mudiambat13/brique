@@ -5,13 +5,14 @@ use brique_diagnostics::{Diagnostic, Span};
 
 /// Words reserved by the language design but not implemented in this version.
 /// Reserving them now keeps programs written today valid tomorrow.
-pub const RESERVED: &[&str] = &["const", "trait", "impl"];
+pub const RESERVED: &[&str] = &["trait", "impl"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // keywords
     Let,
     Var,
+    Const,
     Fn,
     Async,
     Await,
@@ -105,6 +106,7 @@ impl TokenKind {
         match self {
             TokenKind::Let => "`let`".into(),
             TokenKind::Var => "`var`".into(),
+            TokenKind::Const => "`const`".into(),
             TokenKind::Fn => "`fn`".into(),
             TokenKind::Return => "`return`".into(),
             TokenKind::Arrow => "`->`".into(),
@@ -366,6 +368,7 @@ impl Lexer<'_> {
         let kind = match text {
             "let" => TokenKind::Let,
             "var" => TokenKind::Var,
+            "const" => TokenKind::Const,
             "fn" => TokenKind::Fn,
             "return" => TokenKind::Return,
             "while" => TokenKind::While,

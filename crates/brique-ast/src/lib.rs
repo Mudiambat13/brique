@@ -14,6 +14,18 @@ pub struct Program {
     pub stmts: Vec<Stmt>,
     /// `import` declarations of every module.
     pub imports: Vec<ImportDecl>,
+    /// Top-level `const` declarations, in source order.
+    pub consts: Vec<ConstDecl>,
+}
+
+/// `const NAME: Type = expression;` — a value computed by the compiler.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstDecl {
+    pub public: bool,
+    pub name: Ident,
+    pub ty: Option<TypeRef>,
+    pub value: Expr,
+    pub span: Span,
 }
 
 /// `import a::b;` — module `a::b` is loaded from `a/b.bq` and used as `b::name`.
@@ -190,6 +202,9 @@ pub struct Stmt {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {
+    /// A `const` declared inside a block (top-level ones are in
+    /// [`Program::consts`]).
+    Const(Box<ConstDecl>),
     Let {
         name: Ident,
         /// `true` for `var`, `false` for `let`.

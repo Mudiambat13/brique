@@ -50,6 +50,7 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
     let mut structs = Vec::new();
     let mut enums = Vec::new();
     let mut imports = Vec::new();
+    let mut consts = Vec::new();
     while !p.at(&TokenKind::Eof) && !p.too_many_errors() {
         let before = p.pos;
         let depth = p.depth;
@@ -59,14 +60,18 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
             if !p.is_extern()
                 && !matches!(
                     p.cur().kind,
-                    TokenKind::Fn | TokenKind::Async | TokenKind::Enum | TokenKind::Struct
+                    TokenKind::Fn
+                        | TokenKind::Async
+                        | TokenKind::Enum
+                        | TokenKind::Struct
+                        | TokenKind::Const
                 )
             {
                 let span = p.cur().span;
                 p.diags.push(
                     Diagnostic::error(
                         format!(
-                            "expected `fn`, `struct` or `enum` after `pub`, found {}",
+                            "expected `fn`, `struct`, `enum` or `const` after `pub`, found {}",
                             p.cur().kind.describe()
                         ),
                         span,
@@ -89,6 +94,8 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
             p.struct_decl(public).map(|d| structs.push(d))
         } else if p.at(&TokenKind::Import) {
             p.import_decl().map(|d| imports.push(d))
+        } else if p.at(&TokenKind::Const) {
+            p.const_decl(public).map(|d| consts.push(d))
         } else {
             p.stmt().map(|s| stmts.push(s))
         };
@@ -112,6 +119,7 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
             enums,
             stmts,
             imports,
+            consts,
         },
         p.diags,
     )
@@ -246,6 +254,7 @@ impl Parser {
                 }
                 TokenKind::Let
                 | TokenKind::Var
+                | TokenKind::Const
                 | TokenKind::If
                 | TokenKind::While
                 | TokenKind::For
@@ -306,6 +315,7 @@ impl Parser {
     fn stmt(&mut self) -> PResult<Stmt> {
         match &self.cur().kind {
             TokenKind::Let | TokenKind::Var => self.let_stmt(),
+            TokenKind::Const => self.const_stmt(),
             TokenKind::If => self.if_stmt(),
             TokenKind::While => self.while_stmt(),
             TokenKind::Loop => self.loop_stmt(),
@@ -777,6 +787,36 @@ impl Parser {
                 ty,
                 init,
             },
+        })
+    }
+
+    #[inline(never)]
+    fn const_stmt(&mut self) -> PResult<Stmt> {
+        let d = self.const_decl(false)?;
+        Ok(Stmt {
+            span: d.span,
+            kind: StmtKind::Const(Box::new(d)),
+        })
+    }
+
+    fn const_decl(&mut self, public: bool) -> PResult<ConstDecl> {
+        let start = self.advance().span.start; // `const`
+        let name = self.ident("after `const`")?;
+        let ty = if self.at(&TokenKind::Colon) {
+            self.advance();
+            Some(self.type_ref()?)
+        } else {
+            None
+        };
+        self.expect(TokenKind::Assign, " (a constant needs a value)")?;
+        let value = self.expr()?;
+        self.expect_semi(" after the constant")?;
+        Ok(ConstDecl {
+            public,
+            name,
+            ty,
+            value,
+            span: Span::new(start, self.prev_end()),
         })
     }
 

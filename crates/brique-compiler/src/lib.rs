@@ -150,6 +150,9 @@ fn parse_all(file: &SourceFile) -> Result<brique_ast::Program, Vec<Diagnostic>> 
         for f in &mut prog.funcs {
             f.name.name.insert_str(0, &prefix);
         }
+        for c in &mut prog.consts {
+            c.name.name.insert_str(0, &prefix);
+        }
         for s in &mut prog.structs {
             s.name.name.insert_str(0, &prefix);
         }
@@ -178,11 +181,12 @@ fn parse_all(file: &SourceFile) -> Result<brique_ast::Program, Vec<Diagnostic>> 
             if let Some(s) = prog.stmts.first() {
                 diags.push(
                     Diagnostic::error("a module can only contain declarations", s.span)
-                        .with_note("put statements in the entry file; modules hold `fn`, `struct`, `enum` and `import`"),
+                        .with_note("put statements in the entry file; modules hold `const`, `fn`, `struct`, `enum` and `import`"),
                 );
             }
         }
         merged.funcs.append(&mut prog.funcs);
+        merged.consts.append(&mut prog.consts);
         merged.structs.append(&mut prog.structs);
         merged.enums.append(&mut prog.enums);
         merged.imports.append(&mut prog.imports);

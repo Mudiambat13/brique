@@ -1,0 +1,2 @@
+const SECRET = 1;
+pub fn f() { }

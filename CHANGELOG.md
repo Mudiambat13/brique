@@ -10,6 +10,9 @@ The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
+- `const NAME [: Type] = expr;`, at the top level (with `pub`) or in a block:
+  `Int`, `Float`, `Bool` and `String` values computed by the compiler.
+  `const` is no longer a reserved word.
 - Functions can use the variables declared at the top level of the entry file
   (`var` ones can be changed). Calling a function before a variable it needs is
   initialized is a compile error. Not yet supported by `--native`.

@@ -2,7 +2,7 @@
 //!
 //! Token based, like the formatter: it never parses expressions. A doc comment
 //! is the run of `///` lines that ends on the line just above a top-level
-//! `fn`, `struct` or `enum` (with an optional `pub`). `//!` lines at the very
+//! `const`, `fn`, `struct` or `enum` (with an optional `pub`). `//!` lines at the very
 //! top of a file document the module. Signatures are taken from the source
 //! text, so they are exactly what the author wrote (normalized by the
 //! formatter).
@@ -11,6 +11,7 @@ use brique_lexer::{lex, Token, TokenKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemKind {
+    Constant,
     Function,
     Struct,
     Enum,
@@ -117,6 +118,7 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
                 TokenKind::Pub
                     | TokenKind::Async
                     | TokenKind::Fn
+                    | TokenKind::Const
                     | TokenKind::Struct
                     | TokenKind::Enum
             ) || is_extern(&tokens, i));
@@ -138,6 +140,7 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
             }
         }
         let Some(kind) = tokens.get(kw).and_then(|k| match k.kind {
+            TokenKind::Const => Some(ItemKind::Constant),
             TokenKind::Fn => Some(ItemKind::Function),
             TokenKind::Struct => Some(ItemKind::Struct),
             TokenKind::Enum => Some(ItemKind::Enum),
@@ -155,8 +158,8 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
         let doc_text = doc_lines(gap, "///").join("\n");
         // extent: function signature stops before the body `{`; struct/enum
         // run to the matching `}`
-        let (end_tok, next) = if external {
-            extern_extent(&tokens, kw)
+        let (end_tok, next) = if external || kind == ItemKind::Constant {
+            semicolon_extent(&tokens, kw)
         } else {
             extent(&tokens, kw, &kind)
         };
@@ -182,8 +185,8 @@ fn is_extern(tokens: &[Token], i: usize) -> bool {
         )
 }
 
-/// An `extern` declaration has no body: it ends at its `;`.
-fn extern_extent(tokens: &[Token], kw: usize) -> (usize, usize) {
+/// `extern` declarations and constants have no body: they end at their `;`.
+fn semicolon_extent(tokens: &[Token], kw: usize) -> (usize, usize) {
     let mut j = kw;
     while j + 1 < tokens.len() && !matches!(tokens[j].kind, TokenKind::Semi | TokenKind::Eof) {
         j += 1;
@@ -245,6 +248,7 @@ pub fn render(title: &str, modules: &[ModuleDoc]) -> String {
             out.push_str("\n\n");
         }
         for (kind, heading) in [
+            (ItemKind::Constant, "Constants"),
             (ItemKind::Function, "Functions"),
             (ItemKind::Struct, "Structs"),
             (ItemKind::Enum, "Enums"),
@@ -328,6 +332,19 @@ mod tests {
         assert!(m.items[3].signature.starts_with("pub enum Dir {"));
         assert!(m.items[3].signature.contains("    North,"));
         assert_eq!(m.items[4].doc, "", "a blank line detaches the comment");
+    }
+
+    #[test]
+    fn constants_are_documented() {
+        let m = document(
+            "",
+            "/// Highest level.\npub const MAX: Int=10;\nfn f() {\n    const INNER = 1;\n}\n",
+        );
+        let names: Vec<_> = m.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["MAX", "f"]);
+        assert!(m.items[0].public);
+        assert_eq!(m.items[0].signature, "pub const MAX: Int = 10;");
+        assert!(render("demo", &[m]).contains("## Constants"));
     }
 
     #[test]

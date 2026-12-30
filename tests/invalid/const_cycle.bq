@@ -1,0 +1,4 @@
+// error: depends on itself
+const A = B + 1;
+const B = A + 1;
+print(A);

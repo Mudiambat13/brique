@@ -1,0 +1,2 @@
+// error: cannot be computed by the compiler
+const N = len([1, 2]);

@@ -146,6 +146,7 @@ fn is_keyword(k: &TokenKind) -> bool {
         k,
         TokenKind::Let
             | TokenKind::Var
+            | TokenKind::Const
             | TokenKind::Fn
             | TokenKind::Async
             | TokenKind::Await

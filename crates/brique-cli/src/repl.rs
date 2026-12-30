@@ -99,7 +99,7 @@ pub fn open_brackets(text: &str) -> i64 {
 }
 
 const HELP: &str = "\
-Enter a statement, a declaration (fn, struct, enum) or an expression.
+Enter a statement, a declaration (const, fn, struct, enum) or an expression.
   :help     this text
   :source   show the accepted source
   :reset    forget everything
