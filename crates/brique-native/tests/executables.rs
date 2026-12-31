@@ -1,6 +1,5 @@
 //! Executables made by `build` must behave exactly like the VM: same output,
 //! same error, same exit code. They are really linked and run here.
-#![cfg(unix)]
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -44,7 +43,9 @@ fn vm(file: &SourceFile) -> Ran {
 /// `None` when the program does not compile.
 fn executable(dir: &Dir, file: &SourceFile, release: bool) -> Option<Ran> {
     let hir = check(file).ok()?;
-    let exe = dir.0.join("program");
+    let exe = dir
+        .0
+        .join(format!("program{}", std::env::consts::EXE_SUFFIX));
     let options = Options {
         release,
         allow_fs: false,
@@ -147,7 +148,9 @@ fn text_made_in_a_loop_is_freed() {
     let src = "var s = \"0123456789abcdef\";\nvar i = 0;\nwhile i < 16 { s = s + s; i += 1; }\nvar n = 0;\nfor k in 0..2000 { let t = s + \"{k}\"; let l = [t]; n += len(l) + len(t); }\nprint(n);\n";
     let file = SourceFile::new("t.bq", src);
     let hir = check(&file).unwrap();
-    let exe = dir.0.join("program");
+    let exe = dir
+        .0
+        .join(format!("program{}", std::env::consts::EXE_SUFFIX));
     build(&hir, &file, &exe, Options::default()).unwrap();
     let o = Command::new("sh")
         .args(["-c", "ulimit -v 1200000; exec \"$0\""])
@@ -163,7 +166,9 @@ fn files_need_a_permission_given_when_building() {
     let dir = Dir::new("files");
     let file = SourceFile::new("t.bq", "print(file_exists(\"/\"));\n");
     let hir = check(&file).unwrap();
-    let exe = dir.0.join("program");
+    let exe = dir
+        .0
+        .join(format!("program{}", std::env::consts::EXE_SUFFIX));
     for allow_fs in [false, true] {
         let options = Options {
             release: false,
@@ -182,10 +187,17 @@ fn c_functions_need_a_permission_given_when_building() {
     let dir = Dir::new("c");
     let file = SourceFile::new(
         "t.bq",
-        "extern fn labs(n: Int) -> Int;\nextern fn no_such_symbol(n: Int);\nprint(labs(-3));\nno_such_symbol(1);\n",
+        // `long` has 32 bits on Windows, whose programs export no C functions
+        if cfg!(windows) {
+            "extern \"msvcrt.dll\" fn _abs64(n: Int) -> Int;\nextern \"msvcrt.dll\" fn no_such_symbol(n: Int);\nprint(_abs64(-3));\nno_such_symbol(1);\n"
+        } else {
+            "extern fn labs(n: Int) -> Int;\nextern fn no_such_symbol(n: Int);\nprint(labs(-3));\nno_such_symbol(1);\n"
+        },
     );
     let hir = check(&file).unwrap();
-    let exe = dir.0.join("program");
+    let exe = dir
+        .0
+        .join(format!("program{}", std::env::consts::EXE_SUFFIX));
     for allow_ffi in [false, true] {
         let options = Options {
             release: allow_ffi,
@@ -200,7 +212,7 @@ fn c_functions_need_a_permission_given_when_building() {
         let expected = if allow_ffi {
             "cannot find `no_such_symbol`"
         } else {
-            "`labs` refused"
+            "refused: foreign calls are disabled"
         };
         assert!(said.contains(expected), "{said}");
     }

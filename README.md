@@ -125,7 +125,7 @@ cargo install --path crates/brique-cli
 | Cooperative `async` tasks | ✅ one thread; no timers or channels |
 | C calls | ✅ numbers only |
 | Standard library | 🟡 strings, lists, math, files; no network |
-| Native code and executables | 🟡 the whole language; no cross-compilation, no executables on Windows |
+| Native code and executables | 🟡 the whole language; no cross-compilation |
 | Packages (Stone) | 🟡 local and git; no registry |
 | Language server | ✅ errors, completion, hover, definitions, outline, formatting |
 | Closures and functions as values | ✅ `map`, `filter`, `fold`, `any`, `all` |
@@ -389,8 +389,8 @@ brique build --release
 ```
 
 The executable runs without BRIQUE. Add `--allow-fs` or `--allow-ffi` if the
-program uses files or calls C. Linking needs a C compiler (`gcc` or `clang`).
-Tested on Linux and macOS; Windows is not supported yet. More in
+program uses files or calls C. On Linux and macOS, linking
+needs a C compiler (`gcc` or `clang`); Windows needs nothing. More in
 [docs/native.md](docs/native.md).
 
 ## Command-line interface
@@ -485,7 +485,7 @@ examples of this page are run by the tests.
 | 0.10.0 | Generics, closures, packages, ready-made programs | ✅ |
 | 1.0.0 | Stable language | Planned |
 
-Next: executables on Windows, renaming and references in the language server.
+Next: a larger standard library (folders, processes, time, network).
 
 ## Documentation
 

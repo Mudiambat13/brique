@@ -40,7 +40,7 @@ brique clean                     # supprime l'exécutable du projet
 Cranelift écrit un fichier objet, lié à un petit moteur d'exécution que `brique`
 contient. Le résultat n'a besoin ni de BRIQUE ni des sources.
 
-* L'édition de liens demande un compilateur C : `cc`, ou celui que nomme la
+* Sous Linux et macOS, il faut un compilateur C : `cc`, ou celui que nomme la
   variable `CC`.
 * Un exécutable a les codes de sortie de `brique run`.
 * Il ne peut ni lire ni écrire de fichiers s'il n'a pas été construit avec
@@ -48,7 +48,10 @@ contient. Le résultat n'a besoin ni de BRIQUE ni des sources.
   est cherchée au premier appel d'une de ses fonctions.
 * `--target` n'accepte que le système pour lequel `brique` a été construit : pas
   de compilation croisée. Pas non plus d'informations de débogage.
-* Testé sous Linux et macOS. Refusé sous Windows.
+* Sous Windows, il ne faut rien de plus : `brique` contient un programme complet, et
+  ajoute le code machine à une copie. Le `.exe` ne dépend que de Windows. Comme il
+  n'est pas signé, Windows peut afficher un avertissement s'il a été téléchargé.
+* Testé sous Linux, macOS et Windows.
 
 ## Construire brique sans le code natif
 

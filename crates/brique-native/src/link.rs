@@ -1,5 +1,5 @@
 //! From an object file to an executable, with the system's C compiler as the
-//! linker driver.
+//! linker driver. Windows needs none (see `pe.rs`).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -35,7 +35,23 @@ fn failed(what: &str, e: &std::io::Error) -> NativeError {
     NativeError::Backend(format!("{what}: {e}"))
 }
 
+/// Replace a running or old executable instead of writing into it.
+fn remove(output: &Path) -> Result<(), NativeError> {
+    if output.is_file() {
+        std::fs::remove_file(output)
+            .map_err(|e| failed(&format!("cannot replace `{}`", output.display()), &e))?;
+    }
+    Ok(())
+}
+
 pub fn executable(object: &[u8], output: &Path, release: bool) -> Result<(), NativeError> {
+    if cfg!(windows) {
+        let exe = crate::pe::link(brique_runtime::archive::BYTES, object)
+            .map_err(NativeError::Backend)?;
+        remove(output)?;
+        return std::fs::write(output, exe)
+            .map_err(|e| failed(&format!("cannot write `{}`", output.display()), &e));
+    }
     let scratch = Scratch::new().map_err(|e| failed("cannot create a temporary directory", &e))?;
     let file = |name: &str| scratch.0.join(name);
     let (obj, archive, exe) = (file("program.o"), file("runtime.a"), file("program"));
@@ -74,11 +90,7 @@ pub fn executable(object: &[u8], output: &Path, release: bool) -> Result<(), Nat
             text.trim()
         )));
     }
-    // replace a running or old executable instead of writing into it
-    if output.is_file() {
-        std::fs::remove_file(output)
-            .map_err(|e| failed(&format!("cannot replace `{}`", output.display()), &e))?;
-    }
+    remove(output)?;
     std::fs::copy(&exe, output)
         .map(|_| ())
         .map_err(|e| failed(&format!("cannot write `{}`", output.display()), &e))

@@ -99,7 +99,7 @@ Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installatio
 | Tâches `async` coopératives | ✅ un seul fil ; ni minuteurs ni canaux |
 | Appels C | ✅ nombres seulement |
 | Bibliothèque standard | 🟡 textes, listes, maths, fichiers ; pas de réseau |
-| Code natif et exécutables | 🟡 tout le langage ; ni compilation croisée, ni exécutables sous Windows |
+| Code natif et exécutables | 🟡 tout le langage ; pas de compilation croisée |
 | Paquets (Stone) | 🟡 locaux et git ; pas de registre |
 | Serveur de langage | ✅ erreurs, complétion, survol, définitions, plan, mise en forme |
 | Parallélisme | ❌ prévu |
@@ -295,9 +295,8 @@ brique build --release
 ```
 
 L'exécutable marche sans BRIQUE. Ajoutez `--allow-fs` ou `--allow-ffi` si le
-programme utilise des fichiers ou appelle du C. Il faut un compilateur C (`gcc`
-ou `clang`). Testé sous Linux et macOS, pas encore possible sous Windows. Plus de
-détails : [Le code natif](docs/fr/natif.md).
+programme utilise des fichiers ou appelle du C. Sous Linux et macOS, il faut
+un compilateur C (`gcc` ou `clang`) ; sous Windows, rien de plus. Plus de détails : [Le code natif](docs/fr/natif.md).
 
 ## Les commandes
 

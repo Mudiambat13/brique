@@ -239,7 +239,7 @@ Only scalars cross the boundary:
 
 | Declared | C type | Seen from Brique as |
 |---|---|---|
-| `Int` | `int64_t` / `long` | `Int` |
+| `Int` | `int64_t`; `long` on Linux and macOS, `long long` on Windows | `Int` |
 | `Int32` | `int` | `Int32` |
 | `Float` | `double` | `Float` |
 | `Unit` (return only) | `void` | `Unit` |

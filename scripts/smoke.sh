@@ -33,8 +33,6 @@ expect() {
 expect brique run
 expect brique run --native
 brique fmt --check
-if [ "${OS:-}" != Windows_NT ]; then
-    # needs a C compiler, and nothing of Rust
-    brique build --release
-    expect ./build/app
-fi
+# needs a C compiler, except on Windows, and nothing of Rust
+brique build --release
+expect ./build/app

@@ -37,14 +37,18 @@ brique clean                     # deletes the executable of the project
 Cranelift writes an object file, which is linked with a small runtime that
 `brique` carries. The result needs neither BRIQUE nor the sources.
 
-* Linking needs a C compiler: `cc`, or the one named by the variable `CC`.
+* On Linux and macOS, linking needs a C compiler: `cc`, or the one named by the
+  variable `CC`.
 * An executable has the exit codes of `brique run`.
 * It cannot read or write files unless it was built with `--allow-fs`, nor call
   C functions without `--allow-ffi`. Libraries are looked for when the first
   function of theirs is called.
 * `--target` accepts only the system `brique` itself was built for: there is no
   cross-compilation. There is no debug information either.
-* Tested on Linux and macOS. Windows is refused.
+* On Windows nothing else is needed: `brique` carries a complete program and adds
+  the machine code to a copy of it. The `.exe` depends only on Windows itself. As
+  it is not signed, Windows may warn about one downloaded from the web.
+* Tested on Linux, macOS and Windows.
 
 ## Building brique without it
 

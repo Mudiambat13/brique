@@ -253,7 +253,7 @@ Seuls des nombres passent :
 
 | Déclaré | Type C | Vu de BRIQUE |
 |---|---|---|
-| `Int` | `int64_t` / `long` | `Int` |
+| `Int` | `int64_t` ; `long` sous Linux et macOS, `long long` sous Windows | `Int` |
 | `Int32` | `int` | `Int32` |
 | `Float` | `double` | `Float` |
 | `Unit` (retour seulement) | `void` | `Unit` |

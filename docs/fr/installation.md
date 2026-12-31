@@ -64,9 +64,9 @@ Le programme est dans `src/main.bq`. Pour l'écrire confortablement, installez
 [l'extension VS Code](vscode.md).
 
 Pour utiliser des paquets venus de git, il faut aussi `git`. Pour faire des
-exécutables avec `brique build`, il faut un compilateur C :
-`sudo apt install gcc` sous Debian et Ubuntu, `xcode-select --install` sous macOS.
-Les exécutables ne sont pas encore possibles sous Windows.
+exécutables avec `brique build`, il faut un compilateur C sous Linux
+(`sudo apt install gcc` sous Debian et Ubuntu) et macOS (`xcode-select --install`).
+Sous Windows, il ne faut rien de plus.
 
 ## Mettre à jour
 

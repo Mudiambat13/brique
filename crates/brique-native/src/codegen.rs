@@ -157,6 +157,7 @@ struct Shared<'p> {
     globals: HashMap<u32, i32>,
     /// Whether calls must check the stack, because they may run in a task.
     tasks: bool,
+    near: bool,
     /// For each `async fn` that is called, the code that starts it.
     starters: HashMap<u32, FuncId>,
     largest_frame: usize,
@@ -220,10 +221,13 @@ pub fn object(program: &hir::Program, file: &SourceFile, options: crate::Options
     // executable also runs on another computer
     let builder =
         cranelift_codegen::isa::lookup_by_name(runtime::archive::TARGET).map_err(backend)?;
-    let isa = isa(builder, true, options.release)?;
+    // For Windows, `pe.rs` puts the code and the runtime side by side: every
+    // address is near, and is written relative to where it is used.
+    let near = runtime::archive::TARGET.contains("windows");
+    let isa = isa(builder, !near, options.release)?;
     let ob = ObjectBuilder::new(isa, "brique", default_libcall_names()).map_err(backend)?;
     let mut module = ObjectModule::new(ob);
-    let (_, data) = lower(&mut module, program, file)?;
+    let (_, data) = lower(&mut module, program, file, near)?;
     let bytes = runtime::encode(&data, options.allow_fs, options.allow_ffi);
     let length = (bytes.len() as u64).to_le_bytes().to_vec();
     for (name, bytes) in [("brique_program", bytes), ("brique_program_length", length)] {
@@ -242,35 +246,11 @@ pub fn object(program: &hir::Program, file: &SourceFile, options: crate::Options
 pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
     let isa = isa(cranelift_native::builder().map_err(backend)?, false, true)?;
     let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
-    for (name, address) in [
-        ("rt_clone", runtime::rt_clone as *const u8),
-        ("rt_drop", runtime::rt_drop as *const u8),
-        ("rt_print", runtime::rt_print as *const u8),
-        ("rt_concat", runtime::rt_concat as *const u8),
-        ("rt_variant", runtime::rt_variant as *const u8),
-        ("rt_code", runtime::rt_code as *const u8),
-        ("rt_field", runtime::rt_field as *const u8),
-        ("rt_index", runtime::rt_index as *const u8),
-        ("rt_unwrap", runtime::rt_unwrap as *const u8),
-        ("rt_set_field", runtime::rt_set_field as *const u8),
-        ("rt_set_index", runtime::rt_set_index as *const u8),
-        ("rt_push", runtime::rt_push as *const u8),
-        ("rt_map_set", runtime::rt_map_set as *const u8),
-        ("rt_set_add", runtime::rt_set_add as *const u8),
-        ("rt_remove", runtime::rt_remove as *const u8),
-        ("rt_op", runtime::rt_op as *const u8),
-        ("rt_fail", runtime::rt_fail as *const u8),
-        ("rt_fail_conv", runtime::rt_fail_conv as *const u8),
-        ("rt_fail_assert", runtime::rt_fail_assert as *const u8),
-        ("rt_await", runtime::rt_await as *const u8),
-        ("rt_yield", runtime::rt_yield as *const u8),
-        ("rt_extern", runtime::rt_extern as *const u8),
-        ("rt_fmod", runtime::rt_fmod as *const u8),
-    ] {
+    for (name, address) in runtime::image::addresses() {
         jb.symbol(name, address);
     }
     let mut module = JITModule::new(jb);
-    let (entry, program) = lower(&mut module, program, file)?;
+    let (entry, program) = lower(&mut module, program, file, false)?;
     module.finalize_definitions().map_err(backend)?;
     let entry = module.get_finalized_function(entry);
     Ok(Compiled {
@@ -280,11 +260,13 @@ pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
     })
 }
 
-/// Define every function of the program in `module`.
+/// Define every function of the program in `module`. `near`: the runtime will be
+/// within reach of a short call.
 fn lower(
     module: &mut dyn Module,
     program: &hir::Program,
     file: &SourceFile,
+    near: bool,
 ) -> Res<(FuncId, runtime::Program)> {
     let ptr = module.target_config().pointer_type();
 
@@ -331,6 +313,7 @@ fn lower(
         texts: Vec::new(),
         globals: program.globals.iter().copied().zip(0..).collect(),
         tasks: program.tasks,
+        near,
         starters: HashMap::new(),
         largest_frame: 0,
     };
@@ -483,7 +466,7 @@ fn gen_function(
     if let Some(k) = ret {
         b.append_block_param(exit, k.ir());
     }
-    let h = declare_helpers(module, &mut b, ptr)?;
+    let h = declare_helpers(module, &mut b, ptr, sh.near)?;
     let mut g = Gen {
         b,
         module,
@@ -561,6 +544,7 @@ fn declare_helpers(
     module: &mut dyn Module,
     b: &mut FunctionBuilder<'_>,
     ptr: cranelift_codegen::ir::Type,
+    near: bool,
 ) -> Res<Helpers> {
     let mut import = |name: &str,
                       params: &[cranelift_codegen::ir::Type],
@@ -576,7 +560,11 @@ fn declare_helpers(
         let id = module
             .declare_function(name, Linkage::Import, &sig)
             .map_err(backend)?;
-        Ok(module.declare_func_in_func(id, b.func))
+        let function = module.declare_func_in_func(id, b.func);
+        if near {
+            b.func.dfg.ext_funcs[function].colocated = true;
+        }
+        Ok(function)
     };
     let i = types::I64;
     let f = types::F64;

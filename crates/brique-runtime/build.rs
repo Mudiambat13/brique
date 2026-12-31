@@ -1,4 +1,5 @@
-//! Compiles this crate as a static library with `main`, so that `brique` can
+//! Compiles this crate with `main`, as a static library or for Windows as a
+//! program, so that `brique` can
 //! carry it and link executables without Rust being installed. Cargo cannot do
 //! it for a dependency, so `rustc` is called here for this crate and the two it
 //! uses.
@@ -61,25 +62,29 @@ fn main() {
         &[("brique_types", &types)],
         &lib,
     );
+    let windows = std::env::var_os("CARGO_CFG_WINDOWS").is_some();
+    let mut options = vec!["--cfg", "brique_standalone", "-C", "lto=fat"];
+    let linker = std::env::var("RUSTC_LINKER").map(|l| format!("linker={l}"));
+    if windows {
+        // a whole program, to which `brique build` adds sections
+        options.extend(["--crate-type", "bin", "-C", "strip=symbols"]);
+        // no Visual C++ library to install
+        options.extend(["-C", "target-feature=+crt-static"]);
+        if let Ok(l) = &linker {
+            options.extend(["-C", l]);
+        }
+    } else {
+        options.extend(["--crate-type", "staticlib", "-C", "strip=debuginfo"]);
+        options.extend(["--print", "native-static-libs"]);
+    }
     let text = rustc(
         "brique_runtime",
         &source("brique-runtime").join("lib.rs"),
-        &out.join("runtime.a"),
+        &out.join("runtime.bin"),
         &[("brique_types", &types), ("brique_values", &values)],
-        &[
-            "--crate-type",
-            "staticlib",
-            "--cfg",
-            "brique_standalone",
-            "-C",
-            "lto=fat",
-            "-C",
-            "strip=debuginfo",
-            "--print",
-            "native-static-libs",
-        ],
+        &options,
     );
-    // what the system linker needs besides the archive
+    // what the system linker needs besides the library
     let libraries = text
         .lines()
         .find_map(|l| l.split_once("native-static-libs:"))

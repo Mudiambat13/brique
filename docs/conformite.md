@@ -40,7 +40,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 |---|---|---|
 | Rust, Cargo, monorepo, `.bq`, `.bbc`, CLI `brique` | ✅ | |
 | Typage statique avec inférence, VM, UTF-8 | ✅ | |
-| Cranelift | 🟡 | JIT et exécutables ; pas de compilation croisée ni d'exécutables sous Windows |
+| Cranelift | 🟡 | JIT et exécutables ; pas de compilation croisée |
 | BRIQUE IR | ❌ | HIR typé → bytecode directement ; l'optimiseur travaille sur le bytecode |
 | Crates demandées | 🟡 | manquent `ir`, `codegen` (remplacé par `native`), `stdlib` (dans `values`), `project` et `package` (dans `stone`), `test` ; en plus : `native`, `values`, `ffi`, `doc`, `lsp` |
 | Dossiers `compiler/`, `stdlib/`, `benchmarks/`, `tools/` | ❌ | |
@@ -97,7 +97,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | Exigence | État | Remarque |
 |---|---|---|
 | Cranelift, appels de fonctions, fonctions du runtime | ✅ | tout le langage |
-| Fichiers objets, édition de liens, exécutables | ✅ | testés en les lançant, sous Linux et macOS ; il faut `cc` ; Windows refusé |
+| Fichiers objets, édition de liens, exécutables | ✅ | testés en les lançant, sous Linux, macOS et Windows ; il faut `cc`, sauf sous Windows |
 | `brique build`, `--release` | ✅ | `--allow-fs` donne accès aux fichiers |
 | `--target` | 🟡 | seulement le système où tourne `brique` |
 | Niveaux d'optimisation | ✅ | deux : sans, et `--release` |
@@ -185,5 +185,5 @@ passent. Les tags 0.5.0 à 0.10.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. `brique build` sous Windows.
+1. Bibliothèque standard : dossiers, processus, temps, réseau.
 2. Renommage et références dans le serveur de langage.

@@ -14,6 +14,7 @@
 mod codegen;
 mod ffi;
 mod link;
+mod pe;
 
 use std::fmt;
 use std::io::Write;
@@ -71,11 +72,6 @@ pub fn build(
     output: &Path,
     options: Options,
 ) -> Result<(), NativeError> {
-    if !cfg!(unix) {
-        return Err(NativeError::Unsupported(
-            "making executables on this system".into(),
-        ));
-    }
     let object = codegen::object(program, file, options)?;
     link::executable(&object, output, options.release)
 }

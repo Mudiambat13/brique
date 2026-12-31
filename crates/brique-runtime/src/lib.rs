@@ -20,11 +20,13 @@
 //! `brique-native` generated from type-checked HIR, never from unverified
 //! bytecode. That code passes this context, boxes it owns (or borrows from a
 //! variable nothing changes meanwhile), and never uses a box it gave away.
+#![cfg_attr(all(brique_standalone, windows), no_main)]
 #![allow(unsafe_code)]
 
 #[cfg(brique_standalone)]
 mod dl;
 mod fiber;
+pub mod image;
 mod tasks;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -785,7 +787,8 @@ pub extern "C" fn rt_fmod(a: f64, b: f64) -> f64 {
 /// The runtime compiled for executables (see `build.rs`).
 #[cfg(not(brique_standalone))]
 pub mod archive {
-    pub static BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runtime.a"));
+    /// A library to link with, or on Windows a program to add to.
+    pub static BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runtime.bin"));
     /// Linker arguments it needs.
     pub const LIBRARIES: &str = env!("BRIQUE_RUNTIME_LIBS");
     /// The only system it can be linked for.
@@ -887,11 +890,23 @@ pub fn decode(mut data: &[u8]) -> Option<(Program, bool, bool)> {
 mod standalone {
     use super::*;
 
-    extern "C" {
-        // defined by the object file of the program
-        fn brique_entry(ctx: *mut Ctx<'static>);
-        static brique_program: u8;
-        static brique_program_length: u64;
+    #[cfg(windows)]
+    use crate::image::table::program;
+
+    #[cfg(not(windows))]
+    fn program() -> Option<(Entry, &'static [u8])> {
+        extern "C" {
+            // defined by the object file of the program
+            fn brique_entry(ctx: *mut Ctx<'static>);
+            static brique_program: u8;
+            static brique_program_length: u64;
+        }
+        // SAFETY: `brique build` defines the last two, one being the size of
+        // the other, in memory that is never written.
+        let data = unsafe {
+            std::slice::from_raw_parts(&raw const brique_program, brique_program_length as usize)
+        };
+        Some((brique_entry, data))
     }
 
     /// Exit codes, as those of `brique run`.
@@ -900,10 +915,9 @@ mod standalone {
 
     #[no_mangle]
     pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
-        // SAFETY: `brique build` defines both symbols, the second being the
-        // size of the first, in memory that is never written.
-        let data = unsafe {
-            std::slice::from_raw_parts(&raw const brique_program, brique_program_length as usize)
+        let Some((entry, data)) = program() else {
+            let _ = writeln!(std::io::stderr(), "error: this file has no program in it");
+            return IO_ERROR;
         };
         let Some((program, allow_fs, allow_ffi)) = decode(data) else {
             return IO_ERROR;
@@ -924,7 +938,7 @@ mod standalone {
         let mut out = std::io::BufWriter::new(std::io::stdout());
         let mut find = |x: &Extern| dl::find(x.library.as_deref(), &x.symbol);
         // SAFETY: `brique build` put this entry function and `data` together.
-        let result = unsafe { start(brique_entry, program, limits, &mut find, &mut out) };
+        let result = unsafe { start(entry, program, limits, &mut find, &mut out) };
         let flushed = out.flush();
         let (code, message) = match (result, flushed) {
             (Ok(Err(e)), _) => (RUNTIME_ERROR, e.to_string()),

@@ -36,10 +36,11 @@ recompiled.
 - `-9223372036854775808` can be written.
 - **Breaking:** `Int32` in an `extern fn` is now the type `Int32`, not `Int`:
   convert with `to_int32` and `to_int` (literals need nothing).
-- `brique build` makes executables: object files from Cranelift, linked by the
-  system's C compiler with a runtime `brique` carries. `--release` optimizes;
-  `--allow-fs` lets the program use files. Only for the system `brique` runs on,
-  and not on Windows. `brique clean` deletes the project's executable.
+- `brique build` makes executables. On Linux and macOS, object files from Cranelift
+  are linked by the system's C compiler with a runtime `brique` carries; on Windows
+  no other tool is needed. `--release` optimizes; `--allow-fs` lets the program use
+  files. Only for the system `brique` runs on. `brique clean` deletes the project's
+  executable.
 - The native backend (`run --native` and `build`) supports lists, tuples,
   structs, enums, `match`, traits, `Result`, `Option`, maps, sets, global
   variables, closures, `async` tasks, `extern fn` and the standard library: it
