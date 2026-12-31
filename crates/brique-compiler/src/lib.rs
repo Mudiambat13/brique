@@ -6,8 +6,8 @@ mod emit;
 mod opt;
 
 use brique_ast::ImportDecl;
-use brique_bpm::View;
 use brique_diagnostics::{Diagnostic, ImportTarget, SourceFile};
+use brique_stone::View;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -154,7 +154,7 @@ struct Located {
 /// buffer) instead of being read from disk; imported modules are still read
 /// from disk next to `entry`, and packages from where they are installed.
 pub fn load_project_text(entry: &Path, text: String, suffix: &str) -> Result<SourceFile, String> {
-    let views = brique_bpm::discover(entry)?;
+    let views = brique_stone::discover(entry)?;
     let mut files = vec![Loading {
         name: entry.display().to_string(),
         module: String::new(),

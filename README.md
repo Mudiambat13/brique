@@ -43,7 +43,7 @@ warnings. Only what is listed below exists; the rest of the
   parallelism, no timers or channels)
 * Calls into C: `extern "lib" fn` with `Int`, `Int32`, `Float` and `Unit` only,
   refused unless run with `--allow-ffi` (tested on Linux only)
-* Packages: local and git dependencies, version constraints, `brique.lock` with
+* Stone, the package manager: local and git dependencies, version constraints, `brique.lock` with
   verified checksums (`brique add`, `install`, `update`, `remove`)
 * Pipeline: lexer → Pratt parser → AST → type checker → typed HIR → bytecode →
   verifier → VM
@@ -64,7 +64,8 @@ directory, `brique run`, `brique check` and `brique compile` use the manifest's
 entry file). The manifest has `name`, `version`, and optionally `edition`
 (`"2027"`) and `entry` (default `src/main.bq`).
 
-Dependencies come from a local directory or a git repository:
+Dependencies are handled by Stone, the package manager. They come from a local
+directory or a git repository:
 
 ```sh
 brique new --lib geometry
@@ -75,7 +76,7 @@ brique add colors --git https://example.org/colors.git --tag v1.0.0 --version "^
 
 `import geometry;` then gives access to its `src/lib.bq`. `brique.lock` pins
 exact commits and checksums; `run` and `check` never use the network. Details:
-[docs/bpm.md](docs/bpm.md).
+[docs/stone.md](docs/stone.md).
 
 ## Build and run
 

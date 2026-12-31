@@ -1,7 +1,7 @@
-//! The commands of the package manager. The work is done by `brique-bpm`.
+//! The commands of Stone, the package manager. The work is done by `brique-stone`.
 
 use crate::{usage_error, EXIT_IO, EXIT_OK};
-use brique_bpm::{manifest, Dependency, Graph};
+use brique_stone::{manifest, Dependency, Graph};
 use std::io::Write;
 use std::path::Path;
 
@@ -90,29 +90,29 @@ pub fn add(args: &[String]) -> u8 {
         return usage_error("`brique add` needs a package name");
     };
     match Dependency::from_keys(name, &keys) {
-        Ok(d) => finish(brique_bpm::add(Path::new(HERE), name, &d)),
+        Ok(d) => finish(brique_stone::add(Path::new(HERE), name, &d)),
         Err(m) => usage_error(&m),
     }
 }
 
 pub fn remove(args: &[String]) -> u8 {
     match args {
-        [name] => finish(brique_bpm::remove(Path::new(HERE), name)),
+        [name] => finish(brique_stone::remove(Path::new(HERE), name)),
         _ => usage_error("`brique remove` takes one package name"),
     }
 }
 
 pub fn install(args: &[String]) -> u8 {
     match args {
-        [] => finish(brique_bpm::install(Path::new(HERE))),
+        [] => finish(brique_stone::install(Path::new(HERE))),
         _ => usage_error("`brique install` takes no arguments; to add a package, use `brique add`"),
     }
 }
 
 pub fn update(args: &[String]) -> u8 {
     match args {
-        [] => finish(brique_bpm::update(Path::new(HERE), None)),
-        [name] => finish(brique_bpm::update(Path::new(HERE), Some(name))),
+        [] => finish(brique_stone::update(Path::new(HERE), None)),
+        [name] => finish(brique_stone::update(Path::new(HERE), Some(name))),
         _ => usage_error("`brique update` takes at most one package name"),
     }
 }

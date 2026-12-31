@@ -377,7 +377,7 @@ belongs to, the import leads to that dependency:
 * In diagnostics, a leading `@` (`@util::Point`) marks an item of a package the
   project does not depend on directly.
 
-See [the package manager](../bpm.md) for `brique.toml` and `brique.lock`.
+See [Stone, the package manager](../stone.md), for `brique.toml` and `brique.lock`.
 
 ### Warnings
 

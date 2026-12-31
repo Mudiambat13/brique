@@ -1,6 +1,6 @@
 [package]
-name = "brique-bpm"
-description = "BPM, the BRIQUE package manager: manifest, versions, lockfile, dependencies"
+name = "brique-stone"
+description = "Stone, the BRIQUE package manager: manifest, versions, lockfile, dependencies"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

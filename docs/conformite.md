@@ -27,7 +27,7 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | `Option` | `Some(1)`, `None`, `?`, `match` |
 | Traits | `impl Shape for Circle { .. }`, `List<Shape>` |
 | Génériques | `struct Pair<A, B>`, `fn f<T: Shape>(..)` |
-| Paquets (BPM) | `brique add geo --path ../geo` |
+| Paquets (Stone) | `brique add geo --path ../geo` |
 
 Incompatibilité : `Option` ne peut plus nommer un type à vous. `const`, `impl`
 et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
@@ -98,7 +98,9 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | `brique build`, `--release`, `--target` | ❌ |
 | Niveaux d'optimisation, informations de débogage | ❌ |
 
-## Sections 12 et 13 : CLI et BPM
+## Sections 12 et 13 : CLI et Stone
+
+Le gestionnaire de paquets, appelé BPM dans le cahier, s'appelle **Stone**.
 
 | Exigence | État | Remarque |
 |---|---|---|
@@ -106,10 +108,10 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | `new`, `add`, `remove` | ✅ | en plus : `install`, `update` |
 | `build`, `clean` | ❌ | |
 | Aide claire, codes de sortie stables | ✅ | 0 à 6 |
-| BPM : installation, retrait, contraintes de version | ✅ | une seule version de chaque paquet par programme |
-| BPM : dépendances locales et Git | ✅ | Git passe par la commande `git` |
-| BPM : lockfile, intégrité, reproductibilité | ✅ | commit exact et SHA-256 ; pas de somme pour un dossier local, fait pour être modifié |
-| BPM : registre, publication | ❌ | le cahier demande de stabiliser d'abord le format |
+| Stone : installation, retrait, contraintes de version | ✅ | une seule version de chaque paquet par programme |
+| Stone : dépendances locales et Git | ✅ | Git passe par la commande `git` |
+| Stone : lockfile, intégrité, reproductibilité | ✅ | commit exact et SHA-256 ; pas de somme pour un dossier local, fait pour être modifié |
+| Stone : registre, publication | ❌ | le cahier demande de stabiliser d'abord le format |
 
 ## Section 14 : bibliothèque standard
 

@@ -1,4 +1,4 @@
-# BPM, the package manager
+# Stone, the package manager
 
 ## The manifest: `brique.toml`
 

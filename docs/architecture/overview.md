@@ -17,7 +17,7 @@ source ─lex─▶ tokens ─parse─▶ AST ─check─▶ typed HIR ─emit�
 | `brique-semantics` | scopes, inference, type checking, typed HIR | ast, types |
 | `brique-bytecode` | `Op`, `Module`, `.bbc` codec, verifier | — |
 | `brique-vm` | reference interpreter, runtime limits | bytecode |
-| `brique-bpm` | manifest, version constraints, lockfile, package resolution and download | lexer |
+| `brique-stone` | manifest, version constraints, lockfile, package resolution and download | lexer |
 | `brique-compiler` | HIR → bytecode emitter, phase orchestration | all of the above |
 | `brique-ffi` | binds and calls scalar C functions (`libloading`); the other crate with `unsafe` (`call.rs`) | types |
 | `brique-native` | HIR → machine code with Cranelift (JIT), scalar subset; `unsafe` confined to `ffi.rs` | semantics, vm (error type, limits) |

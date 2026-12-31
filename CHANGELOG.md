@@ -10,7 +10,7 @@ The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
-- BPM, the package manager: `[dependencies]` in `brique.toml` accepts local
+- Stone, the package manager: `[dependencies]` in `brique.toml` accepts local
   directories (`path`) and git repositories (`git`, with `tag`, `branch` or
   `rev`), each with an optional version constraint. `brique.lock` records the
   exact commits and SHA-256 checksums, and a package that differs is refused.

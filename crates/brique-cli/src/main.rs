@@ -29,10 +29,10 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brique_bpm::manifest;
 use brique_bytecode::{verify, Module};
 use brique_compiler::{check, compile, compile_verified, warnings};
 use brique_diagnostics::{Diagnostic, SourceFile};
+use brique_stone::manifest;
 use brique_vm::{run, Limits};
 
 const EXIT_OK: u8 = 0;

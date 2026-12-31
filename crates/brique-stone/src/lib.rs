@@ -1,4 +1,4 @@
-//! BPM, the BRIQUE package manager.
+//! Stone, the BRIQUE package manager.
 //!
 //! * `brique.toml` says which packages a project needs ([`manifest`]).
 //! * `brique install` finds them, copies the ones that come from git into
