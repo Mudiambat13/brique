@@ -8,11 +8,25 @@ Elle apporte :
 
 * la coloration des fichiers `.bq` ;
 * les erreurs et les avertissements pendant que vous écrivez ;
+* la complétion : variables, fonctions, champs et méthodes, avec leur type ;
+* le type et la documentation `///` au survol ;
+* « aller à la définition », y compris dans un autre fichier ;
+* le plan du fichier, et la mise en forme ;
 * la fermeture automatique des parenthèses, accolades et guillemets ;
 * l'icône des fichiers BRIQUE.
 
-Elle ne propose pas encore la complétion, le survol ni « aller à la
-définition ». Elle n'est pas dans la boutique de VS Code : on la construit à
+![La liste des champs et des méthodes proposés après un point](../images/vscode-completion.png)
+
+| Pour | Faites |
+|---|---|
+| compléter | tapez `.`, `::` ou le début d'un nom, ou `Ctrl+Espace` |
+| voir un type | passez la souris sur un nom |
+| aller à la définition | `F12`, ou `Ctrl` + clic |
+| mettre en forme | `Maj+Alt+F` |
+| trouver une fonction du fichier | `Ctrl+Maj+O` |
+
+Elle ne sait pas encore renommer, ni trouver tous les usages d'un nom. Elle n'est
+pas dans la boutique de VS Code : on la construit à
 partir du dépôt, en trois commandes.
 
 ## Ce qu'il faut
@@ -104,6 +118,9 @@ Les messages du serveur sont dans **Affichage → Sortie**, en choisissant
 **BRIQUE** dans la liste.
 
 ## Mettre à jour, enlever
+
+La complétion, le survol et les définitions viennent de `brique` : si vous aviez
+une version plus ancienne, c'est elle qu'il faut réinstaller.
 
 Pour mettre à jour, faites `git pull`, réinstallez `brique`, puis reprenez les
 étapes 1 et 2.

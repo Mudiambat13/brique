@@ -1,6 +1,6 @@
 [package]
 name = "brique-lsp"
-description = "BRIQUE language server (LSP over stdio): diagnostics"
+description = "BRIQUE language server (LSP over stdio)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,3 +12,11 @@ workspace = true
 [dependencies]
 brique-diagnostics.workspace = true
 brique-compiler.workspace = true
+brique-ast.workspace = true
+brique-formatter.workspace = true
+brique-semantics.workspace = true
+brique-types.workspace = true
+brique-parser.workspace = true
+
+[dev-dependencies]
+brique-lexer.workspace = true

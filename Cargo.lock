@@ -109,8 +109,14 @@ dependencies = [
 name = "brique-lsp"
 version = "0.9.0"
 dependencies = [
+ "brique-ast",
  "brique-compiler",
  "brique-diagnostics",
+ "brique-formatter",
+ "brique-lexer",
+ "brique-parser",
+ "brique-semantics",
+ "brique-types",
 ]
 
 [[package]]

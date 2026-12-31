@@ -225,6 +225,16 @@ pub fn load_project_text(entry: &Path, text: String, suffix: &str) -> Result<Sou
 /// Parse every file of `file` and merge the modules into one program: item
 /// names of module `m` become `m::name`.
 fn parse_all(file: &SourceFile) -> Result<brique_ast::Program, Vec<Diagnostic>> {
+    let (program, diags) = merge(file);
+    if diags.is_empty() {
+        Ok(program)
+    } else {
+        Err(diags)
+    }
+}
+
+/// The program, without the parts that have syntax errors, and the errors.
+fn merge(file: &SourceFile) -> (brique_ast::Program, Vec<Diagnostic>) {
     let mut diags = Vec::new();
     let mut merged = brique_ast::Program::default();
     let modules: HashSet<&str> = file.parts().iter().map(|p| p.module.as_str()).collect();
@@ -303,10 +313,39 @@ fn parse_all(file: &SourceFile) -> Result<brique_ast::Program, Vec<Diagnostic>> 
         merged.imports.append(&mut prog.imports);
         merged.stmts.append(&mut prog.stmts);
     }
-    if diags.is_empty() {
-        Ok(merged)
+    (merged, diags)
+}
+
+/// What an editor needs to know about a program, even one with errors.
+pub struct Analysis {
+    /// Names of items include their module (`geo::Point`), as in the program
+    /// that is compiled.
+    pub program: brique_ast::Program,
+    /// The type of each expression and variable, where it is known.
+    pub types: brique_semantics::TypeTable,
+    /// What [`check`] reports: errors, or else warnings.
+    pub diagnostics: Vec<Diagnostic>,
+    /// The program could not be read entirely.
+    pub syntax_errors: usize,
+}
+
+pub fn analyze(file: &SourceFile) -> Analysis {
+    let (program, syntax) = merge(file);
+    let (result, types) = brique_semantics::check_and_note(&program);
+    let syntax_errors = syntax.len();
+    let diagnostics = if !syntax.is_empty() {
+        syntax // what follows from a missing part is noise
     } else {
-        Err(diags)
+        match result {
+            Ok(program) => program.warnings,
+            Err(errors) => errors,
+        }
+    };
+    Analysis {
+        program,
+        types,
+        diagnostics,
+        syntax_errors,
     }
 }
 

@@ -63,7 +63,7 @@ COMMANDS:
                                    the first line expect that failure instead
     doc [file.bq] [-o <out.md>]    Write Markdown documentation from `///` comments (and `//!`
                                    module comments) of the entry file and its modules
-    lsp                            Language server (LSP over stdin/stdout): diagnostics
+    lsp                            Language server for editors (LSP over stdin/stdout)
     repl                           Interactive session (statements, declarations, expressions)
     new [--lib] <dir>              Create a project in a new directory
     init [--lib] [dir]             Create brique.toml and src/main.bq (--lib: src/lib.bq)

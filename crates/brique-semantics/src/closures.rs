@@ -288,6 +288,9 @@ impl Checker {
             if p.name.name == "_" {
                 continue;
             }
+            if let Some(t) = ty {
+                self.note(p.name.span, t);
+            }
             let var = Var {
                 slot: slot as u32,
                 ty: ty.clone(),

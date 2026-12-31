@@ -10,6 +10,8 @@ The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
+- Language server: completion, hover, go to definition, outline and formatting. A
+  module opened from a subfolder finds the imports of its program.
 - Documentation in French (`README.fr.md`, `docs/fr`), and a logo for Stone.
 - VS Code extension: an icon, a clear message when `brique` is not found, and
   `npm run package` to build the `.vsix`.

@@ -139,8 +139,8 @@ cahier, marchent aussi.
 | Outil | État | Remarque |
 |---|---|---|
 | REPL, formateur, lanceur de tests, générateur de doc | ✅ | REPL sans historique |
-| LSP | 🟡 | diagnostics seulement |
-| Extension VS Code, coloration | 🟡 | passe par `brique lsp` ; essayée dans VS Code (code-server) ; ni complétion, ni définitions, ni survol |
+| LSP | 🟡 | diagnostics, complétion, survol, définitions, plan, mise en forme ; ni renommage, ni références |
+| Extension VS Code, coloration | 🟡 | passe par `brique lsp` ; essayée dans VS Code (code-server) ; pas dans la boutique |
 | Autocomplétion, aller à la définition, références, débogage | ❌ | |
 
 ## Sections 16 et 17 : tests et sécurité
@@ -176,7 +176,7 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 | 0.5.0 Modules | ✅ | |
 | 0.6.0 IR typée | 🟡 | BRIQUE IR, analyse du code mort |
 | 0.7.0 Natif | 🟡 | autres cibles |
-| 0.8.0 Outils | 🟡 | LSP complet |
+| 0.8.0 Outils | 🟡 | LSP : renommage, références |
 | 0.9.0 Runtime | 🟡 | réseau, parallélisme |
 | 1.0.0 Stable | ❌ | spécification figée, binaires, politique de compatibilité |
 
@@ -185,4 +185,4 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Serveur de langage : complétion, définitions, types au survol.
+1. Des binaires prêts à télécharger pour Linux, macOS et Windows.

@@ -39,6 +39,34 @@ const MAX_TUPLE: usize = 255;
 
 /// Check a parsed program. Returns the typed HIR or every diagnostic found.
 pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
+    check_with(program, None).0
+}
+
+/// The type of each expression, and of each variable at its declaration, by
+/// source range. In a generic function they are written with its parameters.
+pub type TypeTable = HashMap<(usize, usize), Type>;
+
+/// Like [`check`], and says what was learned about types, for editors. The
+/// program may come from a source with syntax errors.
+pub fn check_and_note(
+    program: &ast::Program,
+) -> (Result<hir::Program, Vec<Diagnostic>>, TypeTable) {
+    let (result, types) = check_with(program, Some(TypeTable::new()));
+    (result, types.unwrap_or_default())
+}
+
+/// The names of all built-in functions.
+pub fn builtin_functions() -> Vec<&'static str> {
+    let mut all = BUILTINS.to_vec();
+    all.extend(closures::LIBRARY);
+    all.extend(closures::HIGHER_ORDER);
+    all
+}
+
+fn check_with(
+    program: &ast::Program,
+    noted: Option<TypeTable>,
+) -> (Result<hir::Program, Vec<Diagnostic>>, Option<TypeTable>) {
     /// Most parameters a function may declare; call arguments live on the VM
     /// operand stack, which is bounded.
     const MAX_PARAMS: usize = 255;
@@ -83,6 +111,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         bounds: HashMap::new(),
         decl_names: Vec::new(),
         decl_sizes: Vec::new(),
+        noted,
     };
     c.collect_imports(program);
     let linked = c.collect_types(program);
@@ -118,7 +147,8 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
     globals.sort_unstable();
     globals.dedup();
 
-    if c.diags.is_empty() {
+    let noted = c.noted.take();
+    let result = if c.diags.is_empty() {
         c.warnings.sort_by_key(|d| d.span.start);
         Ok(hir::Program {
             warnings: std::mem::take(&mut c.warnings),
@@ -158,7 +188,8 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         // `a.b[i] = v` looks `b` up twice; say what is wrong with it once.
         c.diags.dedup();
         Err(c.diags)
-    }
+    };
+    (result, noted)
 }
 
 /// A function's resolved signature.
@@ -262,6 +293,8 @@ struct Checker {
     /// Name and source length of each function declaration.
     decl_names: Vec<String>,
     decl_sizes: Vec<usize>,
+    /// Types found, if someone wants them.
+    noted: Option<TypeTable>,
     /// Bytes of constant strings copied into their uses so far.
     const_text: usize,
     /// The functions around the closure being checked, outermost first.
@@ -2146,6 +2179,11 @@ impl Checker {
             );
         }
 
+        if sig.ok {
+            for (p, ty) in f.params.iter().zip(&sig.params) {
+                self.note(p.name.span, ty);
+            }
+        }
         let body = self.stmts(&f.body.stmts);
         let clean = self.diags.len() == errors_before;
         if clean && sig.ok && sig.ret != Type::Unit && !diverges(&body) {
@@ -3273,7 +3311,8 @@ impl Checker {
                     arm_good = false;
                     continue;
                 }
-                for (name, slot, vty, _) in &binds {
+                for (name, slot, vty, at) in &binds {
+                    self.note(*at, vty);
                     self.scopes.last_mut().expect("pushed").insert(
                         name.clone(),
                         Var {
@@ -3657,6 +3696,7 @@ impl Checker {
             },
         ];
         // The loop variable lives in its own scope; the body may shadow it.
+        self.note(var.span, &elem_ty);
         self.scopes.push(HashMap::new());
         self.scopes.last_mut().expect("just pushed").insert(
             var.name.clone(),
@@ -4068,6 +4108,9 @@ impl Checker {
                 }
                 let slot = self.next_slot;
                 self.next_slot += 1;
+                if let (Some(noted), Some(ty)) = (&mut self.noted, &var_ty) {
+                    noted.insert((name.span.start, name.span.end), ty.clone());
+                }
                 scope.insert(
                     name.name.clone(),
                     Var {
@@ -5401,13 +5444,30 @@ impl Checker {
     fn expr_with(&mut self, e: &ast::Expr, expected: Option<&Type>) -> Option<hir::Expr> {
         match expected {
             Some(Type::Trait(key)) => self.expr_as_trait(e, key),
-            _ => self.expr_value(e, expected),
+            _ => {
+                let value = self.expr_value(e, expected);
+                if let Some(v) = &value {
+                    self.note(e.span, &v.ty);
+                }
+                value
+            }
+        }
+    }
+
+    /// Remember a type for [`check_and_note`]. The first one stays: a generic
+    /// body is checked on its own before its copies.
+    fn note(&mut self, at: Span, ty: &Type) {
+        if let Some(noted) = &mut self.noted {
+            noted
+                .entry((at.start, at.end))
+                .or_insert_with(|| ty.clone());
         }
     }
 
     #[inline(never)]
     fn expr_as_trait(&mut self, e: &ast::Expr, key: &str) -> Option<hir::Expr> {
         let value = self.expr_value(e, Some(&Type::Trait(key.to_string())))?;
+        self.note(e.span, &value.ty);
         if let Type::Param(p) = &value.ty {
             if self
                 .bounds

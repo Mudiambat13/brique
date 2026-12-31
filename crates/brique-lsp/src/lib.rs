@@ -1,16 +1,17 @@
 //! A Language Server Protocol server for BRIQUE, over stdio.
 //!
-//! Implemented: `initialize`, full-text document sync (`didOpen`, `didChange`,
-//! `didClose`) and `textDocument/publishDiagnostics` (compile errors and
-//! warnings of the open file, using the same checker as `brique check`),
-//! `shutdown` and `exit`. Not implemented yet: hover, go to definition,
-//! completion, symbols, formatting. Unknown requests get a "method not found"
-//! error, unknown notifications are ignored.
+//! Implemented: full-text document sync, diagnostics (those of `brique check`),
+//! hover, go to definition, completion, document symbols and formatting. Not
+//! implemented: references, renaming, signature help. Unknown requests get a
+//! "method not found" error, unknown notifications are ignored.
 //!
 //! Imported modules are read from disk next to the open file, while the open
 //! file itself comes from the editor buffer. Only diagnostics located in the
 //! open file are reported for it.
 
+mod builtins;
+mod document;
+mod index;
 mod json;
 
 use std::collections::HashMap;
@@ -18,14 +19,17 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 use brique_diagnostics::Severity;
-use json::{parse, to_string, Json};
+use document::Document;
+use json::{parse, to_string};
+
+pub use json::Json;
 
 /// Largest message body accepted (protects against hostile `Content-Length`).
 const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct Server {
-    docs: HashMap<String, String>,
+    docs: HashMap<String, Document>,
     shutdown_requested: bool,
     /// Set by `exit`: the process exit code.
     pub exit_code: Option<i32>,
@@ -114,28 +118,7 @@ fn lsp_diagnostic(text: &str, d: &brique_diagnostics::Diagnostic) -> Json {
 
 /// LSP diagnostics of the buffer `text` of the file at `uri`.
 pub fn diagnostics_for(uri: &str, text: &str) -> Vec<Json> {
-    let path = uri_to_path(uri);
-    let file = match brique_compiler::load_project_text(&path, text.to_string(), "") {
-        Ok(f) => f,
-        Err(m) => {
-            return vec![Json::obj([
-                ("range", lsp_range(text, 0, 0)),
-                ("severity", Json::int(1)),
-                ("source", Json::text("brique")),
-                ("message", Json::Str(m)),
-            ])]
-        }
-    };
-    let entry_end = file.parts().first().map_or(0, |p| p.end);
-    let diags = match brique_compiler::check(&file) {
-        Ok(h) => h.warnings,
-        Err(d) => d,
-    };
-    diags
-        .iter()
-        .filter(|d| d.span.start < entry_end)
-        .map(|d| lsp_diagnostic(text, d))
-        .collect()
+    Document::new(uri, text).diagnostics()
 }
 
 fn publish(uri: &str, diagnostics: Vec<Json>) -> Json {
@@ -179,9 +162,36 @@ impl Server {
         Self::default()
     }
 
-    fn analyze(&self, uri: &str) -> Json {
-        let text = self.docs.get(uri).map_or("", String::as_str);
-        publish(uri, diagnostics_for(uri, text))
+    fn update(&mut self, uri: &str, text: &str) -> Json {
+        let document = Document::new(uri, text);
+        let message = publish(uri, document.diagnostics());
+        self.docs.insert(uri.to_string(), document);
+        message
+    }
+
+    /// The answer to a question about an open file; `None` when `method` is not
+    /// one.
+    fn ask(&self, method: &str, uri: Option<&str>, params: Option<&Json>) -> Option<Json> {
+        let document = uri.and_then(|u| self.docs.get(u));
+        let position = params.and_then(|p| p.get("position"));
+        let place = document.zip(position);
+        let answer = match method {
+            "textDocument/hover" => place.and_then(|(d, p)| d.hover(p)),
+            "textDocument/definition" => place.and_then(|(d, p)| d.definition(p)),
+            "textDocument/completion" => {
+                let context = params.and_then(|p| p.get("context"));
+                let trigger = context
+                    .and_then(|c| c.get("triggerCharacter"))
+                    .and_then(Json::str);
+                place
+                    .and_then(|(d, p)| d.completion(p, trigger))
+                    .map(Json::Arr)
+            }
+            "textDocument/documentSymbol" => document.map(|d| Json::Arr(d.symbols())),
+            "textDocument/formatting" => document.and_then(Document::formatting).map(Json::Arr),
+            _ => return None,
+        };
+        Some(answer.unwrap_or(Json::Null))
     }
 
     /// Handle one decoded message; returns the messages to send back.
@@ -200,10 +210,26 @@ impl Server {
                 Json::obj([
                     (
                         "capabilities",
-                        Json::obj([(
-                            "textDocumentSync",
-                            Json::obj([("openClose", Json::Bool(true)), ("change", Json::int(1))]),
-                        )]),
+                        Json::obj([
+                            (
+                                "textDocumentSync",
+                                Json::obj([
+                                    ("openClose", Json::Bool(true)),
+                                    ("change", Json::int(1)),
+                                ]),
+                            ),
+                            ("hoverProvider", Json::Bool(true)),
+                            ("definitionProvider", Json::Bool(true)),
+                            ("documentSymbolProvider", Json::Bool(true)),
+                            ("documentFormattingProvider", Json::Bool(true)),
+                            (
+                                "completionProvider",
+                                Json::obj([(
+                                    "triggerCharacters",
+                                    Json::Arr(vec![Json::text("."), Json::text(":")]),
+                                )]),
+                            ),
+                        ]),
                     ),
                     (
                         "serverInfo",
@@ -229,8 +255,7 @@ impl Server {
                     .and_then(Json::str);
                 match (uri, text) {
                     (Some(u), Some(t)) => {
-                        self.docs.insert(u.clone(), t.to_string());
-                        vec![self.analyze(&u)]
+                        vec![self.update(&u, t)]
                     }
                     _ => vec![],
                 }
@@ -245,8 +270,7 @@ impl Server {
                     .and_then(Json::str);
                 match (uri, text) {
                     (Some(u), Some(t)) => {
-                        self.docs.insert(u.clone(), t.to_string());
-                        vec![self.analyze(&u)]
+                        vec![self.update(&u, t)]
                     }
                     _ => vec![],
                 }
@@ -258,7 +282,10 @@ impl Server {
                 }
                 None => vec![],
             },
-            (_, Some(id)) => vec![error(id, -32601, &format!("method not found: {method}"))],
+            (_, Some(id)) => match self.ask(method, uri.as_deref(), params) {
+                Some(answer) => vec![response(id, answer)],
+                None => vec![error(id, -32601, &format!("method not found: {method}"))],
+            },
             _ => vec![],
         }
     }
@@ -424,7 +451,7 @@ mod tests {
         let input = [
             frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#),
             frame(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#),
-            frame(r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{}}"#),
+            frame(r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/rename","params":{}}"#),
             frame(r#"{"jsonrpc":"2.0","id":3,"method":"shutdown"}"#),
             frame(r#"{"jsonrpc":"2.0","method":"exit"}"#),
         ]
@@ -435,7 +462,7 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("\"textDocumentSync\""), "{text}");
         assert!(
-            text.contains("method not found: textDocument/hover"),
+            text.contains("method not found: textDocument/rename"),
             "{text}"
         );
         assert!(text.contains("\"id\":3,\"result\":null"), "{text}");

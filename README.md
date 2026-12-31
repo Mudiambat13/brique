@@ -109,7 +109,7 @@ brique run examples/hello.bq
 | Standard library | 🟡 strings, lists, math, files; no network |
 | Native code and executables | 🟡 the whole language; no cross-compilation, no executables on Windows |
 | Packages (Stone) | 🟡 local and git; no registry |
-| Language server | 🟡 diagnostics only |
+| Language server | ✅ errors, completion, hover, definitions, outline, formatting |
 | Closures and functions as values | ✅ `map`, `filter`, `fold`, `any`, `all` |
 | Parallelism | ❌ planned |
 
@@ -388,7 +388,7 @@ Tested on Linux and macOS; Windows is not supported yet. More in
 | `brique fmt [paths]` | Format sources; `--check` only reports |
 | `brique doc [file]` | Write documentation from `///` comments |
 | `brique repl` | Interactive session |
-| `brique lsp` | Language server: live diagnostics |
+| `brique lsp` | Language server for editors |
 | `stone new`, `init` | Create a project; `--lib` for a library |
 | `stone add`, `remove` | Change the dependencies |
 | `stone install`, `update` | Fetch the dependencies |
@@ -411,7 +411,8 @@ details.
 
 ![A BRIQUE program in VS Code, with an error underlined](docs/images/vscode.png)
 
-The extension colors `.bq` files and shows errors while you type. To install it,
+The extension colors `.bq` files, shows errors while you type, completes names, and
+shows types and definitions. To install it,
 see [editors/vscode](editors/vscode/README.md).
 
 ## Compiler architecture
@@ -461,11 +462,11 @@ examples of this page are run by the tests.
 | 0.5.0 | Modules, manifest, lockfile | ✅ |
 | 0.6.0 | Optimizer and faster VM | ✅ |
 | 0.7.0 | Native code | 🟡 |
-| 0.8.0 | Developer tools | 🟡 language server incomplete |
+| 0.8.0 | Developer tools | 🟡 language server without renaming or references |
 | 0.9.0 | Runtime and standard library | 🟡 no network, no parallelism |
 | 1.0.0 | Stable language | Planned |
 
-Next: a language server that completes names and finds definitions.
+Next: ready-made `brique` binaries for Linux, macOS and Windows.
 
 ## Documentation
 

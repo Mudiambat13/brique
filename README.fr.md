@@ -91,7 +91,7 @@ Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installatio
 | Bibliothèque standard | 🟡 textes, listes, maths, fichiers ; pas de réseau |
 | Code natif et exécutables | 🟡 tout le langage ; ni compilation croisée, ni exécutables sous Windows |
 | Paquets (Stone) | 🟡 locaux et git ; pas de registre |
-| Serveur de langage | 🟡 erreurs seulement |
+| Serveur de langage | ✅ erreurs, complétion, survol, définitions, plan, mise en forme |
 | Parallélisme | ❌ prévu |
 
 ## Le langage en exemples
@@ -325,8 +325,8 @@ détails.
 
 ![Un programme BRIQUE dans VS Code, avec une erreur soulignée](docs/images/vscode.png)
 
-L'extension colore les fichiers `.bq` et montre les erreurs pendant que vous
-écrivez. [Guide d'installation](docs/fr/vscode.md).
+L'extension colore les fichiers `.bq`, montre les erreurs pendant que vous écrivez,
+complète les noms, et donne les types et les définitions. [Guide d'installation](docs/fr/vscode.md).
 
 ## Documentation
 
