@@ -37,6 +37,9 @@ pub enum TokenKind {
     // literals / names
     Ident(String),
     Int(i64),
+    /// An integer literal too large for `Int`; only a `UInt` can hold it.
+    LargeInt(u64),
+    Char(char),
     Float(f64),
     Str(String),
     /// A string literal with `{...}` holes.
@@ -136,6 +139,8 @@ impl TokenKind {
             TokenKind::False => "`false`".into(),
             TokenKind::Ident(n) => format!("identifier `{n}`"),
             TokenKind::Int(n) => format!("integer `{n}`"),
+            TokenKind::LargeInt(n) => format!("integer `{n}`"),
+            TokenKind::Char(c) => format!("character {c:?}"),
             TokenKind::Float(n) => format!("float `{n:?}`"),
             TokenKind::Str(_) | TokenKind::Interp(_) => "string literal".into(),
             TokenKind::LParen => "`(`".into(),
@@ -199,6 +204,15 @@ fn hole_end(src: &str, from: usize, depth: usize) -> Result<usize, HoleError> {
             b'}' if braces == 0 => return Ok(i),
             b'}' => braces -= 1,
             b'"' => i = string_end(src, i + 1, depth)?,
+            // a character: `'}'`, `'"'`, `'\\''`
+            b'\'' => {
+                let from = i + 1 + usize::from(bytes.get(i + 1) == Some(&b'\\'));
+                let next = src.get(from..).and_then(|s| s.chars().next());
+                let end = from + next.map_or(0, char::len_utf8);
+                if bytes.get(end) == Some(&b'\'') {
+                    i = end;
+                }
+            }
             _ => {}
         }
         i += 1;
@@ -320,6 +334,7 @@ impl Lexer<'_> {
                 c if c.is_alphabetic() || c == '_' => self.ident(),
                 c if c.is_ascii_digit() => self.number(),
                 '"' => self.string(),
+                '\'' => self.character(),
                 _ => self.punct(c, start),
             }
         }
@@ -449,14 +464,94 @@ impl Lexer<'_> {
         }
         match self.src[start..self.pos].parse::<i64>() {
             Ok(n) => self.push(TokenKind::Int(n), start),
-            Err(_) => {
-                self.error(
-                    "integer literal is too large for `Int` (64-bit signed)",
-                    start,
-                )
-                .notes
-                .push(format!("the largest `Int` literal is {}", i64::MAX));
-                self.push(TokenKind::Int(0), start);
+            Err(_) => match self.src[start..self.pos].parse::<u64>() {
+                Ok(n) => self.push(TokenKind::LargeInt(n), start),
+                Err(_) => {
+                    self.error("integer literal is too large", start)
+                        .notes
+                        .push(format!("the largest integer is the `UInt` {}", u64::MAX));
+                    self.push(TokenKind::Int(0), start);
+                }
+            },
+        }
+    }
+
+    /// `'a'`, with the escapes of strings and `\\'`, or `\\u{E9}`.
+    fn character(&mut self) {
+        let start = self.pos;
+        self.bump(); // opening quote
+        let mut value = None;
+        match self.peek() {
+            None | Some('\n') => {}
+            Some('\'') => {
+                self.bump();
+                self.error("empty character literal", start);
+                self.push(TokenKind::Char('\0'), start);
+                return;
+            }
+            Some('\\') => {
+                self.bump();
+                let escape = self.peek();
+                if !matches!(escape, None | Some('\n')) {
+                    self.bump();
+                }
+                value = match escape {
+                    Some('n') => Some('\n'),
+                    Some('t') => Some('\t'),
+                    Some('r') => Some('\r'),
+                    Some('0') => Some('\0'),
+                    Some(c @ ('\\' | '\'' | '"')) => Some(c),
+                    Some('u') => self.unicode_escape(start),
+                    Some(c) if c != '\n' => {
+                        self.error(format!("unknown escape sequence `\\{c}`"), start);
+                        Some(c)
+                    }
+                    _ => None,
+                };
+            }
+            Some(c) => {
+                self.bump();
+                value = Some(c);
+            }
+        }
+        if self.peek() == Some('\'') {
+            self.bump();
+        } else {
+            // up to the closing quote of this line, if there is one
+            let line = self.src[self.pos..].split('\n').next().unwrap_or_default();
+            let end = line.find('\'').map(|n| self.pos + n + 1);
+            if let Some(end) = end {
+                self.pos = end;
+                self.error("a character literal holds exactly one character", start)
+                    .notes
+                    .push("write text between double quotes: \"..\"".to_string());
+            } else {
+                self.error("unterminated character literal", start);
+            }
+        }
+        self.push(TokenKind::Char(value.unwrap_or('\0')), start);
+    }
+
+    /// `{E9}` after `\\u`.
+    fn unicode_escape(&mut self, start: usize) -> Option<char> {
+        let rest = &self.src[self.pos..];
+        let code = rest.strip_prefix('{').and_then(|r| r.split_once('}'));
+        let found = code.and_then(|(digits, _)| {
+            let ok =
+                (1..=6).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_hexdigit());
+            let c = u32::from_str_radix(digits, 16)
+                .ok()
+                .and_then(char::from_u32);
+            c.filter(|_| ok).map(|c| (c, digits.len() + 2))
+        });
+        match found {
+            Some((c, length)) => {
+                self.pos += length;
+                Some(c)
+            }
+            None => {
+                self.error("invalid character code: write `\\u{E9}`", start);
+                None
             }
         }
     }
@@ -802,7 +897,12 @@ mod tests {
     #[test]
     fn integer_limits() {
         assert_eq!(kinds("9223372036854775807")[0], TokenKind::Int(i64::MAX));
-        let (_, d) = lex("9223372036854775808");
+        // left to the checker: a `UInt` can hold it
+        assert_eq!(
+            kinds("9223372036854775808")[0],
+            TokenKind::LargeInt(1 << 63)
+        );
+        let (_, d) = lex("18446744073709551616");
         assert_eq!(d.len(), 1);
         assert!(d[0].message.contains("too large"));
     }

@@ -1,0 +1,3 @@
+// runtime-error: unsigned integer overflow in multiplication
+let x: UInt = 4294967296;
+print(x * x);

@@ -10,7 +10,7 @@ mod format;
 mod op;
 mod verify;
 
-pub use brique_types::{CType, IoFn, ListFn, MathFn, StrFn};
+pub use brique_types::{CType, IoFn, ListFn, MathFn, NumFn, StrFn};
 pub use format::{DecodeError, FORMAT_VERSION, MAGIC};
 pub use op::{CodeBuilder, DecodeOpError, Op};
 pub use verify::{verify, VerifiedModule, VerifyError, MAX_GLOBALS, MAX_LOCALS, MAX_STACK_DEPTH};

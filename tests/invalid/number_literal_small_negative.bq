@@ -1,0 +1,2 @@
+// error: -129 does not fit in `Int8`
+let x: Int8 = -129;

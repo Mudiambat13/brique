@@ -1,0 +1,5 @@
+// error: this pattern is a character
+match 1 {
+    'a' => {}
+    _ => {}
+}

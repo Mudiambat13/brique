@@ -1,0 +1,2 @@
+// runtime-error: cannot convert -1.0 to UInt
+print(to_uint(-1.0));

@@ -10,6 +10,15 @@ The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
+- Numeric types `UInt`, `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32` and
+  `Float32`, with checked arithmetic and conversions (`to_uint8(x)`, ..).
+  `Int64`, `UInt64`, `Float64` and `Byte` are other names of `Int`, `UInt`,
+  `Float` and `UInt8`. A number literal takes the type the context wants.
+- `Char`: `'a'`, `'\u{E9}'`, `to_char`, character patterns, and the functions
+  `chars`, `bytes` and `from_chars`.
+- `-9223372036854775808` can be written.
+- **Breaking:** `Int32` in an `extern fn` is now the type `Int32`, not `Int`:
+  convert with `to_int32` and `to_int` (literals need nothing).
 - `brique build` makes executables: object files from Cranelift, linked by the
   system's C compiler with a runtime `brique` carries. `--release` optimizes;
   `--allow-fs` lets the program use files. Only for the system `brique` runs on,

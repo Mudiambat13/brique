@@ -17,6 +17,8 @@ UTF-8. A leading byte-order mark is ignored. Line endings may be `\n` or
 | `Bool` | `true`, `false` |
 | `String` | immutable UTF-8 text |
 | `Unit` | no value (the type of statements; cannot be bound or printed) |
+| `UInt`, `Int8` to `Int32`, `UInt8` to `UInt32`, `Float32` | see [Other numeric types](#other-numeric-types) |
+| `Char` | one character; see [Characters](#characters) |
 | `List<T>` | growable sequence of `T` (`T` is any type except `Unit`) |
 | `(T1, T2, ...)` | tuple of 2 to 255 members of any types except `Unit` |
 | `Map<K, V>` | ordered map from keys `K` to values `V` (`V` is any type except `Unit`) |
@@ -235,7 +237,7 @@ Only scalars cross the boundary:
 | Declared | C type | Seen from Brique as |
 |---|---|---|
 | `Int` | `int64_t` / `long` | `Int` |
-| `Int32` | `int` | `Int` (sign-extended on return) |
+| `Int32` | `int` | `Int32` |
 | `Float` | `double` | `Float` |
 | `Unit` (return only) | `void` | `Unit` |
 
@@ -284,7 +286,7 @@ task returns its (copied) result, so a task can be awaited more than once.
 
 ### Maps and sets
 
-Keys (and set elements) must be `Int`, `String` or `Bool`. Both collections are
+Keys (and set elements) must be integers, `String`, `Char` or `Bool`. Both collections are
 ordered by key, so printing, `keys` and `for` are deterministic, and both have
 value semantics like lists.
 
@@ -652,6 +654,54 @@ value, always with a `.0` or an exponent for whole numbers: `3.0`,
   error ("cannot convert ... to Int").
 
 `to_float`, `to_int` and `print` are built in and cannot be redefined.
+
+### Other numeric types
+
+| Type | Values |
+|---|---|
+| `Int8`, `Int16`, `Int32` | signed integers of 8, 16 and 32 bits |
+| `UInt8`, `UInt16`, `UInt32` | unsigned integers of 8, 16 and 32 bits |
+| `UInt` | unsigned integers of 64 bits, up to 18446744073709551615 |
+| `Float32` | IEEE 754 binary32 |
+
+`Int64`, `UInt64`, `Float64` and `Byte` are other names of `Int`, `UInt`,
+`Float` and `UInt8`: the same types.
+
+```
+let level: UInt8 = 200;
+let next = level + 1;            // UInt8
+let ratio: Float32 = 0.1;
+let n = to_int(level) * 1000;    // Int
+```
+
+* **A number literal takes the type the context wants**: an annotation, a
+  parameter, a field, or the other side of an operator. Alone, it is an `Int` or
+  a `Float`. A literal that does not fit is a compile error (`let b: Byte =
+  300;`). An integer literal is never a float.
+* **Two different types never mix**, even `Int8` and `Int16`. Convert with
+  `to_` and the name of the type in lower case: `to_int`, `to_int8`, `to_uint`,
+  `to_uint32`, `to_byte`, `to_float`, `to_float32`... They take a value of any
+  other numeric type. Floats are truncated toward zero.
+* **Arithmetic is checked**, as for `Int`: a result out of range is a run-time
+  error, and so is a conversion of a value that does not fit. `-` before a value
+  needs a signed type. `Float32` follows IEEE 754 and never fails.
+* All of them can be map keys and set elements, except floats. `sort` accepts
+  lists of all of them. `sum`, `min`, `max`, `abs`, the math functions, list
+  indexes and `for i in a..b` only take `Int` (or `Float`).
+* A function of your program with the name of a conversion wins over it, except
+  `to_int` and `to_float`, which cannot be redefined.
+
+### Characters
+
+`Char` is one Unicode scalar value, written between single quotes: `'a'`, `'é'`,
+`'\n'`, `'\''`, `'\u{1F600}'`.
+
+* Characters are compared and ordered by their code. There is no arithmetic:
+  `to_int(c)` gives the code, and `to_char(n)` the character, or a run-time
+  error if there is none.
+* `chars(s)` gives the `List<Char>` of a string, `from_chars(cs)` the string of a
+  list, and `bytes(s)` its UTF-8 bytes as a `List<UInt8>`.
+* `match` accepts character patterns.
 
 ### Integer semantics
 

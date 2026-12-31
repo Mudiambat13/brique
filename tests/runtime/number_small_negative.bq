@@ -1,0 +1,3 @@
+// runtime-error: -1 does not fit in `UInt16`
+let x: UInt16 = 0;
+print(x - 1);

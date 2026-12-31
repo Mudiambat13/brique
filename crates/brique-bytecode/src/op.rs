@@ -95,6 +95,8 @@ pub mod opcode {
     pub const SPAWN: u8 = 0xB0;
     pub const AWAIT: u8 = 0xB1;
     pub const YIELD: u8 = 0xB2;
+    pub const NUM: u8 = 0xB3;
+    pub const PUSH_UINT: u8 = 0xB4;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -104,6 +106,7 @@ pub enum Op {
     PushInt(i64),
     /// Pushes an IEEE 754 binary64 value (operand stored as its 8 bytes, LE).
     PushFloat(f64),
+    PushUInt(u64),
     PushBool(bool),
     /// Operand: constant-pool index of a string.
     PushString(u32),
@@ -260,6 +263,8 @@ pub enum Op {
     ListFn(brique_types::ListFn),
     /// A math function; same stack convention as `Str`.
     Math(brique_types::MathFn),
+    /// An operation on the other numeric types; same stack convention as `Str`.
+    Num(brique_types::NumFn),
     /// An input/output function; same stack convention as `Str`.
     Io(brique_types::IoFn),
     /// Call the foreign function `externs[i]`: pops its parameters, pushes
@@ -283,6 +288,7 @@ pub enum DecodeOpError {
     BadStrFn(u8),
     BadListFn(u8),
     BadMathFn(u8),
+    BadNumFn(u8),
     BadIoFn(u8),
 }
 
@@ -295,6 +301,7 @@ impl fmt::Display for DecodeOpError {
             DecodeOpError::BadStrFn(b) => write!(f, "invalid string function code {b}"),
             DecodeOpError::BadListFn(b) => write!(f, "invalid list function code {b}"),
             DecodeOpError::BadMathFn(b) => write!(f, "invalid math function code {b}"),
+            DecodeOpError::BadNumFn(b) => write!(f, "invalid numeric function code {b}"),
             DecodeOpError::BadIoFn(b) => write!(f, "invalid io function code {b}"),
         }
     }
@@ -322,6 +329,7 @@ impl Op {
         match self {
             Op::PushInt(_)
             | Op::PushFloat(_)
+            | Op::PushUInt(_)
             | Op::IncLocal(..)
             | Op::AddImm(_)
             | Op::SubImm(_)
@@ -355,6 +363,7 @@ impl Op {
             | Op::Str(_)
             | Op::ListFn(_)
             | Op::Math(_)
+            | Op::Num(_)
             | Op::Io(_) => 2,
             Op::MakeStruct(..) | Op::FieldSet(..) => 6,
             Op::SwapGlobal(..) => 9,
@@ -419,6 +428,14 @@ impl Op {
             Op::ListFn(f) => {
                 out.push(LIST_FN);
                 out.push(f.code());
+            }
+            Op::Num(f) => {
+                out.push(NUM);
+                out.push(f.code());
+            }
+            Op::PushUInt(v) => {
+                out.push(PUSH_UINT);
+                out.extend_from_slice(&v.to_le_bytes());
             }
             Op::Math(f) => {
                 out.push(MATH);
@@ -563,6 +580,14 @@ impl Op {
                 let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
                 Op::Math(brique_types::MathFn::from_code(c).ok_or(DecodeOpError::BadMathFn(c))?)
             }
+            NUM => {
+                let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
+                Op::Num(brique_types::NumFn::from_code(c).ok_or(DecodeOpError::BadNumFn(c))?)
+            }
+            PUSH_UINT => {
+                let s = code.get(pc + 1..pc + 9).ok_or(DecodeOpError::Truncated)?;
+                Op::PushUInt(u64::from_le_bytes(s.try_into().expect("slice of 8")))
+            }
             LIST_FN => {
                 let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
                 Op::ListFn(brique_types::ListFn::from_code(c).ok_or(DecodeOpError::BadListFn(c))?)
@@ -667,6 +692,7 @@ impl Op {
             | Op::PushString(_)
             | Op::PushUnit
             | Op::PushFloat(_)
+            | Op::PushUInt(_)
             | Op::LoadLocal(_)
             | Op::LoadGlobal(_)
             | Op::NewList
@@ -694,6 +720,7 @@ impl Op {
             Op::Str(f) => (f.arity(), 1),
             Op::ListFn(f) => (f.arity(), 1),
             Op::Math(f) => (f.arity(), 1),
+            Op::Num(f) => (f.arity(), 1),
             Op::Io(f) => (f.arity(), 1),
             Op::FieldSet(..) => (1, 0),
             Op::MakeVariant(_, _, n) => (*n as u32, 1),
@@ -785,6 +812,9 @@ mod tests {
             Op::PushInt(i64::MIN),
             Op::PushInt(42),
             Op::PushFloat(-2.5),
+            Op::PushUInt(u64::MAX),
+            Op::Num(brique_types::NumFn::Fit(brique_types::Small::U32)),
+            Op::Num(brique_types::NumFn::Char(brique_types::Operator::Ge)),
             Op::PushFloat(f64::INFINITY),
             Op::FAdd,
             Op::FSub,

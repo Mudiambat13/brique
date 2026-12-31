@@ -1,0 +1,2 @@
+// error: unknown escape sequence
+let c = '\q';

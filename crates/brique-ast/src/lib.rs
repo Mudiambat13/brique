@@ -175,6 +175,7 @@ pub enum PatKind {
     /// A name that binds the matched value.
     Bind(String),
     Int(i64),
+    Char(char),
     Bool(bool),
     Str(String),
     /// `(p1, p2, ...)`
@@ -353,6 +354,9 @@ pub enum ExprKind {
     /// `result?`: the `Ok` value, or return the `Err` from the function.
     Try(Box<Expr>),
     Int(i64),
+    /// A literal above the largest `Int`.
+    LargeInt(u64),
+    Char(char),
     Float(f64),
     Bool(bool),
     Str(String),

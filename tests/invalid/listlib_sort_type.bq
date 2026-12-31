@@ -1,3 +1,3 @@
-// error: `sort` needs a list of Int, Float, String or Bool
+// error: `sort` needs a list of numbers, String, Char or Bool
 let xs = [[1], [2]];
 print(sort(xs));

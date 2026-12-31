@@ -1,2 +1,2 @@
-// error: `to_string` expects an Int, Float or Bool, found `String`
+// error: `to_string` expects a number, a Char or a Bool, found `String`
 print(to_string("x"));

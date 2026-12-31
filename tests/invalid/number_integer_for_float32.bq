@@ -1,0 +1,2 @@
+// error: expected `Float32`, found `Int`
+let x: Float32 = 1;

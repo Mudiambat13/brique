@@ -28,6 +28,7 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | Traits | `impl Shape for Circle { .. }`, `List<Shape>` |
 | Génériques | `struct Pair<A, B>`, `fn f<T: Shape>(..)` |
 | Exécutables | `brique build --release` |
+| Types numériques et caractères | `let b: UInt8 = 200;`, `'é'` |
 | Paquets (Stone) | `stone add geo --path ../geo` |
 
 Incompatibilité : `Option` ne peut plus nommer un type à vous. `const`, `impl`
@@ -57,7 +58,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | Variables globales | 🟡 | lisibles depuis le fichier principal, pas depuis les modules |
 | `const` | ✅ | `Int`, `Float`, `Bool`, `String`, calculées à la compilation |
 | `Int`, `Float64`, `Bool`, `String`, `Unit` | ✅ | dépassement d'entier = erreur |
-| `UInt`, `Int8` à `Int64`, `UInt8` à `UInt64`, `Float32`, `Char`, `Byte` | ❌ | |
+| `UInt`, `Int8` à `Int64`, `UInt8` à `UInt64`, `Float32`, `Char`, `Byte` | ✅ | `Int64`, `UInt64` et `Byte` sont d'autres noms de `Int`, `UInt` et `UInt8` |
 | `List`, `Map`, `Set`, tuples | ✅ | |
 | `Array`, itérateurs | ❌ | |
 | `if`/`else if`, `for`, `while`, `loop`, `break`, `continue` | ✅ | |
@@ -182,5 +183,5 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Les autres types numériques, puis les fermetures.
+1. Les fermetures.
 2. `async` et `extern fn` dans le backend natif.

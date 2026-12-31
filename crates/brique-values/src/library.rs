@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::rc::Rc;
 
-use brique_types::{IoFn, ListFn, MathFn, StrFn};
+use brique_types::{IoFn, ListFn, MathFn, Num, NumError, NumFn, StrFn};
 
 use crate::{
     write_value, BoundedText, Defs, EnumVal, Key, RuntimeErrorKind, Value, MAX_UNWRAP_MESSAGE,
@@ -123,6 +123,8 @@ pub fn map_get(map: &Value, key: &Key) -> Result<Value, Fault> {
         let shown = match key {
             Key::Bool(b) => b.to_string(),
             Key::Int(n) => n.to_string(),
+            Key::UInt(n) => n.to_string(),
+            Key::Char(c) => format!("{c:?}"),
             Key::Str(s) => format!("{:?}", &**s),
         };
         fault(
@@ -418,6 +420,40 @@ impl Stack<'_> {
         Ok(())
     }
 
+    /// The operations on the other numeric types (`NUM` instruction).
+    pub fn num_call(&mut self, f: NumFn) -> Result<(), Fault> {
+        let n = f.arity() as usize;
+        let mut args = [Num::Int(0); 2];
+        for a in args[..n].iter_mut().rev() {
+            *a = match self.pop()? {
+                Value::Int(n) => Num::Int(n),
+                Value::UInt(n) => Num::UInt(n),
+                Value::Float(x) => Num::Float(x),
+                Value::Float32(x) => Num::Float32(x),
+                Value::Char(c) => Num::Char(c),
+                _ => return Err(mismatch("expected a number")),
+            };
+        }
+        let r = f.apply(&args[..n]).map_err(|e| {
+            let kind = match e {
+                NumError::Overflow(_) => RuntimeErrorKind::IntegerOverflow,
+                NumError::DivisionByZero(_) => RuntimeErrorKind::DivisionByZero,
+                NumError::Conversion(_) => RuntimeErrorKind::InvalidConversion,
+                NumError::Mismatch => RuntimeErrorKind::TypeMismatch,
+            };
+            (kind, e.message())
+        })?;
+        self.stack.push(match r {
+            Num::Int(n) => Value::Int(n),
+            Num::UInt(n) => Value::UInt(n),
+            Num::Float(x) => Value::Float(x),
+            Num::Float32(x) => Value::Float32(x),
+            Num::Bool(b) => Value::Bool(b),
+            Num::Char(c) => Value::Char(c),
+        });
+        Ok(())
+    }
+
     /// The math functions (`MATH` instruction).
     pub fn math_call(&mut self, f: MathFn) -> Result<(), Fault> {
         use std::cmp::Ordering;
@@ -485,7 +521,13 @@ impl Stack<'_> {
                     let d = std::mem::discriminant(first);
                     let sortable = matches!(
                         first,
-                        Value::Int(_) | Value::Float(_) | Value::Str(_) | Value::Bool(_)
+                        Value::Int(_)
+                            | Value::UInt(_)
+                            | Value::Float(_)
+                            | Value::Float32(_)
+                            | Value::Char(_)
+                            | Value::Str(_)
+                            | Value::Bool(_)
                     );
                     if !sortable || v.iter().any(|x| std::mem::discriminant(x) != d) {
                         return Err(mismatch("expected a list of one sortable type"));
@@ -494,6 +536,9 @@ impl Stack<'_> {
                 v.sort_by(|a, b| match (a, b) {
                     (Value::Int(x), Value::Int(y)) => x.cmp(y),
                     (Value::Float(x), Value::Float(y)) => x.total_cmp(y),
+                    (Value::UInt(x), Value::UInt(y)) => x.cmp(y),
+                    (Value::Float32(x), Value::Float32(y)) => x.total_cmp(y),
+                    (Value::Char(x), Value::Char(y)) => x.cmp(y),
                     (Value::Str(x), Value::Str(y)) => x.cmp(y),
                     (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
                     _ => std::cmp::Ordering::Equal,
@@ -725,6 +770,40 @@ impl Stack<'_> {
                     format!("cannot parse \"{shown}{dots}\" as Int")
                 });
                 self.push_result(result);
+            }
+            StrFn::Chars | StrFn::Bytes => {
+                let s = self.pop_str()?;
+                let count = if f == StrFn::Chars {
+                    s.chars().count()
+                } else {
+                    s.len()
+                };
+                if count > self.bounds.max_collection_len {
+                    return Err(self.bounds.too_large());
+                }
+                let items: Vec<Value> = if f == StrFn::Chars {
+                    s.chars().map(Value::Char).collect()
+                } else {
+                    s.bytes().map(|b| Value::Int(b.into())).collect()
+                };
+                self.stack.push(Value::List(Rc::new(items)));
+            }
+            StrFn::FromChars => {
+                let list = self.pop()?;
+                let Value::List(items) = &list else {
+                    return Err(mismatch("expected a List operand"));
+                };
+                let mut text = String::new();
+                for v in items.iter() {
+                    let Value::Char(c) = v else {
+                        return Err(mismatch("expected a list of Chars"));
+                    };
+                    text.push(*c);
+                    if text.len() > self.bounds.max_string_len {
+                        return Err(self.bounds.string_too_long());
+                    }
+                }
+                self.stack.push(Value::Str(Rc::from(text)));
             }
             StrFn::IsInt => {
                 let s = self.pop_str()?;

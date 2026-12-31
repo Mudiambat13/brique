@@ -1,6 +1,10 @@
 //! Semantic types. Shared by the checker and every backend so that no backend
 //! can have its own idea of what a type is.
 
+mod num;
+
+pub use num::{Num, NumError, NumFn, Operator, Small};
+
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -9,6 +13,15 @@ pub enum Type {
     Int,
     /// IEEE 754 binary64 (`f64`). Written `Float` or `Float64`.
     Float,
+    /// 64-bit unsigned integer with checked arithmetic. Written `UInt` or
+    /// `UInt64`.
+    UInt,
+    /// `Int8` to `Int32`, `UInt8` to `UInt32`. `Byte` is `UInt8`.
+    Small(Small),
+    /// IEEE 754 binary32 (`f32`).
+    Float32,
+    /// A Unicode scalar value.
+    Char,
     Bool,
     /// Immutable UTF-8 text.
     String,
@@ -45,33 +58,25 @@ impl Type {
     /// available in this version.
     pub fn from_name(name: &str) -> Option<Type> {
         match name {
-            "Int" => Some(Type::Int),
+            "Int" | "Int64" => Some(Type::Int),
+            "UInt" | "UInt64" => Some(Type::UInt),
+            "Float32" => Some(Type::Float32),
+            "Char" => Some(Type::Char),
+            "Byte" => Some(Type::Small(Small::U8)),
             "Float" | "Float64" => Some(Type::Float),
             "Bool" => Some(Type::Bool),
             "String" => Some(Type::String),
             "Unit" => Some(Type::Unit),
-            _ => None,
+            _ => Small::ALL
+                .into_iter()
+                .find(|s| s.name() == name)
+                .map(Type::Small),
         }
     }
 
     /// Names that the language design defines but this version lacks.
     pub fn is_planned(name: &str) -> bool {
-        matches!(
-            name,
-            "UInt"
-                | "Int8"
-                | "Int16"
-                | "Int32"
-                | "Int64"
-                | "UInt8"
-                | "UInt16"
-                | "UInt32"
-                | "UInt64"
-                | "Float32"
-                | "Char"
-                | "Byte"
-                | "Array"
-        )
+        name == "Array"
     }
 }
 
@@ -80,7 +85,10 @@ impl Type {
     /// (`Unit` is the absence of a value.)
     /// Can this type be a map key or set element?
     pub fn is_key(&self) -> bool {
-        matches!(self, Type::Int | Type::String | Type::Bool)
+        matches!(
+            self,
+            Type::Int | Type::Small(_) | Type::UInt | Type::Char | Type::String | Type::Bool
+        )
     }
 
     pub fn is_value(&self) -> bool {
@@ -93,6 +101,10 @@ impl fmt::Display for Type {
         match self {
             Type::Int => f.write_str("Int"),
             Type::Float => f.write_str("Float"),
+            Type::UInt => f.write_str("UInt"),
+            Type::Small(s) => f.write_str(s.name()),
+            Type::Float32 => f.write_str("Float32"),
+            Type::Char => f.write_str("Char"),
             Type::Bool => f.write_str("Bool"),
             Type::String => f.write_str("String"),
             Type::Unit => f.write_str("Unit"),
@@ -158,10 +170,16 @@ pub enum StrFn {
     ParseInt = 15,
     /// `is_int(String) -> Bool`
     IsInt = 16,
+    /// `chars(String) -> List<Char>`
+    Chars = 17,
+    /// `bytes(String) -> List<UInt8>` (UTF-8)
+    Bytes = 18,
+    /// `from_chars(List<Char>) -> String`
+    FromChars = 19,
 }
 
 impl StrFn {
-    pub const ALL: [StrFn; 17] = [
+    pub const ALL: [StrFn; 20] = [
         StrFn::Len,
         StrFn::Contains,
         StrFn::StartsWith,
@@ -179,6 +197,9 @@ impl StrFn {
         StrFn::BoolToStr,
         StrFn::ParseInt,
         StrFn::IsInt,
+        StrFn::Chars,
+        StrFn::Bytes,
+        StrFn::FromChars,
     ];
 
     pub fn code(self) -> u8 {
@@ -205,7 +226,10 @@ impl StrFn {
             | StrFn::FloatToStr
             | StrFn::BoolToStr
             | StrFn::ParseInt
-            | StrFn::IsInt => 1,
+            | StrFn::IsInt
+            | StrFn::Chars
+            | StrFn::Bytes
+            | StrFn::FromChars => 1,
             StrFn::Contains
             | StrFn::StartsWith
             | StrFn::EndsWith
@@ -408,7 +432,7 @@ impl IoFn {
 pub enum CType {
     /// 64-bit signed integer (`int64_t`, `long` on 64-bit Unix); Brique `Int`
     Int = 0,
-    /// 32-bit signed integer (C `int`), sign-extended to Brique `Int`
+    /// 32-bit signed integer (C `int`), Brique `Int32`
     Int32 = 1,
     /// 64-bit float (`double`); Brique `Float`
     Float = 2,
@@ -427,7 +451,7 @@ impl CType {
             .copied()
     }
 
-    /// The name used in source code (`Int32` exists only in `extern` items).
+    /// The name used in source code.
     pub fn name(self) -> &'static str {
         match self {
             CType::Int => "Int",
@@ -450,7 +474,18 @@ mod tests {
 
     #[test]
     fn names_round_trip() {
-        for t in [Type::Int, Type::Float, Type::Bool, Type::String, Type::Unit] {
+        let small = Small::ALL.map(Type::Small);
+        let others = [
+            Type::Int,
+            Type::Float,
+            Type::UInt,
+            Type::Float32,
+            Type::Char,
+            Type::Bool,
+            Type::String,
+            Type::Unit,
+        ];
+        for t in small.into_iter().chain(others) {
             assert_eq!(Type::from_name(&t.to_string()), Some(t));
         }
     }
@@ -476,8 +511,10 @@ mod tests {
 
     #[test]
     fn planned_types_are_not_available_yet() {
-        assert_eq!(Type::from_name("Float32"), None);
-        assert!(Type::is_planned("Float32"));
+        assert_eq!(Type::from_name("Array"), None);
+        assert!(Type::is_planned("Array"));
+        assert_eq!(Type::from_name("Int64"), Some(Type::Int));
+        assert_eq!(Type::from_name("Byte"), Type::from_name("UInt8"));
         assert_eq!(Type::from_name("Float64"), Some(Type::Float));
         assert!(!Type::is_planned("Banana"));
     }
@@ -489,7 +526,7 @@ mod tests {
             assert_eq!(StrFn::from_code(f.code()), Some(*f));
             assert!((1..=3).contains(&f.arity()));
         }
-        assert_eq!(StrFn::from_code(17), None);
+        assert_eq!(StrFn::from_code(20), None);
     }
 
     #[test]

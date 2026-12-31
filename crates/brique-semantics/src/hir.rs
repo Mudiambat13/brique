@@ -162,8 +162,12 @@ pub struct Expr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
+    /// Also the value of a smaller integer type.
     Int(i64),
+    UInt(u64),
     Float(f64),
+    Float32(f32),
+    Char(char),
     Bool(bool),
     Str(String),
     /// The `Unit` value, as in `Ok()`.
@@ -253,6 +257,12 @@ pub enum ExprKind {
     },
     MathCall {
         f: brique_types::MathFn,
+        args: Vec<Expr>,
+    },
+    /// An operation on the numeric types other than `Int` and `Float`.
+    /// Arithmetic on small integers is a `Fit` around an `Int` operation.
+    NumCall {
+        f: brique_types::NumFn,
         args: Vec<Expr>,
     },
     /// Call of an `async fn`: creates a task and yields its `Task<T>` handle.

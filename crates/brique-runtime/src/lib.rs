@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::rc::Rc;
 
-use brique_types::{IoFn, ListFn, MathFn, StrFn};
+use brique_types::{IoFn, ListFn, MathFn, NumFn, StrFn};
 use brique_values::library::{self, Fault};
 pub use brique_values::{Bounds, Defs, EnumDef, RuntimeError, RuntimeErrorKind, StructDef};
 use brique_values::{EnumVal, Key, Stack, StructVal, Value};
@@ -56,6 +56,9 @@ pub mod kind {
     /// A box, or a place inside one, that the callee may only read.
     pub const BORROWED: i64 = 4;
     pub const UNIT: i64 = 5;
+    pub const UINT: i64 = 6;
+    pub const FLOAT32: i64 = 7;
+    pub const CHAR: i64 = 8;
 }
 
 /// Operations of [`rt_op`]: a family, and in the bits above it which member.
@@ -78,6 +81,7 @@ pub mod op {
     pub const LEN: i64 = 14;
     pub const EQUAL: i64 = 15;
     pub const SHOW: i64 = 16;
+    pub const NUM: i64 = 17;
 
     pub const MEMBER_SHIFT: u32 = 8;
     pub const VARIANT_SHIFT: u32 = 40;
@@ -242,6 +246,10 @@ unsafe fn take(bits: u64, k: i64) -> Value {
         kind::INT => Value::Int(bits as i64),
         kind::FLOAT => Value::Float(f64::from_bits(bits)),
         kind::BOOL => Value::Bool(bits & 0xff != 0),
+        kind::UINT => Value::UInt(bits),
+        kind::FLOAT32 => Value::Float32(f32::from_bits(bits as u32)),
+        // compiled code only makes characters from characters
+        kind::CHAR => Value::Char(char::from_u32(bits as u32).unwrap_or_default()),
         // SAFETY: the caller gave this box away.
         kind::OWNED => *unsafe { Box::from_raw(bits as *mut Value) },
         // SAFETY: the caller lent it.
@@ -256,6 +264,9 @@ fn give(v: Value) -> u64 {
         Value::Int(n) => n as u64,
         Value::Float(x) => x.to_bits(),
         Value::Bool(b) => u64::from(b),
+        Value::UInt(n) => n,
+        Value::Float32(x) => u64::from(x.to_bits()),
+        Value::Char(c) => u64::from(u32::from(c)),
         Value::Unit => 0,
         v => boxed(v) as u64,
     }
@@ -267,6 +278,9 @@ fn read(v: &Value) -> u64 {
         Value::Int(n) => *n as u64,
         Value::Float(x) => x.to_bits(),
         Value::Bool(b) => u64::from(*b),
+        Value::UInt(n) => *n,
+        Value::Float32(x) => u64::from(x.to_bits()),
+        Value::Char(c) => u64::from(u32::from(*c)),
         Value::Unit => 0,
         v => std::ptr::from_ref(v) as u64,
     }
@@ -534,7 +548,7 @@ fn operation(ctx: &mut Ctx<'_>, what: i64, mut stack: Vec<Value>) -> Result<Valu
     let code = member as u8;
     let unknown = || library::mismatch("unknown operation");
     match family {
-        op::STRING | op::LIST | op::MATH | op::IO => {
+        op::STRING | op::LIST | op::MATH | op::IO | op::NUM => {
             let mut s = Stack {
                 stack: &mut stack,
                 bounds: ctx.bounds,
@@ -542,6 +556,7 @@ fn operation(ctx: &mut Ctx<'_>, what: i64, mut stack: Vec<Value>) -> Result<Valu
             match family {
                 op::STRING => s.str_call(StrFn::from_code(code).ok_or_else(unknown)?)?,
                 op::LIST => s.list_call(ListFn::from_code(code).ok_or_else(unknown)?)?,
+                op::NUM => s.num_call(NumFn::from_code(code).ok_or_else(unknown)?)?,
                 op::MATH => s.math_call(MathFn::from_code(code).ok_or_else(unknown)?)?,
                 _ => s.io_call(IoFn::from_code(code).ok_or_else(unknown)?, &mut ctx.out)?,
             }

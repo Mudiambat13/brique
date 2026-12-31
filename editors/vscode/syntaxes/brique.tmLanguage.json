@@ -5,6 +5,7 @@
   "patterns": [
     { "include": "#comments" },
     { "include": "#strings" },
+    { "include": "#characters" },
     { "include": "#numbers" },
     { "include": "#keywords" },
     { "include": "#types" },
@@ -35,6 +36,10 @@
         }
       ]
     },
+    "characters": {
+      "name": "constant.character.brique",
+      "match": "'(\\\\(u\\{[0-9A-Fa-f]{1,6}\\}|.)|[^'\\\\])'"
+    },
     "numbers": {
       "patterns": [
         { "name": "constant.numeric.float.brique", "match": "\\b\\d+\\.\\d+([eE][+-]?\\d+)?\\b|\\b\\d+[eE][+-]?\\d+\\b" },
@@ -51,11 +56,11 @@
     },
     "types": {
       "name": "support.type.brique",
-      "match": "\\b(Int|Float|Bool|String|Unit|List|Map|Set|Task|Result|Option)\\b"
+      "match": "\\b(Int|Int8|Int16|Int32|Int64|UInt|UInt8|UInt16|UInt32|UInt64|Byte|Float|Float32|Float64|Char|Bool|String|Unit|List|Map|Set|Task|Result|Option)\\b"
     },
     "builtins": {
       "name": "support.function.builtin.brique",
-      "match": "\\b(print|assert|to_float|to_int|len|push|contains|keys|values|insert|remove|Ok|Err|Some|is_some|is_none|is_ok|is_err|unwrap|unwrap_or)(?=\\s*\\()"
+      "match": "\\b(print|assert|to_(float|int|uint|char|byte|string|u?int(8|16|32|64)|float(32|64))|len|push|contains|keys|values|insert|remove|Ok|Err|Some|is_some|is_none|is_ok|is_err|unwrap|unwrap_or)(?=\\s*\\()"
     },
     "functions": {
       "patterns": [

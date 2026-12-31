@@ -72,8 +72,12 @@ pub enum Value {
     Unit,
     /// Handle of an `async fn` call: index into the scheduler's task table.
     Task(usize),
+    /// Also the value of a smaller integer type.
     Int(i64),
+    UInt(u64),
     Float(f64),
+    Float32(f32),
+    Char(char),
     Bool(bool),
     Str(Rc<str>),
     /// Lists have value semantics: the `Rc` is shared until a write, which
@@ -90,12 +94,14 @@ pub enum Value {
     Set(Rc<BTreeSet<Key>>),
 }
 
-/// A map key or set element: only `Int`, `String` and `Bool` can be ordered
-/// and compared exactly.
+/// A map key or set element: a type whose values can be ordered and compared
+/// exactly.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Key {
     Bool(bool),
     Int(i64),
+    UInt(u64),
+    Char(char),
     Str(Rc<str>),
 }
 
@@ -104,6 +110,8 @@ impl Key {
         match v {
             Value::Bool(b) => Some(Key::Bool(*b)),
             Value::Int(n) => Some(Key::Int(*n)),
+            Value::UInt(n) => Some(Key::UInt(*n)),
+            Value::Char(c) => Some(Key::Char(*c)),
             Value::Str(s) => Some(Key::Str(s.clone())),
             _ => None,
         }
@@ -113,6 +121,8 @@ impl Key {
         match self {
             Key::Bool(b) => Value::Bool(*b),
             Key::Int(n) => Value::Int(*n),
+            Key::UInt(n) => Value::UInt(*n),
+            Key::Char(c) => Value::Char(*c),
             Key::Str(s) => Value::Str(s.clone()),
         }
     }
@@ -150,6 +160,21 @@ fn values_equal(a: &Value, b: &Value) -> bool {
                 }
             }
             (Value::Float(x), Value::Float(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Value::UInt(x), Value::UInt(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Value::Float32(x), Value::Float32(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Value::Char(x), Value::Char(y)) => {
                 if x != y {
                     return false;
                 }
@@ -320,7 +345,14 @@ pub fn write_value<W: Write>(
     if depth > MAX_PRINT_DEPTH
         && !matches!(
             v,
-            Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_) | Value::Unit
+            Value::Int(_)
+                | Value::UInt(_)
+                | Value::Float(_)
+                | Value::Float32(_)
+                | Value::Char(_)
+                | Value::Bool(_)
+                | Value::Str(_)
+                | Value::Unit
         )
     {
         return out.write_all(b"...");
@@ -328,6 +360,10 @@ pub fn write_value<W: Write>(
     match v {
         Value::Int(n) => write!(out, "{n}"),
         Value::Float(f) => write!(out, "{f:?}"),
+        Value::UInt(n) => write!(out, "{n}"),
+        Value::Float32(f) => write!(out, "{f:?}"),
+        Value::Char(c) if nested => write!(out, "{c:?}"),
+        Value::Char(c) => write!(out, "{c}"),
         Value::Bool(b) => write!(out, "{b}"),
         Value::Str(s) if nested => write!(out, "{:?}", &**s),
         Value::Str(s) => write!(out, "{s}"),

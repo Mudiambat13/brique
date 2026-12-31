@@ -13,7 +13,7 @@ use brique_ast::{BinaryOp, UnaryOp};
 use brique_diagnostics::SourceFile;
 use brique_runtime::{self as runtime, code, kind, offset, op};
 use brique_semantics::hir::{self, Conversion, Expr, ExprKind, Stmt, StmtKind, GLOBAL_SLOT};
-use brique_types::{MathFn, Type};
+use brique_types::{MathFn, NumFn, Operator, Type};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, StackSlot, StackSlotData,
@@ -59,6 +59,11 @@ enum Kind {
     Int,
     Float,
     Bool,
+    /// In the same register as an `Int`.
+    UInt,
+    Float32,
+    /// As its code.
+    Char,
     /// A pointer to a boxed value: strings, lists, structs, enums...
     Boxed,
 }
@@ -66,8 +71,9 @@ enum Kind {
 impl Kind {
     fn ir(self) -> cranelift_codegen::ir::Type {
         match self {
-            Kind::Int | Kind::Boxed => types::I64,
+            Kind::Int | Kind::UInt | Kind::Char | Kind::Boxed => types::I64,
             Kind::Float => types::F64,
+            Kind::Float32 => types::F32,
             Kind::Bool => types::I8,
         }
     }
@@ -75,7 +81,10 @@ impl Kind {
 
 fn kind_of(ty: &Type, line: usize) -> Res<Option<Kind>> {
     Ok(match ty {
-        Type::Int => Some(Kind::Int),
+        Type::Int | Type::Small(_) => Some(Kind::Int),
+        Type::UInt => Some(Kind::UInt),
+        Type::Float32 => Some(Kind::Float32),
+        Type::Char => Some(Kind::Char),
         Type::Float => Some(Kind::Float),
         Type::Bool => Some(Kind::Bool),
         Type::Unit => None,
@@ -491,6 +500,7 @@ fn calls_nothing(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Local(_) => true,
         ExprKind::Unary { operand, .. } => calls_nothing(operand),
+        ExprKind::NumCall { args, .. } => args.iter().all(calls_nothing),
         ExprKind::Binary { lhs, rhs, .. } => calls_nothing(lhs) && calls_nothing(rhs),
         _ => false,
     }
@@ -579,7 +589,11 @@ impl Gen<'_, '_> {
 
     fn pack(&mut self, v: Value, k: Kind) -> Value {
         match k {
-            Kind::Int | Kind::Boxed => v,
+            Kind::Int | Kind::UInt | Kind::Char | Kind::Boxed => v,
+            Kind::Float32 => {
+                let bits = self.b.ins().bitcast(types::I32, MemFlagsData::new(), v);
+                self.b.ins().uextend(types::I64, bits)
+            }
             Kind::Float => self.b.ins().bitcast(types::I64, MemFlagsData::new(), v),
             Kind::Bool => self.b.ins().uextend(types::I64, v),
         }
@@ -587,7 +601,11 @@ impl Gen<'_, '_> {
 
     fn unpack(&mut self, bits: Value, k: Kind) -> Value {
         match k {
-            Kind::Int | Kind::Boxed => bits,
+            Kind::Int | Kind::UInt | Kind::Char | Kind::Boxed => bits,
+            Kind::Float32 => {
+                let bits = self.b.ins().ireduce(types::I32, bits);
+                self.b.ins().bitcast(types::F32, MemFlagsData::new(), bits)
+            }
             Kind::Float => self.b.ins().bitcast(types::F64, MemFlagsData::new(), bits),
             Kind::Bool => self.b.ins().ireduce(types::I8, bits),
         }
@@ -602,6 +620,9 @@ impl Gen<'_, '_> {
                 match k {
                     Kind::Float => kind::FLOAT,
                     Kind::Bool => kind::BOOL,
+                    Kind::UInt => kind::UINT,
+                    Kind::Float32 => kind::FLOAT32,
+                    Kind::Char => kind::CHAR,
                     _ => kind::INT,
                 },
             ),
@@ -725,6 +746,7 @@ impl Gen<'_, '_> {
         let zero = match self.ret {
             None => None,
             Some(Kind::Float) => Some(self.b.ins().f64const(0.0)),
+            Some(Kind::Float32) => Some(self.b.ins().f32const(0.0)),
             Some(k) => Some(self.b.ins().iconst(k.ir(), 0)),
         };
         self.b.ins().return_(zero.as_slice());
@@ -999,6 +1021,10 @@ impl Gen<'_, '_> {
             ExprKind::Unit => return Ok(Operand::Unit),
             ExprKind::Int(n) => self.iconst(*n),
             ExprKind::Float(x) => self.b.ins().f64const(*x),
+            ExprKind::UInt(n) => self.iconst(*n as i64),
+            ExprKind::Float32(x) => self.b.ins().f32const(*x),
+            ExprKind::Char(c) => self.iconst(i64::from(u32::from(*c))),
+            ExprKind::NumCall { f, args } => return self.num_call(*f, args, &e.ty, line),
             ExprKind::Bool(x) => self.b.ins().iconst(types::I8, i64::from(*x)),
             ExprKind::Str(text) => {
                 let at = i32::try_from(self.text(text) * 8).map_err(backend)?;
@@ -1281,6 +1307,121 @@ impl Gen<'_, '_> {
         self.place(e)
     }
 
+    /// An operation on the other numeric types. The usual case is computed
+    /// here; when it fails, the runtime does it again and reports why.
+    fn num_call(&mut self, f: NumFn, args: &[Expr], ty: &Type, line: usize) -> Res<Operand> {
+        let args = self.exprs(args)?;
+        let what = op::NUM | i64::from(f.code()) << op::MEMBER_SHIFT;
+        let v = match args[..] {
+            [Operand::Number(a, _)] => a,
+            [Operand::Number(a, _), Operand::Number(..)] => a,
+            _ => return unsupported("this operation", line),
+        };
+        let w = match args[..] {
+            [_, Operand::Number(b, _)] => b,
+            _ => v,
+        };
+        let i = self.b.ins();
+        // the result, and whether it is wrong
+        let (result, bad) = match f {
+            NumFn::Fit(s) => {
+                let (low, high) = s.range();
+                let from_low = i.iadd_imm_s(v, low.wrapping_neg());
+                let bad = self.b.ins().icmp_imm_u(
+                    IntCC::UnsignedGreaterThan,
+                    from_low,
+                    high.wrapping_sub(low),
+                );
+                (v, Some(bad))
+            }
+            NumFn::IntToUInt | NumFn::UIntToInt => {
+                (v, Some(i.icmp_imm_s(IntCC::SignedLessThan, v, 0)))
+            }
+            NumFn::UIntToFloat => (i.fcvt_from_uint(types::F64, v), None),
+            NumFn::FloatToFloat32 => (i.fdemote(types::F32, v), None),
+            NumFn::Float32ToFloat => (i.fpromote(types::F64, v), None),
+            NumFn::CharToInt => (v, None),
+            NumFn::NegFloat32 => (i.fneg(v), None),
+            NumFn::UInt(o) => match o {
+                Operator::Add => {
+                    let (r, bad) = i.uadd_overflow(v, w);
+                    (r, Some(bad))
+                }
+                Operator::Sub => {
+                    let (r, bad) = i.usub_overflow(v, w);
+                    (r, Some(bad))
+                }
+                Operator::Mul => {
+                    let (r, bad) = i.umul_overflow(v, w);
+                    (r, Some(bad))
+                }
+                Operator::Div | Operator::Rem => {
+                    // the division itself must not run on zero
+                    let zero = i.icmp_imm_s(IntCC::Equal, w, 0);
+                    self.unlikely_num(zero, what, &args, ty, line)?;
+                    let r = if o == Operator::Div {
+                        self.b.ins().udiv(v, w)
+                    } else {
+                        self.b.ins().urem(v, w)
+                    };
+                    (r, None)
+                }
+                Operator::Lt => (i.icmp(IntCC::UnsignedLessThan, v, w), None),
+                Operator::Le => (i.icmp(IntCC::UnsignedLessThanOrEqual, v, w), None),
+                Operator::Gt => (i.icmp(IntCC::UnsignedGreaterThan, v, w), None),
+                Operator::Ge => (i.icmp(IntCC::UnsignedGreaterThanOrEqual, v, w), None),
+            },
+            NumFn::Char(o) => {
+                let cc = match o {
+                    Operator::Lt => IntCC::UnsignedLessThan,
+                    Operator::Le => IntCC::UnsignedLessThanOrEqual,
+                    Operator::Gt => IntCC::UnsignedGreaterThan,
+                    _ => IntCC::UnsignedGreaterThanOrEqual,
+                };
+                (i.icmp(cc, v, w), None)
+            }
+            NumFn::Float32(o) => {
+                let r = match o {
+                    Operator::Add => i.fadd(v, w),
+                    Operator::Sub => i.fsub(v, w),
+                    Operator::Mul => i.fmul(v, w),
+                    Operator::Div => i.fdiv(v, w),
+                    Operator::Lt => i.fcmp(FloatCC::LessThan, v, w),
+                    Operator::Le => i.fcmp(FloatCC::LessThanOrEqual, v, w),
+                    Operator::Gt => i.fcmp(FloatCC::GreaterThan, v, w),
+                    Operator::Ge => i.fcmp(FloatCC::GreaterThanOrEqual, v, w),
+                    Operator::Rem => return self.op(what, &args, ty, line),
+                };
+                (r, None)
+            }
+            NumFn::FloatToUInt | NumFn::IntToChar => return self.op(what, &args, ty, line),
+        };
+        if let Some(bad) = bad {
+            self.unlikely_num(bad, what, &args, ty, line)?;
+        }
+        match kind_of(ty, line)? {
+            Some(k) => Ok(Operand::Number(result, k)),
+            None => unsupported("this operation", line),
+        }
+    }
+
+    /// If `bad`, let the runtime do the operation `what` and report its error.
+    fn unlikely_num(
+        &mut self,
+        bad: Value,
+        what: i64,
+        args: &[Operand],
+        ty: &Type,
+        line: usize,
+    ) -> Res<()> {
+        let mut done = Ok(());
+        self.unlikely(bad, |g| {
+            done = g.op(what, args, ty, line).map(|_| ());
+            g.leave();
+        });
+        done
+    }
+
     fn concat(&mut self, a: Operand, b: Operand, line: usize) -> Res<Operand> {
         let (Operand::Owned(x) | Operand::Place(x), Operand::Owned(y) | Operand::Place(y)) = (a, b)
         else {
@@ -1389,7 +1530,7 @@ impl Gen<'_, '_> {
                 }
             }
         };
-        let float = lhs.ty == Type::Float;
+        let float = matches!(lhs.ty, Type::Float | Type::Float32);
         let v = match (op, float) {
             (BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul, false) => {
                 let (r, of) = match op {
@@ -1451,7 +1592,10 @@ impl Gen<'_, '_> {
                 self.b.ins().fcmp(cc, a, b)
             }
             (cmp, false) => {
-                if !matches!(lhs.ty, Type::Int | Type::Bool) {
+                if !matches!(
+                    lhs.ty,
+                    Type::Int | Type::Small(_) | Type::UInt | Type::Char | Type::Bool
+                ) {
                     return unsupported(&format!("comparison of `{}` values", lhs.ty), line);
                 }
                 let cc = match cmp {

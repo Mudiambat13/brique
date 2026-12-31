@@ -108,7 +108,7 @@ brique run examples/hello.bq
 | Native code and executables | 🟡 no `async`, no C calls, no cross-compilation |
 | Packages (Stone) | 🟡 local and git; no registry |
 | Language server | 🟡 diagnostics only |
-| Closures, other numeric types, parallelism | ❌ planned |
+| Closures, parallelism | ❌ planned |
 
 ## Language tour
 
@@ -131,8 +131,21 @@ BRIQUE: 42
 ```
 
 The basic types are `Int` (64 bits, checked), `Float` (IEEE 754), `Bool`,
-`String` (UTF-8) and `Unit`. Numbers are converted explicitly, with `to_float`
-and `to_int`.
+`Char`, `String` (UTF-8) and `Unit`. There are also `UInt`, `Int8` to `Int32`,
+`UInt8` to `UInt32` and `Float32`. Numbers are converted explicitly:
+
+```rust bq
+let level: UInt8 = 200;
+print(to_int(level) * 1000);
+print(to_float(level) / 3.0);
+print(chars("été"));
+```
+
+```text
+200000
+66.66666666666667
+['é', 't', 'é']
+```
 
 ### Control flow and functions
 
@@ -418,7 +431,7 @@ examples of this page are run by the tests.
 | 0.9.0 | Runtime and standard library | 🟡 no network, no parallelism |
 | 1.0.0 | Stable language | Planned |
 
-Next: more numeric types, closures, `async` and C calls in native code.
+Next: closures, then `async` and C calls in native code.
 
 ## Documentation
 

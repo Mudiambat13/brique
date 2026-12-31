@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 
 use brique_ast::{self as ast, BinaryOp, ExprKind as AE, StmtKind as AS, UnaryOp};
 use brique_diagnostics::{Diagnostic, Span};
-use brique_types::Type;
+use brique_types::{Num, NumError, NumFn, Operator, Small, Type};
 
 /// Names the language defines itself; user functions cannot reuse them.
 const BUILTINS: &[&str] = &[
@@ -303,11 +303,15 @@ struct StructInfo {
 enum CPat {
     Wild,
     Bind(u32),
+    /// Also a character, as its code.
     Int(i64),
     Bool(bool),
     Str(String),
     Tuple(Vec<CPat>),
-    Variant { variant: u32, args: Vec<CPat> },
+    Variant {
+        variant: u32,
+        args: Vec<CPat>,
+    },
 }
 
 /// Work allowed for one exhaustiveness check before giving up, so a hostile
@@ -346,7 +350,37 @@ fn fold_const(e: &hir::Expr) -> Result<hir::ExprKind, Diagnostic> {
     let overflow = || fail("this constant overflows `Int`");
     let by_zero = || fail("division by zero in a constant");
     Ok(match &e.kind {
-        H::Int(_) | H::Float(_) | H::Bool(_) | H::Str(_) => e.kind.clone(),
+        H::Int(_)
+        | H::UInt(_)
+        | H::Float(_)
+        | H::Float32(_)
+        | H::Char(_)
+        | H::Bool(_)
+        | H::Str(_) => e.kind.clone(),
+        H::NumCall { f, args } => {
+            let mut values = Vec::new();
+            for a in args {
+                values.push(match fold_const(a)? {
+                    H::Int(n) => Num::Int(n),
+                    H::UInt(n) => Num::UInt(n),
+                    H::Float(x) => Num::Float(x),
+                    H::Float32(x) => Num::Float32(x),
+                    H::Char(c) => Num::Char(c),
+                    H::Bool(b) => Num::Bool(b),
+                    _ => return Err(fail("this expression cannot be computed by the compiler")),
+                });
+            }
+            match f.apply(&values) {
+                Ok(Num::Int(n)) => H::Int(n),
+                Ok(Num::UInt(n)) => H::UInt(n),
+                Ok(Num::Float(x)) => H::Float(x),
+                Ok(Num::Float32(x)) => H::Float32(x),
+                Ok(Num::Char(c)) => H::Char(c),
+                Ok(Num::Bool(b)) => H::Bool(b),
+                Err(NumError::DivisionByZero(_)) => return Err(by_zero()),
+                Err(e) => return Err(fail(&format!("in a constant: {}", e.message()))),
+            }
+        }
         H::Unary { op, operand } => match (op, fold_const(operand)?) {
             (UnaryOp::Neg, H::Int(n)) => H::Int(n.checked_neg().ok_or_else(overflow)?),
             (UnaryOp::Neg, H::Float(n)) => H::Float(-n),
@@ -1722,7 +1756,7 @@ impl Checker {
             ));
             return None;
         }
-        let e = self.expr(&d.value)?;
+        let e = self.expr_with(&d.value, declared.as_ref())?;
         if let Some(t) = declared {
             if e.ty != t {
                 self.error(Diagnostic::error(
@@ -1744,7 +1778,12 @@ impl Checker {
     /// The first part of `e` that the compiler cannot compute.
     fn not_constant(&self, e: &ast::Expr) -> Option<(Span, String)> {
         match &e.kind {
-            AE::Int(_) | AE::Float(_) | AE::Bool(_) | AE::Str(_) => None,
+            AE::Int(_)
+            | AE::LargeInt(_)
+            | AE::Float(_)
+            | AE::Char(_)
+            | AE::Bool(_)
+            | AE::Str(_) => None,
             AE::Ident(n) if self.is_constant(n) => None,
             AE::Ident(n) => Some((e.span, format!("`{n}` is not a constant"))),
             AE::Unary { operand, .. } => self.not_constant(operand),
@@ -2370,7 +2409,20 @@ impl Checker {
                 Some(CPat::Bind(slot))
             }
             P::Int(n) if *ty == Type::Int => Some(CPat::Int(*n)),
+            P::Int(n) if matches!(ty, Type::Small(_) | Type::UInt) => {
+                let fits = match ty {
+                    Type::Small(s) => s.holds(*n),
+                    _ => *n >= 0,
+                };
+                if !fits {
+                    self.error(does_not_fit(&n.to_string(), ty, p.span));
+                    return None;
+                }
+                Some(CPat::Int(*n))
+            }
             P::Int(_) => mismatch(self, "an integer"),
+            P::Char(c) if *ty == Type::Char => Some(CPat::Int(i64::from(u32::from(*c)))),
+            P::Char(_) => mismatch(self, "a character"),
             P::Bool(b) if *ty == Type::Bool => Some(CPat::Bool(*b)),
             P::Bool(_) => mismatch(self, "a boolean"),
             P::Str(s) if *ty == Type::String => Some(CPat::Str(s.clone())),
@@ -2511,7 +2563,16 @@ impl Checker {
                 },
                 span,
             }),
-            CPat::Int(n) => conds.push(lit_eq(hir::ExprKind::Int(*n))),
+            CPat::Int(n) => conds.push(lit_eq(match path.ty {
+                Type::UInt => hir::ExprKind::UInt(n.unsigned_abs()),
+                Type::Char => hir::ExprKind::Char(
+                    u32::try_from(*n)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .unwrap_or_default(),
+                ),
+                _ => hir::ExprKind::Int(*n),
+            })),
             CPat::Bool(b) => conds.push(lit_eq(hir::ExprKind::Bool(*b))),
             CPat::Str(s) => conds.push(lit_eq(hir::ExprKind::Str(s.clone()))),
             CPat::Tuple(subs) => {
@@ -3624,7 +3685,7 @@ impl Checker {
                         format!("`{ty}` cannot be used as a {} key", t.name.to_lowercase()),
                         a.span,
                     )
-                    .with_note("keys must be `Int`, `String` or `Bool`"),
+                    .with_note("keys must be integers, `String`, `Char` or `Bool`"),
                 );
                 ok = false;
             } else if i == 1 && !ty.is_value() {
@@ -3855,7 +3916,7 @@ impl Checker {
             ));
         } else {
             d = d.with_note(
-                "available types: Int, Float, Bool, String, Unit, List<T>, Map<K, V>, Set<T>, Result<T, E>, Option<T>, (T1, T2) and declared structs, enums and traits",
+                "available types: Int, Float, Bool, String, Char, Unit, UInt, Int8 to Int64, UInt8 to UInt64, Byte, Float32, List<T>, Map<K, V>, Set<T>, Result<T, E>, Option<T>, (T1, T2) and declared structs, enums and traits",
             );
         }
         self.error(d);
@@ -4209,15 +4270,7 @@ impl Checker {
                     span: target.span,
                 };
                 let vspan = value.span;
-                hir::Expr {
-                    kind: hir::ExprKind::Binary {
-                        op,
-                        lhs: Box::new(lhs),
-                        rhs: Box::new(value),
-                    },
-                    ty: var_ty,
-                    span: target.span.merge(vspan),
-                }
+                operation(op, lhs, value, var_ty, target.span.merge(vspan))
             }
         };
         Some(hir::Stmt {
@@ -4259,7 +4312,9 @@ impl Checker {
                 },
                 AE::Index { base, index } => {
                     let base = Box::new(hoist(base, lets));
-                    let already = matches!(&index.kind, AE::Ident(n) if n.starts_with('$'));
+                    // a literal gives the same value each time
+                    let already = is_literal(index)
+                        || matches!(&index.kind, AE::Ident(n) if n.starts_with('$'));
                     let index = if already {
                         index.clone()
                     } else {
@@ -4546,15 +4601,7 @@ impl Checker {
                     span: target.span,
                 };
                 let vspan = value.span;
-                hir::Expr {
-                    kind: hir::ExprKind::Binary {
-                        op,
-                        lhs: Box::new(cur),
-                        rhs: Box::new(value),
-                    },
-                    ty: fty,
-                    span: target.span.merge(vspan),
-                }
+                operation(op, cur, value, fty, target.span.merge(vspan))
             }
         };
         Some(hir::Stmt {
@@ -4581,7 +4628,11 @@ impl Checker {
             Some(Type::Map(_, v)) => Some(*v),
             _ => None,
         };
-        let index = self.expr(index);
+        let key_expected = match self.lookup(&target.name).and_then(|v| v.ty) {
+            Some(Type::Map(k, _)) => Some(*k),
+            _ => None,
+        };
+        let index = self.expr_with(index, key_expected.as_ref());
         let value = self.expr_with(value, elem_expected.as_ref());
         if op.is_some() {
             self.error(
@@ -5012,7 +5063,7 @@ impl Checker {
                         format!("`{}` cannot be used as a map key", key.ty),
                         key.span,
                     )
-                    .with_note("keys must be `Int`, `String` or `Bool`"),
+                    .with_note("keys must be integers, `String`, `Char` or `Bool`"),
                 );
                 good = false;
                 continue;
@@ -5317,9 +5368,167 @@ impl Checker {
         })
     }
 
+    /// A number, with its sign. It is an `Int` or a `Float`, unless the context
+    /// wants another numeric type; then it is one of that type, if it fits.
+    /// `None` when `e` is something else or needs nothing special.
+    #[inline(never)]
+    fn number_literal(
+        &mut self,
+        e: &ast::Expr,
+        expected: Option<&Type>,
+    ) -> Option<Option<hir::Expr>> {
+        let (negative, digits) = match &e.kind {
+            AE::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => (true, &**operand),
+            _ => (false, e),
+        };
+        let whole = match digits.kind {
+            AE::Int(n) => i128::from(n),
+            AE::LargeInt(n) => i128::from(n),
+            AE::Float(x) if expected == Some(&Type::Float32) => {
+                let x = if negative { -x } else { x } as f32;
+                if x.is_infinite() {
+                    self.error(Diagnostic::error(
+                        "float literal is out of range for `Float32`",
+                        e.span,
+                    ));
+                    return Some(None);
+                }
+                return Some(Some(hir::Expr {
+                    kind: hir::ExprKind::Float32(x),
+                    ty: Type::Float32,
+                    span: e.span,
+                }));
+            }
+            _ => return None,
+        };
+        let n = if negative { -whole } else { whole };
+        let kind = match expected {
+            Some(Type::Small(s)) => i64::try_from(n)
+                .ok()
+                .filter(|n| s.holds(*n))
+                .map(hir::ExprKind::Int),
+            Some(Type::UInt) => u64::try_from(n).ok().map(hir::ExprKind::UInt),
+            _ if matches!(digits.kind, AE::Int(_)) => return None,
+            _ => i64::try_from(n).ok().map(hir::ExprKind::Int),
+        };
+        let ty = match expected {
+            Some(t @ (Type::Small(_) | Type::UInt)) => t.clone(),
+            _ => Type::Int,
+        };
+        let Some(kind) = kind else {
+            self.error(if ty == Type::Int {
+                Diagnostic::error(
+                    "integer literal is too large for `Int` (64-bit signed)",
+                    e.span,
+                )
+                .with_note(format!(
+                    "the largest `Int` is {}; a `UInt` goes up to {}",
+                    i64::MAX,
+                    u64::MAX
+                ))
+            } else {
+                does_not_fit(&n.to_string(), &ty, e.span)
+            });
+            return Some(None);
+        };
+        Some(Some(hir::Expr {
+            kind,
+            ty,
+            span: e.span,
+        }))
+    }
+
+    /// `to_int(x)`, `to_uint8(x)`...: from any numeric type or `Char`.
+    fn convert(&mut self, name: &str, arg: hir::Expr, to: Type, span: Span) -> Option<hir::Expr> {
+        let from = arg.ty.clone();
+        let number = matches!(from, Type::Int | Type::Float) || is_new_number(&from);
+        if from == to {
+            self.error(Diagnostic::error(
+                format!("`{name}` is not needed: this value already has type `{from}`"),
+                arg.span,
+            ));
+            return None;
+        }
+        let float = |t: &Type| matches!(t, Type::Float | Type::Float32);
+        if !(number || from == Type::Char)
+            || (to == Type::Char && float(&from))
+            || (float(&to) && from == Type::Char)
+        {
+            self.error(
+                Diagnostic::error(
+                    format!("mismatched types: `{name}` cannot convert a `{from}`"),
+                    arg.span,
+                )
+                .with_note(if to == Type::Char {
+                    "it takes the code of a character, an integer"
+                } else {
+                    "it takes a number"
+                }),
+            );
+            return None;
+        }
+        let num = |f, value: hir::Expr, ty| hir::Expr {
+            kind: hir::ExprKind::NumCall {
+                f,
+                args: vec![value],
+            },
+            ty,
+            span,
+        };
+        let plain = |kind, value: hir::Expr, ty| hir::Expr {
+            kind: hir::ExprKind::Convert {
+                kind,
+                operand: Box::new(value),
+            },
+            ty,
+            span,
+        };
+        // first to one of `Int`, `UInt` and `Float`, then to the type wanted
+        let arg = match from {
+            Type::Small(_) => hir::Expr {
+                ty: Type::Int, // held the same way
+                ..arg
+            },
+            Type::Char => num(NumFn::CharToInt, arg, Type::Int),
+            Type::Float32 => num(NumFn::Float32ToFloat, arg, Type::Float),
+            _ => arg,
+        };
+        let as_int = |arg: hir::Expr| match arg.ty {
+            Type::UInt => num(NumFn::UIntToInt, arg, Type::Int),
+            Type::Float => plain(hir::Conversion::FloatToInt, arg, Type::Int),
+            _ => arg,
+        };
+        let as_float = |arg: hir::Expr| match arg.ty {
+            Type::UInt => num(NumFn::UIntToFloat, arg, Type::Float),
+            Type::Int => plain(hir::Conversion::IntToFloat, arg, Type::Float),
+            _ => arg,
+        };
+        Some(match to {
+            Type::Int => as_int(arg),
+            Type::Small(s) => num(NumFn::Fit(s), as_int(arg), to),
+            Type::Char => num(NumFn::IntToChar, as_int(arg), to),
+            Type::UInt => match arg.ty {
+                Type::Float => num(NumFn::FloatToUInt, arg, to),
+                Type::UInt => arg,
+                _ => num(NumFn::IntToUInt, arg, to),
+            },
+            Type::Float32 => num(NumFn::FloatToFloat32, as_float(arg), to),
+            _ => as_float(arg),
+        })
+    }
+
     fn expr_value(&mut self, e: &ast::Expr, expected: Option<&Type>) -> Option<hir::Expr> {
         let span = e.span;
+        if let Some(literal) = self.number_literal(e, expected) {
+            return literal;
+        }
         let (kind, ty) = match &e.kind {
+            // always handled above
+            AE::LargeInt(_) => return None,
+            AE::Char(c) => (hir::ExprKind::Char(*c), Type::Char),
             AE::Int(n) => (hir::ExprKind::Int(*n), Type::Int),
             AE::Float(n) => (hir::ExprKind::Float(*n), Type::Float),
             AE::Bool(b) => (hir::ExprKind::Bool(*b), Type::Bool),
@@ -5510,7 +5719,11 @@ impl Checker {
             }
             AE::Index { base, index } => {
                 let base = self.expr(base);
-                let index = self.expr(index);
+                let key = match base.as_ref().map(|b| &b.ty) {
+                    Some(Type::Map(k, _)) => Some((**k).clone()),
+                    _ => None,
+                };
+                let index = self.expr_with(index, key.as_ref());
                 let (base, index) = (base?, index?);
                 if let Type::Map(k, v) = &base.ty {
                     if index.ty != **k {
@@ -5614,7 +5827,37 @@ impl Checker {
                 (hir::ExprKind::Await(Box::new(inner)), ty)
             }
             AE::Unary { op, operand } => {
-                let operand = self.expr(operand)?;
+                let operand = self.expr_with(operand, expected.filter(|t| is_new_number(t)))?;
+                let num = |f, value: hir::Expr| hir::ExprKind::NumCall {
+                    f,
+                    args: vec![value],
+                };
+                match (op, &operand.ty) {
+                    (UnaryOp::Neg, Type::Float32) => {
+                        return Some(hir::Expr {
+                            kind: num(NumFn::NegFloat32, operand),
+                            ty: Type::Float32,
+                            span,
+                        })
+                    }
+                    (UnaryOp::Neg, Type::Small(s)) if s.is_signed() => {
+                        let (s, ty) = (*s, operand.ty.clone());
+                        let negated = hir::Expr {
+                            kind: hir::ExprKind::Unary {
+                                op: *op,
+                                operand: Box::new(operand),
+                            },
+                            ty: Type::Int,
+                            span,
+                        };
+                        return Some(hir::Expr {
+                            kind: num(NumFn::Fit(s), negated),
+                            ty,
+                            span,
+                        });
+                    }
+                    _ => {}
+                }
                 let ty = match (op, &operand.ty) {
                     (UnaryOp::Neg, Type::Int) => Type::Int,
                     (UnaryOp::Neg, Type::Float) => Type::Float,
@@ -5637,13 +5880,24 @@ impl Checker {
             }
             AE::Binary { op, lhs, rhs } => {
                 // Check both sides before bailing so each side's errors appear.
-                let l = self.expr(lhs);
-                let side = if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
-                    l.as_ref().map(|l| l.ty.clone())
-                } else {
-                    None
+                // A literal takes the type of the other side, so it is checked last.
+                let equality = matches!(op, BinaryOp::Eq | BinaryOp::Ne);
+                let wanted = expected
+                    .filter(|t| is_new_number(t) && !equality && !is_comparison(*op))
+                    .cloned();
+                let side = |known: &Option<hir::Expr>| {
+                    let ty = known.as_ref().map(|k| k.ty.clone());
+                    ty.filter(|t| equality || is_new_number(t))
                 };
-                let r = self.expr_with(rhs, side.as_ref());
+                let (l, r) = if is_literal(lhs) && !is_literal(rhs) {
+                    let r = self.expr_with(rhs, wanted.as_ref());
+                    let l = self.expr_with(lhs, side(&r).as_ref().filter(|t| is_new_number(t)));
+                    (l, r)
+                } else {
+                    let l = self.expr_with(lhs, wanted.as_ref());
+                    let r = self.expr_with(rhs, side(&l).as_ref());
+                    (l, r)
+                };
                 let (l, r) = (l?, r?);
                 if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
                     && l.ty == r.ty
@@ -5677,14 +5931,7 @@ impl Checker {
                     );
                     return None;
                 };
-                (
-                    hir::ExprKind::Binary {
-                        op: *op,
-                        lhs: Box::new(l),
-                        rhs: Box::new(r),
-                    },
-                    ty,
-                )
+                return Some(operation(*op, l, r, ty, span));
             }
             AE::Call { callee, args } => return self.call_expr(callee, args, expected, span),
         };
@@ -6084,13 +6331,31 @@ impl Checker {
                 Type::Result(Box::new(Type::Int), Box::new(Type::String)),
             ),
             "is_int" => (F::IsInt, vec![s], Type::Bool),
+            "chars" => (F::Chars, vec![s], Type::List(Box::new(Type::Char))),
+            "bytes" => (
+                F::Bytes,
+                vec![s],
+                Type::List(Box::new(Type::Small(Small::U8))),
+            ),
+            "from_chars" => (
+                F::FromChars,
+                vec![Type::List(Box::new(Type::Char))],
+                Type::String,
+            ),
             "to_string" => match first_ty {
-                Some(Type::Int) => (F::IntToStr, vec![Type::Int], Type::String),
+                Some(t) if t.is_int_like() => (F::IntToStr, vec![t], Type::String),
                 Some(Type::Float) => (F::FloatToStr, vec![Type::Float], Type::String),
                 Some(Type::Bool) => (F::BoolToStr, vec![Type::Bool], Type::String),
+                Some(Type::UInt | Type::Float32 | Type::Char) if checked.len() == 1 => {
+                    return Some(checked.pop().flatten().map(|value| hir::Expr {
+                        kind: hir::ExprKind::Show(Box::new(value)),
+                        ty: Type::String,
+                        span,
+                    }))
+                }
                 Some(other) => {
                     self.error(Diagnostic::error(
-                        format!("mismatched types: `to_string` expects an Int, Float or Bool, found `{other}`"),
+                        format!("mismatched types: `to_string` expects a number, a Char or a Bool, found `{other}`"),
                         span,
                     ));
                     return Some(None);
@@ -6388,10 +6653,10 @@ impl Checker {
             let numeric = matches!(elem, Type::Int | Type::Float);
             match name {
                 "sort" => {
-                    if !matches!(elem, Type::Int | Type::Float | Type::String | Type::Bool) {
+                    if !elem.is_key() && !matches!(elem, Type::Float | Type::Float32) {
                         self.error(Diagnostic::error(
                             format!(
-                                "`sort` needs a list of Int, Float, String or Bool, found `{}`",
+                                "`sort` needs a list of numbers, String, Char or Bool, found `{}`",
                                 args[0].ty
                             ),
                             args[0].span,
@@ -6479,12 +6744,23 @@ impl Checker {
                 }
                 _ => None,
             };
+            let key_ty;
             let expected = sig
                 .as_ref()
                 .filter(|s| s.ok)
                 .and_then(|s| s.params.get(i))
                 .or_else(|| {
                     (sig.is_none() && i == 0 && callee.name == "join").then_some(&join_list)
+                })
+                .or(match checked.first() {
+                    Some(Some(hir::Expr {
+                        ty: Type::Map(key, _) | Type::Set(key),
+                        ..
+                    })) if sig.is_none() && i == 1 && callee.name == "contains" => {
+                        key_ty = (**key).clone();
+                        Some(&key_ty)
+                    }
+                    _ => None,
                 })
                 .or(fallback_ty.as_ref());
             checked.push(self.expr_with(a, expected));
@@ -6597,12 +6873,8 @@ impl Checker {
             }
             _ => {}
         }
-        let conversion = match callee.name.as_str() {
-            "to_float" => Some((hir::Conversion::IntToFloat, Type::Int, Type::Float)),
-            "to_int" => Some((hir::Conversion::FloatToInt, Type::Float, Type::Int)),
-            _ => None,
-        };
-        if let Some((kind, from, to)) = conversion {
+        let to = Type::from_conversion(&callee.name).filter(|_| sig.is_none());
+        if let Some(to) = to {
             if checked.len() != 1 {
                 self.error(Diagnostic::error(
                     format!(
@@ -6615,27 +6887,7 @@ impl Checker {
                 return None;
             }
             let arg = checked.pop().flatten()?;
-            if arg.ty != from {
-                self.error(
-                    Diagnostic::error(
-                        format!(
-                            "mismatched types: `{}` expects `{from}`, found `{}`",
-                            callee.name, arg.ty
-                        ),
-                        arg.span,
-                    )
-                    .with_note("there are no implicit conversions between `Int` and `Float`"),
-                );
-                return None;
-            }
-            return Some(hir::Expr {
-                kind: hir::ExprKind::Convert {
-                    kind,
-                    operand: Box::new(arg),
-                },
-                ty: to,
-                span,
-            });
+            return self.convert(&callee.name, arg, to, span);
         }
         let Some(sig) = sig else {
             let mut diag =
@@ -6771,18 +7023,102 @@ fn has_break(stmts: &[hir::Stmt]) -> bool {
     })
 }
 
+/// A numeric type that a literal only has when the context wants it.
+fn is_new_number(t: &Type) -> bool {
+    matches!(t, Type::UInt | Type::Small(_) | Type::Float32)
+}
+
+fn is_comparison(op: BinaryOp) -> bool {
+    use BinaryOp::*;
+    matches!(op, Lt | Le | Gt | Ge)
+}
+
+/// Is `e` made of number literals only?
+fn is_literal(e: &ast::Expr) -> bool {
+    match &e.kind {
+        AE::Int(_) | AE::LargeInt(_) | AE::Float(_) => true,
+        AE::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => is_literal(operand),
+        AE::Binary { lhs, rhs, .. } => is_literal(lhs) && is_literal(rhs),
+        _ => false,
+    }
+}
+
+fn does_not_fit(n: &str, ty: &Type, span: Span) -> Diagnostic {
+    let d = Diagnostic::error(format!("{n} does not fit in `{ty}`"), span);
+    match ty {
+        Type::Small(s) => {
+            let (low, high) = s.range();
+            d.with_note(format!("a `{ty}` goes from {low} to {high}"))
+        }
+        _ => d.with_note(format!("a `{ty}` goes from 0 to {}", u64::MAX)),
+    }
+}
+
+/// `l op r`, whose type [`binary_type`] gave as `ty`.
+fn operation(op: BinaryOp, l: hir::Expr, r: hir::Expr, ty: Type, span: Span) -> hir::Expr {
+    let operator = match op {
+        BinaryOp::Add => Some(Operator::Add),
+        BinaryOp::Sub => Some(Operator::Sub),
+        BinaryOp::Mul => Some(Operator::Mul),
+        BinaryOp::Div => Some(Operator::Div),
+        BinaryOp::Rem => Some(Operator::Rem),
+        BinaryOp::Lt => Some(Operator::Lt),
+        BinaryOp::Le => Some(Operator::Le),
+        BinaryOp::Gt => Some(Operator::Gt),
+        BinaryOp::Ge => Some(Operator::Ge),
+        _ => None,
+    };
+    let f = match (&l.ty, operator) {
+        (Type::UInt, Some(o)) => Some(NumFn::UInt(o)),
+        (Type::Float32, Some(o)) => Some(NumFn::Float32(o)),
+        (Type::Char, Some(o)) => Some(NumFn::Char(o)),
+        _ => None,
+    };
+    if let Some(f) = f {
+        return hir::Expr {
+            kind: hir::ExprKind::NumCall {
+                f,
+                args: vec![l, r],
+            },
+            ty,
+            span,
+        };
+    }
+    let kind = hir::ExprKind::Binary {
+        op,
+        lhs: Box::new(l),
+        rhs: Box::new(r),
+    };
+    match ty {
+        // computed as `Int`, then checked
+        Type::Small(s) => hir::Expr {
+            kind: hir::ExprKind::NumCall {
+                f: NumFn::Fit(s),
+                args: vec![hir::Expr {
+                    kind,
+                    ty: Type::Int,
+                    span,
+                }],
+            },
+            ty,
+            span,
+        },
+        ty => hir::Expr { kind, ty, span },
+    }
+}
+
 fn binary_type(op: BinaryOp, l: &Type, r: &Type) -> Option<Type> {
     use BinaryOp::*;
-    match (op, l, r) {
-        (Add, Type::Int, Type::Int) => Some(Type::Int),
-        (Add, Type::Float, Type::Float) => Some(Type::Float),
-        (Add, Type::String, Type::String) => Some(Type::String),
-        (Sub | Mul | Div | Rem, Type::Int, Type::Int) => Some(Type::Int),
-        (Sub | Mul | Div | Rem, Type::Float, Type::Float) => Some(Type::Float),
-        (Lt | Le | Gt | Ge, Type::Int, Type::Int) => Some(Type::Bool),
-        (Lt | Le | Gt | Ge, Type::Float, Type::Float) => Some(Type::Bool),
-        (Eq | Ne, a, b) if a == b && a.is_value() => Some(Type::Bool),
-        (And | Or, Type::Bool, Type::Bool) => Some(Type::Bool),
+    let number = |t: &Type| matches!(t, Type::Int | Type::Float) || is_new_number(t);
+    match op {
+        Add if l == r && (number(l) || *l == Type::String) => Some(l.clone()),
+        Sub | Mul | Div | Rem if l == r && number(l) => Some(l.clone()),
+        Lt | Le | Gt | Ge if l == r && (number(l) || *l == Type::Char) => Some(Type::Bool),
+        Eq | Ne if l == r && l.is_value() => Some(Type::Bool),
+        And | Or if *l == Type::Bool && *r == Type::Bool => Some(Type::Bool),
         _ => None,
     }
 }
@@ -6790,9 +7126,9 @@ fn binary_type(op: BinaryOp, l: &Type, r: &Type) -> Option<Type> {
 fn binary_hint(op: BinaryOp) -> &'static str {
     use BinaryOp::*;
     match op {
-        Add => "`+` works on two `Int`s, two `Float`s or two `String`s; there are no implicit conversions (use `to_float` / `to_int`)",
-        Sub | Mul | Div | Rem => "arithmetic operators need two `Int`s or two `Float`s; convert explicitly with `to_float` / `to_int`",
-        Lt | Le | Gt | Ge => "ordering comparisons need two `Int`s or two `Float`s",
+        Add => "`+` works on two numbers of the same type or two `String`s; there are no implicit conversions (use `to_float`, `to_int`, ..)",
+        Sub | Mul | Div | Rem => "arithmetic operators need two numbers of the same type; convert explicitly with `to_float`, `to_int`, ..",
+        Lt | Le | Gt | Ge => "ordering comparisons need two numbers of the same type or two `Char`s",
         Eq | Ne => "`==` and `!=` require both sides to have the same type",
         And | Or => "`&&` and `||` work on `Bool` operands only",
     }
@@ -6909,7 +7245,7 @@ mod tests {
     #[test]
     fn unknown_and_planned_types() {
         assert!(errors("let x: Banana = 1;")[0].contains("unknown type `Banana`"));
-        let d = check_src("let x: Float32 = 1;").unwrap_err();
+        let d = check_src("let x: Array = 1;").unwrap_err();
         assert!(d[0].notes[0].contains("not implemented"));
     }
 
@@ -7233,13 +7569,11 @@ mod tests {
     fn conversions() {
         let h = ok("let f = to_float(3); let i = to_int(2.9); print(to_int(to_float(1)));");
         assert_eq!(h.local_count, 2);
-        assert!(
-            errors("let x = to_float(1.5);")[0].contains("`to_float` expects `Int`, found `Float`")
-        );
-        assert!(errors("let x = to_int(1);")[0].contains("`to_int` expects `Float`, found `Int`"));
+        assert!(errors("let x = to_float(1.5);")[0].contains("`to_float` is not needed"));
+        assert!(errors("let x = to_int(1);")[0].contains("`to_int` is not needed"));
         assert!(errors("let x = to_float(1, 2);")[0].contains("exactly 1 argument"));
         assert!(errors("let x = to_float();")[0].contains("exactly 1 argument"));
-        assert!(errors("let x = to_int(\"s\");")[0].contains("expects `Float`"));
+        assert!(errors("let x = to_int(\"s\");")[0].contains("cannot convert a `String`"));
         assert!(errors("fn to_int() { }")[0].contains("`to_int` is built in"));
     }
 

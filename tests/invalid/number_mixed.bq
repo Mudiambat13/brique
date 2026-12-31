@@ -1,0 +1,4 @@
+// error: operator `+` cannot be applied to `UInt8` and `Int`
+let a: UInt8 = 1;
+let b = 2;
+print(a + b);

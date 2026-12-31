@@ -84,8 +84,10 @@ remaining input are rejected.
 | CALL_EXTERN | AF | u32 extern index | a₀ … aₙ₋₁ → result (calls C; the VM refuses unless `Limits::allow_ffi`) |
 | IO | AE | u8 function | like STR for input/output: ReadLine 0 (0 args), ReadFile 1, WriteFile 2, AppendFile 3 (all four push a `Result`; `Ok` holds Unit for the last two), FileExists 4 (pushes Bool) |
 | MATH | AD | u8 function | like STR for math: AbsInt 0, AbsFloat 1, Sqrt 2, Pow 3, Floor 4, Ceil 5, Round 6, MinInt 7, MaxInt 8, MinFloat 9, MaxFloat 10, Sin 11, Cos 12, Tan 13, Ln 14, Exp 15 |
+| NUM | B3 | u8 function | like STR for the other numeric types: 0–5 check that an `Int` fits `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32`; 6 Int→UInt, 7 UInt→Int, 8 UInt→Float, 9 Float→UInt, 10 Float→Float32, 11 Float32→Float, 12 Char→Int, 13 Int→Char, 14 negate Float32; 15–23 `+ - * / % < <= > >=` on UInt; 24–32 the same on Float32; 33–36 `< <= > >=` on Char |
+| PUSH_UINT | B4 | u64 (8 bytes LE) | → v |
 | LIST | AC | u8 function | like STR for lists: Sort 0, Reverse 1, SumInt 2, SumFloat 3, MinInt 4, MaxInt 5, MinFloat 6, MaxFloat 7, Range 8, Slice 9 |
-| STR | AB | u8 function | pops the function's arguments (first one deepest), pushes the result: Len 0, Contains 1, StartsWith 2, EndsWith 3, Find 4, Substr 5, ToUpper 6, ToLower 7, Trim 8, Replace 9, Split 10, Join 11, IntToStr 12, FloatToStr 13, BoolToStr 14, ParseInt 15 (pushes a `Result`), IsInt 16 |
+| STR | AB | u8 function | pops the function's arguments (first one deepest), pushes the result: Len 0, Contains 1, StartsWith 2, EndsWith 3, Find 4, Substr 5, ToUpper 6, ToLower 7, Trim 8, Replace 9, Split 10, Join 11, IntToStr 12, FloatToStr 13, BoolToStr 14, ParseInt 15 (pushes a `Result`), IsInt 16, chars 17, bytes 18, from_chars 19 |
 | ASSERT_FAIL | AA | u32 const | (raises the run-time error `AssertionFailed` with the string constant as message; emitted after `JUMP_IF_TRUE ok` by `assert`) |
 | JUMP_IF_NOT_LT / LE / GT / GE | A6 / A7 / A8 / A9 | u32 target | a b → (jumps if the comparison is false) |
 

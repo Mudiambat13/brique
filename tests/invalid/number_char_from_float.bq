@@ -1,0 +1,2 @@
+// error: `to_char` cannot convert a `Float`
+print(to_char(1.5));

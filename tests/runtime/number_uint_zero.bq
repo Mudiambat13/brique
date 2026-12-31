@@ -1,0 +1,3 @@
+// runtime-error: remainder by zero
+var x: UInt = 0;
+print(5 % x);

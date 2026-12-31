@@ -1,0 +1,2 @@
+// error: integer literal is too large
+let x: UInt = 18446744073709551616;

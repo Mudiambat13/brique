@@ -1,0 +1,159 @@
+// The numeric types other than Int and Float, and Char.
+let small: UInt8 = 200;
+var level: Int8 = -128;
+let big: UInt = 18446744073709551615;
+let third: Float32 = 0.1;
+print(small + 55);
+print(level + 1);
+level += 100;
+print(level);
+print(big);
+print(big / 2 + 1);
+print(big % 10);
+print(big > 1);
+print(third + 0.2);
+print(0.1 + 0.2);
+print(third * 3.0 < 0.31);
+print(-third);
+print(-level);
+print(1 + small);
+print(-9223372036854775808);
+
+// Int64, UInt64, Float64 and Byte are other names
+let same: Int64 = 5;
+let plain: Int = same;
+let octet: Byte = 255;
+let eight: UInt8 = octet;
+let wide: UInt64 = 7;
+let word: UInt = wide;
+print(plain + to_int(eight) + to_int(word));
+
+// conversions are written out
+print(to_uint8(35) + small - 200);
+print(to_int(small) * 1000);
+print(to_int16(-2.9));
+print(to_uint(3.99));
+print(to_uint32(to_uint(7)));
+print(to_float(small) / 3.0);
+print(to_float(big));
+print(to_float32(1.0) / 3.0);
+print(to_float(third));
+print(to_float32(16777217));
+print(to_int(third * 25.0));
+print(to_int64(big / 3));
+
+// characters
+let letter = 'é';
+print(letter);
+print([letter, '\n', '\'', '"', '\u{1F600}', '\\']);
+print(to_int(letter));
+print(to_char(to_int('a') + 1));
+print('a' < 'b' && letter >= 'z');
+print(letter == 'e');
+print("{letter}{small}{third}{big}" + to_string('!') + to_string(small) + to_string(third));
+print("in a string: {'}'} {'"'} {'\''}");
+print(chars("héy"));
+print(bytes("hé"));
+
+fn reverse_text(s: String) -> String {
+    return from_chars(reverse(chars(s)));
+}
+
+print(reverse_text("été!"));
+
+fn kind(c: Char) -> String {
+    return match c {
+        'a' | 'e' | 'i' | 'o' | 'u' => "vowel",
+        ' ' => "space",
+        _ => if_digit(c),
+    };
+}
+
+fn if_digit(c: Char) -> String {
+    if c >= '0' && c <= '9' {
+        return "digit";
+    }
+    return "other";
+}
+
+for c in chars("a 7z") {
+    print(kind(c));
+}
+
+// in collections, structs, constants, generics and patterns
+struct Pixel {
+    r: Byte,
+    g: Byte,
+    b: Byte
+}
+
+const MASK: UInt16 = 65535;
+const HALF: UInt8 = 255 / 2 + 1;
+const STAR = '*';
+const RATIO: Float32 = 1.0 / 3.0;
+print((MASK, HALF, STAR, RATIO));
+var pixel = Pixel { r: 255, g: 128, b: 0 };
+pixel.b += 9;
+pixel.g -= 1;
+print(pixel);
+var counts: Map<Char, UInt> = {};
+for c in chars("abca") {
+    if contains(counts, c) {
+        counts[c] = counts[c] + 1;
+    } else {
+        counts[c] = 1;
+    }
+}
+print(counts);
+var seen: Set<UInt8> = { 3, 1, 2 };
+insert(seen, 0);
+remove(seen, 3);
+print(contains(seen, 2));
+print(seen);
+let codes: Map<Int16, String> = { -5: "low", 7: "high" };
+print(codes[-5]);
+var grid: Map<UInt8, List<Int32>> = { 1: [10, 20] };
+grid[1][0] = -7;
+print(grid);
+var xs: List<UInt> = [3, 1, 18446744073709551615, 2];
+push(xs, 0);
+print(sort(xs));
+print(sort(chars("zéa")));
+let floats: List<Float32> = [2.5, -1.0, 0.1];
+print(sort(floats));
+
+fn largest<T>(a: T, b: T) -> (T, T) {
+    return (b, a);
+}
+
+print(largest(small, 7));
+print(xs == [3, 1, 18446744073709551615, 2, 0]);
+
+fn name(n: UInt8) -> String {
+    match n {
+        0 => { return "zero"; }
+        255 => { return "max"; }
+        _ => { return "{n}"; }
+    }
+}
+
+print(name(0) + name(255) + name(small));
+
+fn half(n: UInt32) -> Option<UInt32> {
+    if n % 2 == 1 {
+        return None;
+    }
+    return Some(n / 2);
+}
+
+print(half(4294967294));
+print(half(3));
+print(to_uint8(255) == 255);
+
+var total: UInt32 = 0;
+var i: UInt32 = 0;
+while i < 1000 {
+    total += i * i;
+    i += 1;
+}
+print(total);

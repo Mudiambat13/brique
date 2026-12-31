@@ -1,0 +1,2 @@
+// runtime-error: 55296 is not the code of a character
+print(to_char(55296));

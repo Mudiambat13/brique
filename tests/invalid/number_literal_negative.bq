@@ -1,0 +1,2 @@
+// error: -1 does not fit in `UInt`
+let x: UInt = -1;

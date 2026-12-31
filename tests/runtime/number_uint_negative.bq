@@ -1,0 +1,3 @@
+// runtime-error: unsigned integer overflow in subtraction
+let x: UInt = 1;
+print(x - 2);

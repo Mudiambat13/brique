@@ -1,0 +1,2 @@
+// error: 256 does not fit in `UInt8`
+const X: UInt8 = 255 + 1;

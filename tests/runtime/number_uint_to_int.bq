@@ -1,0 +1,3 @@
+// runtime-error: 9223372036854775808 does not fit in `Int`
+let x: UInt = 9223372036854775808;
+print(to_int(x));

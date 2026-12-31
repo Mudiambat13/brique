@@ -689,17 +689,6 @@ impl Parser {
                 span: r.span,
             }),
         });
-        // `Int32` exists only at the C boundary; Brique code sees `Int`.
-        for p in &mut f.params {
-            if p.ty.name == "Int32" {
-                p.ty.name = "Int".into();
-            }
-        }
-        if f.ret.as_ref().is_some_and(|r| r.name == "Int32") {
-            if let Some(r) = f.ret.as_mut() {
-                r.name = "Int".into();
-            }
-        }
         Ok(f)
     }
 
@@ -1547,6 +1536,20 @@ impl Parser {
                     span: tok.span,
                 })
             }
+            TokenKind::LargeInt(n) => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::LargeInt(n),
+                    span: tok.span,
+                })
+            }
+            TokenKind::Char(c) => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Char(c),
+                    span: tok.span,
+                })
+            }
             TokenKind::Float(n) => {
                 self.advance();
                 Ok(Expr {
@@ -2116,6 +2119,10 @@ impl Parser {
                 self.advance();
                 simple(PatKind::Bool(tok.kind == TokenKind::True), tok.span)
             }
+            TokenKind::Char(c) => {
+                self.advance();
+                simple(PatKind::Char(c), tok.span)
+            }
             TokenKind::Str(s) => {
                 self.advance();
                 simple(PatKind::Str(s), tok.span)
@@ -2265,6 +2272,8 @@ mod tests {
             ExprKind::Await(x) => format!("(await {})", sexp(x)),
             ExprKind::Try(x) => format!("(? {})", sexp(x)),
             ExprKind::Int(n) => n.to_string(),
+            ExprKind::LargeInt(n) => n.to_string(),
+            ExprKind::Char(c) => format!("{c:?}"),
             ExprKind::Float(n) => format!("{n:?}"),
             ExprKind::Interp(parts) => {
                 let a: Vec<_> = parts

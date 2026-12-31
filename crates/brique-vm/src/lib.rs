@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Write;
 use std::rc::Rc;
 
-use brique_bytecode::{Const, Function, Module, Op, VerifiedModule};
+use brique_bytecode::{Const, Function, Module, NumFn, Op, VerifiedModule};
 use brique_values::library;
 use brique_values::{
     write_value, Bounds, Defs, EnumDef, EnumVal, Fault, Key, Stack, StructDef, StructVal, Value,
@@ -625,6 +625,7 @@ impl Frame<'_> {
                 }
                 Op::PushUnit => self.stack.push(Value::Unit),
                 Op::PushFloat(v) => self.stack.push(Value::Float(v)),
+                Op::PushUInt(v) => self.stack.push(Value::UInt(v)),
                 Op::FAdd | Op::FSub | Op::FMul | Op::FDiv | Op::FRem => {
                     let b = self.pop_float(at)?;
                     let a = self.pop_float(at)?;
@@ -682,6 +683,9 @@ impl Frame<'_> {
                 }
                 Op::Str(f) => self.library(at, bounds, |s| s.str_call(f))?,
                 Op::ListFn(f) => self.library(at, bounds, |s| s.list_call(f))?,
+                Op::Num(NumFn::Fit(t)) if matches!(self.stack.last(), Some(Value::Int(n)) if t.holds(*n)) =>
+                    {}
+                Op::Num(f) => self.library(at, bounds, |s| s.num_call(f))?,
                 Op::Math(f) => self.library(at, bounds, |s| s.math_call(f))?,
                 Op::CallExtern(i) => self.extern_call(module, i, at, limits, ffi)?,
                 Op::Io(f) => self.library(at, bounds, |s| s.io_call(f, out))?,

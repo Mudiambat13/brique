@@ -1,0 +1,2 @@
+// error: operator `+` cannot be applied to `Char` and `Char`
+print('a' + 'b');

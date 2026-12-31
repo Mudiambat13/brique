@@ -12,7 +12,7 @@ use brique_diagnostics::{Diagnostic, SourceFile, Span};
 use brique_semantics::hir::{
     Conversion, Expr, ExprKind, ExternSig, Program, Stmt, StmtKind, GLOBAL_SLOT,
 };
-use brique_types::Type;
+use brique_types::{NumFn, Type};
 
 pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> {
     // Arity of every function by bytecode index (0 = main), so call sites can
@@ -479,6 +479,24 @@ impl Emitter<'_> {
             }
             ExprKind::Float(n) => {
                 self.op(Op::PushFloat(*n));
+            }
+            ExprKind::UInt(n) => {
+                self.op(Op::PushUInt(*n));
+            }
+            ExprKind::Float32(x) => {
+                self.op(Op::PushFloat(f64::from(*x)));
+                self.op(Op::Num(NumFn::FloatToFloat32));
+            }
+            ExprKind::Char(c) => {
+                self.op(Op::PushInt(i64::from(u32::from(*c))));
+                self.op(Op::Num(NumFn::IntToChar));
+            }
+            ExprKind::NumCall { f, args } => {
+                for a in args {
+                    self.expr(a);
+                }
+                self.mark(e.span);
+                self.op(Op::Num(*f));
             }
             ExprKind::List(items) => {
                 self.op(Op::NewList);

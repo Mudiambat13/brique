@@ -1,0 +1,2 @@
+// runtime-error: 300 does not fit in `UInt8`
+print(to_uint8(300.7));

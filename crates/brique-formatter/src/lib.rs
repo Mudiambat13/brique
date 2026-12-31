@@ -176,6 +176,8 @@ fn ends_value(k: &TokenKind, generic_close: bool) -> bool {
             k,
             TokenKind::Ident(_)
                 | TokenKind::Int(_)
+                | TokenKind::LargeInt(_)
+                | TokenKind::Char(_)
                 | TokenKind::Float(_)
                 | TokenKind::Str(_)
                 | TokenKind::Interp(_)

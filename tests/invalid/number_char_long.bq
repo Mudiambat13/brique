@@ -1,0 +1,2 @@
+// error: holds exactly one character
+let c = 'ab';

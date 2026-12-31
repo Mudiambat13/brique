@@ -1,0 +1,2 @@
+// runtime-error: -1 does not fit in `UInt`
+print(to_uint(-1));

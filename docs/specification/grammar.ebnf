@@ -50,7 +50,7 @@ match_stmt     = "match" , expression , "{" , { arm } , "}" ;     (* >= 1 arm *)
 arm            = pattern , { "|" , pattern } , "=>" , ( block , [ "," ] | bare_arm ) ;
 bare_arm       = statement_without_semicolon , "," ;  (* the last "," may be omitted;
                                   not `let`/`var`; after `}` the "," is optional *)
-pattern        = "_" | identifier | [ "-" ] integer | "true" | "false" | string
+pattern        = "_" | identifier | [ "-" ] integer | "true" | "false" | character | string
                | "(" , pattern , "," , pattern , { "," , pattern } , [ "," ] , ")"
                | identifier , "::" , identifier , [ "(" , [ pattern , { "," , pattern } ] , ")" ]
                | ( "Ok" | "Err" | "Some" ) , "(" , [ pattern ] , ")"
@@ -79,7 +79,7 @@ postfix        = primary , { "[" , expression , "]" | "." , integer | "." , iden
                           | "." , identifier , arguments | "?" } ;
 arguments      = "(" , [ expression , { "," , expression } , [ "," ] ] , ")" ;
                  (* the operand of `await` takes no "?": `await t?` is `(await t)?` *)
-primary        = integer | float | string | "true" | "false"
+primary        = integer | float | character | string | "true" | "false"
                | identifier
                | identifier , "(" , [ expression , { "," , expression } , [ "," ] ] , ")"
                | "(" , expression , ")"
@@ -100,10 +100,12 @@ primary        = integer | float | string | "true" | "false"
      8  postfix [] . ?                                                    *)
 
 identifier     = ( letter | "_" ) , { letter | digit | "_" } ;
-integer        = digit , { digit } ;     (* must fit in a signed 64-bit Int *)
+integer        = digit , { digit } ;     (* must fit the type the context wants, or Int *)
 float          = digit , { digit } , ( "." , digit , { digit } , [ exponent ] | exponent ) ;
 exponent       = ( "e" | "E" ) , [ "+" | "-" ] , digit , { digit } ;
 string         = '"' , { char | escape | "{{" | "}}" | hole } , '"' ;
 hole           = "{" , expression , "}" ;   (* interpolation; `char` excludes braces *)
 escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
+character      = "'" , ( any - ( "'" | "\" | newline ) | escape | "\'"
+                        | "\u{" , hex_digit , { hex_digit } , "}" ) , "'" ;    (* 1 to 6 digits *)
 comment        = "//" , { any - newline } | "/*" , { any } , "*/" ;

@@ -1,2 +1,2 @@
-// error: `to_int` expects `Float`, found `Int`
+// error: `to_int` is not needed: this value already has type `Int`
 print(to_int(3));

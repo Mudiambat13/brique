@@ -1,0 +1,3 @@
+// error: found `UInt8`
+let i: UInt8 = 0;
+print([1][i]);

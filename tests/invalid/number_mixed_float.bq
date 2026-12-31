@@ -1,0 +1,4 @@
+// error: operator `*` cannot be applied to `Float32` and `Float`
+let a: Float32 = 1.0;
+let b = 2.0;
+print(a * b);

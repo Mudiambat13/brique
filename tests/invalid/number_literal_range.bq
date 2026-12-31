@@ -1,0 +1,2 @@
+// error: 300 does not fit in `UInt8`
+let x: UInt8 = 300;
