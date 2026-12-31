@@ -1,0 +1,358 @@
+<h1 align="center">
+  <img src="assets/brique-banner.svg" alt="Langage de programmation BRIQUE" width="100%">
+</h1>
+
+[English](README.md) · **Français**
+
+**Un langage de programmation à typage statique, écrit en Rust.**
+
+BRIQUE est un langage généraliste, pensé autour du typage statique, d'une
+exécution prévisible et d'un bytecode vérifié. Il a son propre analyseur, son
+vérificateur de types, son bytecode, sa machine virtuelle, un générateur de code
+natif fondé sur Cranelift, et son gestionnaire de paquets, Stone.
+
+> **État :** 0.9.0, avant la première version stable. Jusqu'à la 1.0.0, chaque
+> version peut changer le langage. La branche `main` est en avance sur la 0.9.0 :
+> voir le [journal des versions](CHANGELOG.md) (en anglais).
+
+```rust bq
+// Tout type qui a une aire est une forme.
+trait Forme {
+    fn aire(self) -> Float;
+}
+
+struct Cercle {
+    rayon: Float
+}
+
+impl Forme for Cercle {
+    fn aire(self) -> Float {
+        return 3.14159 * self.rayon * self.rayon;
+    }
+}
+
+// Marche sur une liste de n'importe quelle sorte de formes.
+fn total<T: Forme>(formes: List<T>) -> Float {
+    var somme = 0.0;
+    for f in formes {
+        somme += f.aire();
+    }
+    return somme;
+}
+
+let cercles = [Cercle { rayon: 1.0 }, Cercle { rayon: 2.0 }];
+print("Aire totale : {total(cercles)}");
+```
+
+```text
+Aire totale : 15.70795
+```
+
+## Sommaire
+
+- [Démarrer](#démarrer)
+- [Ce qui est fait](#ce-qui-est-fait)
+- [Le langage en exemples](#le-langage-en-exemples)
+- [Projets et paquets](#projets-et-paquets)
+- [Exécutables](#exécutables)
+- [Les commandes](#les-commandes)
+- [VS Code](#vs-code)
+- [Documentation](#documentation)
+- [Contribuer](#contribuer)
+- [Licence](#licence)
+
+## Démarrer
+
+Il faut [Rust](https://rustup.rs) 1.97 ou plus récent.
+
+```sh
+git clone https://github.com/Mudiambat13/brique
+cd brique
+
+cargo install --path crates/brique-cli   # installe brique et stone
+brique run examples/hello.bq
+```
+
+Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installation.md).
+
+## Ce qui est fait
+
+| Domaine | État |
+|---|---|
+| Analyse, vérification des types | ✅ |
+| Bytecode, vérificateur, optimiseur, machine virtuelle | ✅ |
+| Fonctions, modules, constantes, fermetures | ✅ |
+| Structures, enums, méthodes, `match` | ✅ |
+| Traits et génériques | ✅ pas encore de trait sur un type générique |
+| Listes, dictionnaires, ensembles, tuples | ✅ |
+| `Result`, `Option` et `?` | ✅ |
+| Tâches `async` coopératives | ✅ un seul fil ; ni minuteurs ni canaux |
+| Appels C | ✅ nombres seulement |
+| Bibliothèque standard | 🟡 textes, listes, maths, fichiers ; pas de réseau |
+| Code natif et exécutables | 🟡 tout le langage ; ni compilation croisée, ni exécutables sous Windows |
+| Paquets (Stone) | 🟡 locaux et git ; pas de registre |
+| Serveur de langage | 🟡 erreurs seulement |
+| Parallélisme | ❌ prévu |
+
+## Le langage en exemples
+
+### Variables et types
+
+`let` ne change pas, `var` peut changer. Les types sont déduits quand c'est
+possible, et il n'y a aucune conversion cachée.
+
+```rust bq
+let langage: String = "BRIQUE";  // non modifiable, avec son type
+var compteur = 20;               // modifiable, type déduit
+
+compteur += 1;
+compteur *= 2;
+
+print("{langage} : {compteur}");
+```
+
+```text
+BRIQUE : 42
+```
+
+### Fonctions et boucles
+
+```rust bq
+fn factorielle(n: Int) -> Int {
+    if n <= 1 {
+        return 1;
+    }
+
+    return n * factorielle(n - 1);
+}
+
+for i in 1..6 {
+    print(factorielle(i));
+}
+```
+
+```text
+1
+2
+6
+24
+120
+```
+
+### Collections
+
+Ce sont des valeurs : une copie ne change jamais avec l'original.
+
+```rust bq
+// Liste
+var nombres = [5, 2, 8, 1];
+push(nombres, 10);
+print(sort(nombres));
+
+// Dictionnaire
+var ages = {"Ada": 36};
+ages["Alan"] = 41;
+print(ages);
+
+// Ensemble et tuple
+print({3, 1, 3});
+print(("BRIQUE", 2027));
+```
+
+```text
+[1, 2, 5, 8, 10]
+{"Ada": 36, "Alan": 41}
+{1, 3}
+("BRIQUE", 2027)
+```
+
+### Enums et `match`
+
+`match` doit couvrir tous les cas.
+
+```rust bq
+enum Etat {
+    Reussi(Int),
+    Echoue
+}
+
+fn decrire(etat: Etat) -> String {
+    return match etat {
+        Etat::Reussi(n) => "Fini en {n} étapes",
+        Etat::Echoue => "Échec",
+    };
+}
+
+print(decrire(Etat::Reussi(3)));
+print(decrire(Etat::Echoue));
+```
+
+```text
+Fini en 3 étapes
+Échec
+```
+
+### Fermetures
+
+Une fermeture copie les variables locales qu'elle utilise.
+
+```rust bq
+fn ajouteur(n: Int) -> fn(Int) -> Int {
+    return |x| x + n;
+}
+
+let prix = [12, 40, 7];
+
+print(map(prix, ajouteur(5)));
+print(filter(prix, |p| p > 10));
+print(fold(prix, 0, |total, p| total + p));
+```
+
+```text
+[17, 45, 12]
+[12, 40]
+59
+```
+
+### Les erreurs sont des valeurs
+
+`Result` et `Option` remplacent les exceptions et `null`. `?` renvoie aussitôt
+l'échec.
+
+```rust bq
+fn somme(a: String, b: String) -> Result<Int, String> {
+    return Ok(parse_int(a)? + parse_int(b)?);
+}
+
+print(somme("40", "2"));
+print(somme("40", "deux"));
+```
+
+```text
+Ok(42)
+Err("cannot parse \"deux\" as Int")
+```
+
+### Tâches
+
+```rust bq
+async fn double(n: Int) -> Int {
+    return n * 2;
+}
+
+let tache = double(21);
+print("commencé");
+print(await tache);
+```
+
+```text
+commencé
+42
+```
+
+Tout est décrit dans la [référence du langage](docs/fr/langage.md).
+
+## Projets et paquets
+
+<p align="center">
+  <img src="assets/stone-banner.svg" alt="Stone, le gestionnaire de paquets de BRIQUE" width="100%">
+</p>
+
+```sh
+stone new mon-app
+cd mon-app
+brique run
+```
+
+**Stone** prend les dépendances dans un dossier ou dans un dépôt git :
+
+```sh
+# un dossier
+stone add geometrie --path ../geometrie
+
+# un dépôt git
+stone add couleurs --git https://example.org/couleurs.git --tag v1.0.0
+```
+
+`brique.lock` garde les commits exacts et leurs empreintes, vérifiées à chaque
+compilation. Plus de détails : [Stone](docs/fr/stone.md).
+
+## Exécutables
+
+```sh
+brique build --release
+./build/mon-app
+```
+
+L'exécutable marche sans BRIQUE. Ajoutez `--allow-fs` ou `--allow-ffi` si le
+programme utilise des fichiers ou appelle du C. Il faut un compilateur C (`gcc`
+ou `clang`). Testé sous Linux et macOS, pas encore possible sous Windows. Plus de
+détails : [Le code natif](docs/fr/natif.md).
+
+## Les commandes
+
+| Commande | Effet |
+|---|---|
+| `brique run [fichier]` | compile et exécute ; `--native` utilise le code machine |
+| `brique check [fichier]` | vérifie sans exécuter |
+| `brique build [fichier]` | fait un exécutable ; `--release` l'optimise |
+| `brique clean` | supprime l'exécutable du projet |
+| `brique compile [fichier]` | écrit le bytecode vérifié (`.bbc`) |
+| `brique test [chemins]` | lance les tests |
+| `brique fmt [chemins]` | met en forme ; `--check` signale seulement |
+| `brique doc [fichier]` | écrit la documentation à partir des commentaires `///` |
+| `brique repl` | session interactive |
+| `brique lsp` | serveur de langage |
+| `stone new`, `init` | crée un projet ; `--lib` pour une bibliothèque |
+| `stone add`, `remove` | change les dépendances |
+| `stone install`, `update` | télécharge les dépendances |
+
+Options de `run` : `--allow-fs` (fichiers), `--allow-ffi` (appels C),
+`--max-steps N`, `--max-depth N`. `brique help` et `stone help` donnent les
+détails.
+
+| Code de sortie | Sens |
+|---|---|
+| 0 | réussite |
+| 1 | erreur de compilation |
+| 2 | mauvaise commande |
+| 3 | erreur à l'exécution |
+| 4 | erreur de fichier ou de paquet |
+| 5 | bytecode invalide |
+| 6 | impossible en code natif |
+
+## VS Code
+
+![Un programme BRIQUE dans VS Code, avec une erreur soulignée](docs/images/vscode.png)
+
+L'extension colore les fichiers `.bq` et montre les erreurs pendant que vous
+écrivez. [Guide d'installation](docs/fr/vscode.md).
+
+## Documentation
+
+- [Installer BRIQUE](docs/fr/installation.md)
+- [Installer l'extension VS Code](docs/fr/vscode.md)
+- [Référence du langage](docs/fr/langage.md)
+- [Stone, le gestionnaire de paquets](docs/fr/stone.md)
+- [Le code natif](docs/fr/natif.md)
+- [L'architecture](docs/fr/architecture.md)
+- [Conformité au cahier des charges](docs/conformite.md)
+
+## Contribuer
+
+Les règles sont dans [CONTRIBUTING.md](CONTRIBUTING.md) (en anglais). Avant de
+proposer un changement :
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+## Licence
+
+MIT. Voir [LICENSE-MIT](LICENSE-MIT).
+
+---
+
+<p align="center"><strong>BRIQUE</strong> — Construit avec Rust, pour une nouvelle génération de logiciels.</p>

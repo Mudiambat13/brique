@@ -1,5 +1,7 @@
 # Architecture
 
+[Français](../fr/architecture.md)
+
 ```
 source ─lex─▶ tokens ─parse─▶ AST ─check─▶ typed HIR ─emit─▶ Module
                                                               │
@@ -33,7 +35,7 @@ from the type the checker recorded). `VerifiedModule` can only be built by
 executed by construction.
 
 The native backend (`brique-native`) compiles the typed HIR directly, not
-bytecode, and refuses what it does not support before running anything. It must
+bytecode. It must
 produce the same observable behavior as the VM, which stays the reference for conformance (the end-to-end fixtures under
 `tests/` are the seed of that suite).
 

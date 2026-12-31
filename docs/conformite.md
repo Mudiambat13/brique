@@ -140,7 +140,7 @@ cahier, marchent aussi.
 |---|---|---|
 | REPL, formateur, lanceur de tests, générateur de doc | ✅ | REPL sans historique |
 | LSP | 🟡 | diagnostics seulement |
-| Extension VS Code, coloration | 🟡 | passe par `brique lsp` ; pas essayée dans VS Code |
+| Extension VS Code, coloration | 🟡 | passe par `brique lsp` ; essayée dans VS Code (code-server) ; ni complétion, ni définitions, ni survol |
 | Autocomplétion, aller à la définition, références, débogage | ❌ | |
 
 ## Sections 16 et 17 : tests et sécurité
@@ -159,9 +159,10 @@ cahier, marchent aussi.
 
 ## Section 18 : documentation
 
-🟡 README, CHANGELOG, CONTRIBUTING, SECURITY, référence du langage,
-architecture et VM existent. Manquent : philosophie du langage, pages dédiées
-(backend natif, bibliothèque standard) et exemples
+🟡 README, CHANGELOG, CONTRIBUTING, SECURITY, référence du langage, architecture,
+VM, code natif et Stone existent. En français : présentation, installation,
+extension VS Code, référence du langage, Stone, code natif et architecture.
+Manquent : philosophie du langage, page sur la bibliothèque standard, et exemples
 complets (`examples/` ne contient que `hello.bq`).
 
 ## Sections 19 et 20 : jalons et Git

@@ -1,4 +1,10 @@
+<p align="center">
+  <img src="../assets/stone-banner.svg" alt="Stone, the BRIQUE package manager" width="100%">
+</p>
+
 # Stone, the package manager
+
+[Français](fr/stone.md)
 
 ## The manifest: `brique.toml`
 

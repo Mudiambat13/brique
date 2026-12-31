@@ -2,6 +2,8 @@
   <img src="assets/brique-banner.svg" alt="BRIQUE programming language" width="100%">
 </h1>
 
+**English** · [Français](README.fr.md)
+
 **A statically typed programming language built with Rust.**
 
 BRIQUE is a general-purpose programming language designed around static typing,
@@ -343,6 +345,10 @@ my-app/
 `import geo::shapes;` loads `src/geo/shapes.bq`; what is declared `pub` can be
 used from other files.
 
+<p align="center">
+  <img src="assets/stone-banner.svg" alt="Stone, the BRIQUE package manager" width="100%">
+</p>
+
 **Stone**, the package manager, takes dependencies from a local directory or a
 git repository:
 
@@ -401,8 +407,12 @@ details.
 | 5 | Invalid bytecode |
 | 6 | Not supported natively |
 
-An extension for VS Code (syntax and diagnostics) is in
-[editors/vscode](editors/vscode).
+### VS Code
+
+![A BRIQUE program in VS Code, with an error underlined](docs/images/vscode.png)
+
+The extension colors `.bq` files and shows errors while you type. To install it,
+see [editors/vscode](editors/vscode/README.md).
 
 ## Compiler architecture
 
@@ -466,6 +476,7 @@ Next: a language server that completes names and finds definitions.
 - [Architecture](docs/architecture/overview.md)
 - [Bytecode and virtual machine](docs/runtime/bytecode.md)
 - [Security](SECURITY.md)
+- [Documentation in French](docs/fr/README.md)
 
 ## Contributing
 

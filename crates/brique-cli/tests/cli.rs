@@ -1208,23 +1208,25 @@ fn build_makes_an_executable_that_runs_alone() {
 
 #[test]
 fn the_examples_of_the_readme_run() {
-    let text = fs::read_to_string(root().join("README.md")).unwrap();
-    let text = text.replace("\r\n", "\n");
     let dir = std::env::temp_dir().join(format!("brique-readme-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    let mut n = 0;
-    // `rust` colors them on GitHub; `bq` marks those that are BRIQUE programs,
-    // which are followed by what they print
-    for block in text.split("```rust bq\n").skip(1) {
-        let (code, rest) = block.split_once("```\n\n```text\n").unwrap();
-        let want = rest.split("```").next().unwrap();
-        let file = dir.join("example.bq");
-        fs::write(&file, code).unwrap();
-        let o = brique().arg("run").arg(&file).output().unwrap();
-        assert!(o.status.success(), "{code}\n{}", stderr(&o));
-        assert_eq!(stdout(&o), want, "{code}");
-        n += 1;
+    for name in ["README.md", "README.fr.md"] {
+        let text = fs::read_to_string(root().join(name)).unwrap();
+        let text = text.replace("\r\n", "\n");
+        let mut n = 0;
+        // `rust` colors them on GitHub; `bq` marks those that are BRIQUE
+        // programs, which are followed by what they print
+        for block in text.split("```rust bq\n").skip(1) {
+            let (code, rest) = block.split_once("```\n\n```text\n").unwrap();
+            let want = rest.split("```").next().unwrap();
+            let file = dir.join("example.bq");
+            fs::write(&file, code).unwrap();
+            let o = brique().arg("run").arg(&file).output().unwrap();
+            assert!(o.status.success(), "{name}: {code}\n{}", stderr(&o));
+            assert_eq!(stdout(&o), want, "{name}: {code}");
+            n += 1;
+        }
+        assert!(n >= 8, "{name}: only {n} examples found");
     }
-    assert!(n >= 8, "only {n} examples found");
     let _ = fs::remove_dir_all(&dir);
 }

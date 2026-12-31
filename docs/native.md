@@ -1,5 +1,7 @@
 # Native code
 
+[Français](fr/natif.md)
+
 `brique run --native file.bq` compiles a program to machine code with Cranelift
 and runs it at once. `brique build` makes an executable.
 

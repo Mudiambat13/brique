@@ -1,5 +1,7 @@
 # BRIQUE language reference
 
+[Français](../fr/langage.md)
+
 This document specifies exactly what the current development version accepts. Anything from the
 design that is absent here is not implemented.
 
