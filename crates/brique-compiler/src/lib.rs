@@ -5,9 +5,11 @@
 mod emit;
 mod opt;
 
-use brique_diagnostics::{Diagnostic, SourceFile};
-use std::collections::HashSet;
-use std::path::Path;
+use brique_ast::ImportDecl;
+use brique_bpm::View;
+use brique_diagnostics::{Diagnostic, ImportTarget, SourceFile};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 pub use brique_bytecode::{Module, VerifiedModule};
 pub use brique_semantics::hir;
@@ -91,46 +93,133 @@ pub fn load_project_with(entry: &Path, suffix: &str) -> Result<SourceFile, Strin
     load_project_text(entry, text, suffix)
 }
 
+/// A file being loaded.
+struct Loading {
+    name: String,
+    module: String,
+    text: String,
+    /// The package it belongs to, as an index in the views.
+    package: usize,
+    imports: HashMap<String, ImportTarget>,
+}
+
+/// The module an import leads to and the file it should be in: `a::b` is
+/// `a/b.bq` in the sources of the importing package, unless `a` is a package
+/// it depends on; then `a` is that package's `lib.bq` and `a::b` its `b.bq`.
+fn locate(imp: &ImportDecl, from: usize, views: &[View]) -> Result<Located, String> {
+    let names: Vec<&str> = imp.path.iter().map(|i| i.name.as_str()).collect();
+    let file = |package: usize, names: &[&str]| {
+        let mut path = views[package].modules.clone();
+        path.extend(names);
+        path.set_extension("bq");
+        path
+    };
+    let own = file(from, &names);
+    let dependency = names.first().and_then(|n| views[from].imports.get(*n));
+    let (package, rest, path) = match dependency {
+        Some(p) if own.exists() => {
+            return Err(format!(
+                "`import {}` is ambiguous: `{}` exists, and `{}` is also a dependency",
+                imp.written(),
+                own.display(),
+                views[*p].name
+            ))
+        }
+        Some(p) if names.len() == 1 => (*p, &names[1..], file(*p, &["lib"])),
+        Some(p) => (*p, &names[1..], file(*p, &names[1..])),
+        None => (from, &names[..], own),
+    };
+    let prefix = views[package].prefix.as_str();
+    let module = if prefix.is_empty() {
+        rest.join("::")
+    } else if rest.is_empty() || rest == ["lib"] {
+        prefix.to_string()
+    } else {
+        format!("{prefix}::{}", rest.join("::"))
+    };
+    Ok(Located {
+        package,
+        module,
+        path,
+    })
+}
+
+struct Located {
+    package: usize,
+    module: String,
+    path: PathBuf,
+}
+
 /// Like [`load_project_with`], but the entry file's text is given (an editor
 /// buffer) instead of being read from disk; imported modules are still read
-/// from disk next to `entry`.
+/// from disk next to `entry`, and packages from where they are installed.
 pub fn load_project_text(entry: &Path, text: String, suffix: &str) -> Result<SourceFile, String> {
-    let root = entry.parent().unwrap_or_else(|| Path::new("."));
-    let mut files = vec![(entry.display().to_string(), String::new(), text)];
+    let views = brique_bpm::discover(entry)?;
+    let mut files = vec![Loading {
+        name: entry.display().to_string(),
+        module: String::new(),
+        text,
+        package: 0,
+        imports: HashMap::new(),
+    }];
     let mut seen: HashSet<String> = HashSet::from([String::new()]);
     let mut next = 0;
     while next < files.len() {
-        let (_, _, text) = &files[next];
-        let (program, _) = brique_parser::parse(text);
+        let (program, _) = brique_parser::parse(&files[next].text);
         for imp in &program.imports {
-            let target = imp.target();
-            if seen.contains(&target) {
-                continue;
-            }
-            let mut path = root.to_path_buf();
-            for seg in &imp.path {
-                path.push(&seg.name);
-            }
-            path.set_extension("bq");
-            if !path.exists() {
-                continue;
-            }
+            let written = imp.written();
+            let at = locate(imp, files[next].package, &views)?;
+            let exists = at.path.exists();
             // A script (statements at top level) cannot be a module, so one
             // that happens to be called `strings.bq` does not hide `strings`.
-            let standard = STANDARD_MODULES.contains(&target.as_str());
-            if standard && !brique_parser::parse(&read_text(&path)?).0.stmts.is_empty() {
+            if at.package == files[next].package
+                && STANDARD_MODULES.contains(&written.as_str())
+                && (!exists
+                    || !brique_parser::parse(&read_text(&at.path)?)
+                        .0
+                        .stmts
+                        .is_empty())
+            {
+                continue;
+            }
+            if at.module != written {
+                files[next].imports.insert(
+                    written,
+                    ImportTarget {
+                        module: at.module.clone(),
+                        path: at.path.display().to_string(),
+                    },
+                );
+            }
+            if !exists || seen.contains(&at.module) {
                 continue;
             }
             if files.len() >= MAX_MODULES {
                 return Err(format!("too many modules (limit is {MAX_MODULES})"));
             }
-            seen.insert(target.clone());
-            files.push((path.display().to_string(), target, read_text(&path)?));
+            seen.insert(at.module.clone());
+            files.push(Loading {
+                name: at.path.display().to_string(),
+                text: read_text(&at.path)?,
+                module: at.module,
+                package: at.package,
+                imports: HashMap::new(),
+            });
         }
         next += 1;
     }
-    files[0].2.push_str(suffix);
-    Ok(SourceFile::from_parts(files))
+    files[0].text.push_str(suffix);
+    let mut parts = Vec::new();
+    let mut imports = Vec::new();
+    for f in files {
+        parts.push((f.name, f.module, f.text));
+        imports.push((f.package != 0, f.imports));
+    }
+    let mut source = SourceFile::from_parts(parts);
+    for (i, (external, imports)) in imports.into_iter().enumerate() {
+        source.set_imports(i, external, imports);
+    }
+    Ok(source)
 }
 
 /// Parse every file of `file` and merge the modules into one program: item
@@ -171,21 +260,29 @@ fn parse_all(file: &SourceFile) -> Result<brique_ast::Program, Vec<Diagnostic>> 
                 f.name.name.insert_str(0, &prefix);
             }
         }
-        // standard modules that no file replaces need nothing further
-        prog.imports.retain(|imp| {
-            let target = imp.target();
-            modules.contains(target.as_str()) || !STANDARD_MODULES.contains(&target.as_str())
-        });
         for imp in &mut prog.imports {
             imp.module = part.module.clone();
+            imp.resolved = part.imports.get(&imp.written()).map(|t| t.module.clone());
+        }
+        // standard modules that no file replaces need nothing further
+        prog.imports.retain(|imp| {
+            // (a package never sees the program's own `math`)
+            let replaced = !part.external && modules.contains(imp.target().as_str());
+            imp.resolved.is_some() || replaced || !STANDARD_MODULES.contains(&imp.target().as_str())
+        });
+        for imp in &prog.imports {
             if !modules.contains(imp.target().as_str()) {
-                let target = imp.target();
-                let expected = target.replace("::", "/");
+                let written = imp.written();
+                let note = match part.imports.get(&written) {
+                    Some(t) => format!("expected the file `{}`", t.path),
+                    None => format!(
+                        "expected the file `{}.bq` next to the entry file, or a package in [dependencies]",
+                        written.replace("::", "/")
+                    ),
+                };
                 diags.push(
-                    Diagnostic::error(format!("cannot find module `{target}`"), imp.span)
-                        .with_note(format!(
-                            "expected the file `{expected}.bq` next to the entry file"
-                        )),
+                    Diagnostic::error(format!("cannot find module `{written}`"), imp.span)
+                        .with_note(note),
                 );
             }
         }

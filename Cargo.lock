@@ -34,6 +34,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "brique-bpm"
+version = "0.9.0"
+dependencies = [
+ "brique-lexer",
+]
+
+[[package]]
 name = "brique-bytecode"
 version = "0.9.0"
 dependencies = [
@@ -44,6 +51,7 @@ dependencies = [
 name = "brique-cli"
 version = "0.9.0"
 dependencies = [
+ "brique-bpm",
  "brique-bytecode",
  "brique-compiler",
  "brique-diagnostics",
@@ -60,6 +68,7 @@ name = "brique-compiler"
 version = "0.9.0"
 dependencies = [
  "brique-ast",
+ "brique-bpm",
  "brique-bytecode",
  "brique-diagnostics",
  "brique-parser",

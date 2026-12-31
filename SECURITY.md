@@ -41,6 +41,13 @@ The workspace forbids `unsafe` code, with two exceptions: `brique-ffi`
 (`call.rs`, calling C functions) and `brique-native` (`ffi.rs`, the interface
 between JIT-compiled code and the runtime).
 
-## Not covered yet
+## Dependencies
 
-Dependencies, package integrity and build scripts: there is no package manager.
+* Installing a package runs none of its code; there are no build scripts.
+* Packages from git are locked to a commit and a SHA-256 checksum, verified at
+  every compilation. This detects a change, not a malicious author.
+* `git` is run without hooks or prompts, for `https`, `ssh` and `file` addresses
+  only. A downloaded package cannot refer to local directories, and links in it
+  are refused.
+* Once compiled in, a package has the rights of the program, including
+  `--allow-fs` and `--allow-ffi`.

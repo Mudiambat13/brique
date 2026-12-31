@@ -10,6 +10,15 @@ The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
+- BPM, the package manager: `[dependencies]` in `brique.toml` accepts local
+  directories (`path`) and git repositories (`git`, with `tag`, `branch` or
+  `rev`), each with an optional version constraint. `brique.lock` records the
+  exact commits and SHA-256 checksums, and a package that differs is refused.
+  Commands: `add`, `remove`, `install`, `update`. There is no registry and no
+  publishing.
+- `brique new`, and `--lib` for `new` and `init`. New projects get a
+  `.gitignore`.
+- A test outside the source directory can import the project by its name.
 - Generic functions: `fn largest<T: Shape>(items: List<T>) -> Option<T>`.
   Type arguments are inferred, the body is checked once where it is written,
   and each set of types gets its own typed copy (at most 1000 per program).

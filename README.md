@@ -43,6 +43,8 @@ warnings. Only what is listed below exists; the rest of the
   parallelism, no timers or channels)
 * Calls into C: `extern "lib" fn` with `Int`, `Int32`, `Float` and `Unit` only,
   refused unless run with `--allow-ffi` (tested on Linux only)
+* Packages: local and git dependencies, version constraints, `brique.lock` with
+  verified checksums (`brique add`, `install`, `update`, `remove`)
 * Pipeline: lexer → Pratt parser → AST → type checker → typed HIR → bytecode →
   verifier → VM
 * Compile-time diagnostics with line, column and source excerpt; parser error
@@ -52,7 +54,7 @@ warnings. Only what is listed below exists; the rest of the
 * VM resource limits (instruction count, string size)
 
 Not yet implemented: closures, traits on generic types, parallelism, the other
-numeric types, the package manager.
+numeric types, a package registry.
 
 ## Projects
 
@@ -60,8 +62,20 @@ numeric types, the package manager.
 directory, `brique run`, `brique check` and `brique compile` use the manifest's
 `entry`. Modules are imported with `import a::b;` (file `a/b.bq` next to the
 entry file). The manifest has `name`, `version`, and optionally `edition`
-(`"2027"`) and `entry` (default `src/main.bq`). Dependencies and a lockfile are
-not implemented yet: `[dependencies]` is accepted only when empty.
+(`"2027"`) and `entry` (default `src/main.bq`).
+
+Dependencies come from a local directory or a git repository:
+
+```sh
+brique new --lib geometry
+brique new my-app && cd my-app
+brique add geometry --path ../geometry
+brique add colors --git https://example.org/colors.git --tag v1.0.0 --version "^1.0"
+```
+
+`import geometry;` then gives access to its `src/lib.bq`. `brique.lock` pins
+exact commits and checksums; `run` and `check` never use the network. Details:
+[docs/bpm.md](docs/bpm.md).
 
 ## Build and run
 

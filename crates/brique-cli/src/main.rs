@@ -5,7 +5,7 @@
 //! * 1 compile error (syntax or type diagnostics)
 //! * 2 usage error
 //! * 3 runtime error in the program
-//! * 4 I/O error (cannot read or write a file)
+//! * 4 I/O error (cannot read or write a file) or package error
 //! * 5 invalid bytecode file
 //! * 6 program outside what the native backend supports (`run --native`)
 
@@ -21,7 +21,7 @@ macro_rules! errln {
     ($($a:tt)*) => {{ let _ = writeln!(std::io::stderr(), $($a)*); }};
 }
 
-mod manifest;
+mod packages;
 mod repl;
 mod testrun;
 
@@ -29,6 +29,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use brique_bpm::manifest;
 use brique_bytecode::{verify, Module};
 use brique_compiler::{check, compile, compile_verified, warnings};
 use brique_diagnostics::{Diagnostic, SourceFile};
@@ -40,6 +41,7 @@ const EXIT_USAGE: u8 = 2;
 const EXIT_RUNTIME: u8 = 3;
 const EXIT_IO: u8 = 4;
 const EXIT_BYTECODE: u8 = 5;
+#[cfg(feature = "native")]
 const EXIT_UNSUPPORTED: u8 = 6;
 
 const HELP: &str = "\
@@ -70,7 +72,14 @@ COMMANDS:
                                    module comments) of the entry file and its modules
     lsp                            Language server (LSP over stdin/stdout): diagnostics
     repl                           Interactive session (statements, declarations, expressions)
-    init [dir]                     Create brique.toml and src/main.bq
+    new [--lib] <dir>              Create a project in a new directory
+    init [--lib] [dir]             Create brique.toml and src/main.bq (--lib: src/lib.bq)
+    add <name> --path DIR | --git URL [--tag T | --branch B | --rev R] [--version REQ]
+                                   Add a dependency to brique.toml and install it
+    remove <name>                  Remove a dependency
+    install                        Fetch the dependencies and write brique.lock; packages
+                                   already locked keep their commit
+    update [name]                  Like install, with the newest commits
     compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
                                    Without a file, `run`, `check` and `compile` use the
                                    `entry` of ./brique.toml
@@ -79,7 +88,7 @@ COMMANDS:
 
 EXIT CODES:
     0 success   1 compile error   2 usage error
-    3 runtime error   4 I/O error   5 invalid bytecode   6 not supported by --native
+    3 runtime error   4 I/O or package error   5 invalid bytecode   6 not supported by --native
 ";
 
 fn main() -> ExitCode {
@@ -108,11 +117,11 @@ fn dispatch(args: &[String]) -> u8 {
             },
             _ => usage_error("`brique check` takes at most one file"),
         },
-        "init" => match rest {
-            [] => cmd_init(Path::new(".")),
-            [dir] => cmd_init(Path::new(dir)),
-            _ => usage_error("`brique init` takes at most one directory"),
-        },
+        "init" | "new" => packages::create(cmd == "new", rest),
+        "add" => packages::add(rest),
+        "remove" => packages::remove(rest),
+        "install" => packages::install(rest),
+        "update" => packages::update(rest),
         "compile" => cmd_compile(rest),
         "fmt" => cmd_fmt(rest),
         "test" => cmd_test(rest),
@@ -232,6 +241,9 @@ fn parse_run_args(args: &[String]) -> u8 {
     match file {
         Some(f) => go(Path::new(f)),
         None => match project_entry() {
+            Ok(p) if p.ends_with(manifest::LIB_FILE) => usage_error(
+                "this package is a library: it has no program to run (try `brique check` or `brique test`)",
+            ),
             Ok(p) => go(&p),
             Err(m) => usage_error(&m),
         },
@@ -295,19 +307,6 @@ fn cmd_run_native(path: &Path, limits: Limits) -> u8 {
 /// The entry file named by `./brique.toml`.
 fn project_entry() -> Result<PathBuf, String> {
     manifest::load(Path::new(".")).map(|(_, entry)| entry)
-}
-
-fn cmd_init(dir: &Path) -> u8 {
-    match manifest::init(dir) {
-        Ok(path) => {
-            outln!("created {}", path.display());
-            EXIT_OK
-        }
-        Err(m) => {
-            errln!("error: {m}");
-            EXIT_IO
-        }
-    }
 }
 
 fn cmd_run(path: &Path, limits: Limits) -> u8 {
@@ -632,6 +631,7 @@ fn cmd_doc(args: &[String]) -> u8 {
     let modules: Vec<_> = file
         .parts()
         .iter()
+        .filter(|p| !p.external)
         .map(|p| brique_doc::document(&p.module, &file.text()[p.start..p.end]))
         .collect();
     let md = brique_doc::render(&title, &modules);

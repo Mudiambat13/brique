@@ -70,12 +70,19 @@ pub struct ImportDecl {
     /// The module containing the import (`""` for the entry file).
     pub module: String,
     pub path: Vec<Ident>,
+    /// The module it leads to, when that is not the written path (a package).
+    pub resolved: Option<String>,
     pub span: Span,
 }
 
 impl ImportDecl {
     /// Dotted-by-`::` module name, e.g. `a::b`.
     pub fn target(&self) -> String {
+        self.resolved.clone().unwrap_or_else(|| self.written())
+    }
+
+    /// The path as it is written.
+    pub fn written(&self) -> String {
         self.path
             .iter()
             .map(|i| i.name.as_str())

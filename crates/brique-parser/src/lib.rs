@@ -628,6 +628,7 @@ impl Parser {
         Ok(ImportDecl {
             module: String::new(),
             path,
+            resolved: None,
             span,
         })
     }

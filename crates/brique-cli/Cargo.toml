@@ -21,6 +21,7 @@ native = ["dep:brique-native"]
 
 [dependencies]
 brique-native = { workspace = true, optional = true }
+brique-bpm.workspace = true
 brique-diagnostics.workspace = true
 brique-bytecode.workspace = true
 brique-compiler.workspace = true

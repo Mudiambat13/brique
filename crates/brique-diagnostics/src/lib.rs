@@ -4,6 +4,7 @@
 //! compiler reports problems as [`Diagnostic`] values; the driver decides how to
 //! display them.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 /// A half-open byte range `[start, end)` into a source file.
@@ -97,6 +98,18 @@ pub struct Part {
     /// Byte range of this part inside the combined text.
     pub start: usize,
     pub end: usize,
+    /// Belongs to a package the program depends on.
+    pub external: bool,
+    /// Imports that do not name their module directly, by their written path.
+    pub imports: HashMap<String, ImportTarget>,
+}
+
+/// Where an import of a package leads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportTarget {
+    pub module: String,
+    /// The file that holds it, or should.
+    pub path: String,
 }
 
 impl SourceFile {
@@ -114,6 +127,8 @@ impl SourceFile {
             module: String::new(),
             start: 0,
             end: text.len(),
+            external: false,
+            imports: HashMap::new(),
         }];
         SourceFile {
             name,
@@ -140,11 +155,26 @@ impl SourceFile {
                 module,
                 start,
                 end: text.len(),
+                external: false,
+                imports: HashMap::new(),
             });
         }
         let mut f = SourceFile::new(parts.first().map_or("", |p| p.name.as_str()), text);
         f.parts = parts;
         f
+    }
+
+    /// Say what the imports of part `index` lead to.
+    pub fn set_imports(
+        &mut self,
+        index: usize,
+        external: bool,
+        imports: HashMap<String, ImportTarget>,
+    ) {
+        if let Some(p) = self.parts.get_mut(index) {
+            p.external = external;
+            p.imports = imports;
+        }
     }
 
     /// The files this source consists of, entry file first.

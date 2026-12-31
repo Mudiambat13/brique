@@ -15,7 +15,7 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | 6.9 | `Ok(v) => print(v),` | ✅ branche sans bloc acceptée |
 | 6.11 | `import collections.List;` | ✅ `a.b` et `a::b`, modules standard reconnus |
 | 10 | variables globales | ✅ les fonctions du fichier principal les voient |
-| 13 | `edition` et `[dependencies]` dans `brique.toml` | ✅ accepté (`[dependencies]` doit rester vide) |
+| 13 | `edition` et `[dependencies]` dans `brique.toml` | ✅ accepté |
 | 17 | accès aux fichiers contrôlé | ✅ refusé sans `--allow-fs` |
 
 ## Ajouté depuis le 29 décembre
@@ -27,6 +27,7 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | `Option` | `Some(1)`, `None`, `?`, `match` |
 | Traits | `impl Shape for Circle { .. }`, `List<Shape>` |
 | Génériques | `struct Pair<A, B>`, `fn f<T: Shape>(..)` |
+| Paquets (BPM) | `brique add geo --path ../geo` |
 
 Incompatibilité : `Option` ne peut plus nommer un type à vous. `const`, `impl`
 et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
@@ -102,9 +103,13 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | Exigence | État | Remarque |
 |---|---|---|
 | `run`, `check`, `test`, `fmt`, `repl`, `doc`, `version`, `help` | ✅ | en plus : `init`, `compile`, `lsp` |
-| `new`, `build`, `clean`, `add`, `remove` | ❌ | `init` couvre une partie de `new` |
+| `new`, `add`, `remove` | ✅ | en plus : `install`, `update` |
+| `build`, `clean` | ❌ | |
 | Aide claire, codes de sortie stables | ✅ | 0 à 6 |
-| BPM : installation, versions, lockfile, dépendances, intégrité, publication | ❌ | rien n'est commencé |
+| BPM : installation, retrait, contraintes de version | ✅ | une seule version de chaque paquet par programme |
+| BPM : dépendances locales et Git | ✅ | Git passe par la commande `git` |
+| BPM : lockfile, intégrité, reproductibilité | ✅ | commit exact et SHA-256 ; pas de somme pour un dossier local, fait pour être modifié |
+| BPM : registre, publication | ❌ | le cahier demande de stabiliser d'abord le format |
 
 ## Section 14 : bibliothèque standard
 
@@ -141,13 +146,13 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | Limites de ressources | 🟡 | mémoire totale non plafonnée |
 | Accès aux fichiers contrôlé | ✅ | `--allow-fs`, tout ou rien |
 | FFI fermé par défaut, pas de scripts de build | ✅ | `--allow-ffi` |
-| Intégrité des dépendances | ❌ | pas de dépendances |
+| Intégrité des dépendances | ✅ | un paquet Git modifié est refusé avant la compilation |
 
 ## Section 18 : documentation
 
 🟡 README, CHANGELOG, CONTRIBUTING, SECURITY, référence du langage,
 architecture et VM existent. Manquent : philosophie du langage, pages dédiées
-(backend natif, bibliothèque standard, gestionnaire de paquets) et exemples
+(backend natif, bibliothèque standard) et exemples
 complets (`examples/` ne contient que `hello.bq`).
 
 ## Sections 19 et 20 : jalons et Git
@@ -158,7 +163,7 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 | Jalon | État | Manque |
 |---|---|---|
 | 0.1.0 à 0.4.0 | ✅ | les tags v0.1.0 à v0.3.0 |
-| 0.5.0 Modules | 🟡 | lockfile |
+| 0.5.0 Modules | ✅ | |
 | 0.6.0 IR typée | 🟡 | BRIQUE IR, analyse du code mort |
 | 0.7.0 Natif | 🟡 | objets, liaison, cibles |
 | 0.8.0 Outils | 🟡 | LSP complet |
@@ -170,5 +175,5 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. BPM (dépendances et lockfile).
-2. Les exécutables natifs.
+1. Les exécutables natifs (`brique build`).
+2. Les autres types numériques, puis les fermetures.

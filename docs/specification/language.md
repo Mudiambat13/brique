@@ -357,6 +357,28 @@ match p { shapes::Point { x, .. } => { print(x); } }
   a type by its short name (`Point { .. }`), diagnostics by its full one
   (`geo::shapes::Point`).
 
+### Packages
+
+When the first segment of an import is a dependency of the package the file
+belongs to, the import leads to that dependency:
+
+| Import | File |
+|---|---|
+| `import geo;` | `lib.bq` of the package `geo` |
+| `import geo::shapes;` | `shapes.bq` of the package `geo` |
+
+* A package named `geo-shapes` is imported as `geo_shapes`.
+* Inside a package, imports are relative to its own source directory and to its
+  own dependencies. It sees neither the modules of the program that uses it nor
+  packages it does not declare. `import lib;` is the package's own `lib.bq`.
+* A dependency and a module file that answer to the same import are an error.
+* A file outside the project's source directory, such as a test, can import the
+  project itself by its name: `import my_app::util;`.
+* In diagnostics, a leading `@` (`@util::Point`) marks an item of a package the
+  project does not depend on directly.
+
+See [the package manager](../bpm.md) for `brique.toml` and `brique.lock`.
+
 ### Warnings
 
 The compiler prints warnings to standard error and still compiles. Currently
