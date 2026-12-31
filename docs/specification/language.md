@@ -249,7 +249,7 @@ functions (`printf`).
 signature, and foreign code can do anything. `extern` is therefore your
 promise, and calls are refused at run time (error kind `Ffi`) unless the
 program runs with `brique run --allow-ffi`. A call with a wrong declaration is
-undefined behaviour. The native backend (`--native`) does not support `extern`.
+undefined behaviour. An executable needs `brique build --allow-ffi`.
 `extern` is not a keyword: it starts a declaration only before `fn` or a
 string.
 
@@ -283,7 +283,8 @@ task returns its (copied) result, so a task can be awaited more than once.
   error (only reachable with hand-made bytecode).
 - Blocking calls such as `read_line` block every task.
 - `brique test` awaits `async fn test_*` functions.
-- The native backend does not support tasks.
+- In native code each task has a stack of 64 MB, of which only the part used
+  takes memory; see [native code](../native.md).
 
 ### Maps and sets
 

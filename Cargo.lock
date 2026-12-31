@@ -120,6 +120,7 @@ dependencies = [
  "brique-ast",
  "brique-compiler",
  "brique-diagnostics",
+ "brique-ffi",
  "brique-runtime",
  "brique-semantics",
  "brique-types",

@@ -105,7 +105,7 @@ brique run examples/hello.bq
 | Cooperative `async` tasks | ✅ one thread; no timers or channels |
 | C calls | ✅ numbers only |
 | Standard library | 🟡 strings, lists, math, files; no network |
-| Native code and executables | 🟡 no `async`, no C calls, no cross-compilation |
+| Native code and executables | 🟡 the whole language; no cross-compilation, no executables on Windows |
 | Packages (Stone) | 🟡 local and git; no registry |
 | Language server | 🟡 diagnostics only |
 | Closures and functions as values | ✅ `map`, `filter`, `fold`, `any`, `all` |
@@ -364,9 +364,10 @@ brique build --release
 ./build/my-app
 ```
 
-The executable runs without BRIQUE. Programs with `async` tasks or C calls are
-refused; the VM runs them. Linking needs a C compiler (`gcc` or `clang`). Tested
-on Linux and macOS; Windows is not supported yet. More in [docs/native.md](docs/native.md).
+The executable runs without BRIQUE. Add `--allow-fs` or `--allow-ffi` if the
+program uses files or calls C. Linking needs a C compiler (`gcc` or `clang`).
+Tested on Linux and macOS; Windows is not supported yet. More in
+[docs/native.md](docs/native.md).
 
 ## Command-line interface
 
@@ -454,7 +455,7 @@ examples of this page are run by the tests.
 | 0.9.0 | Runtime and standard library | 🟡 no network, no parallelism |
 | 1.0.0 | Stable language | Planned |
 
-Next: `async` and C calls in native code.
+Next: a language server that completes names and finds definitions.
 
 ## Documentation
 

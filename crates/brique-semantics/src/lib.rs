@@ -125,6 +125,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
             body,
             local_count,
             globals,
+            tasks: c.fns.values().any(|f| f.is_async),
             functions,
             // `Result` is always enum 0 and `Option` enum 1; user enums follow.
             enums: [

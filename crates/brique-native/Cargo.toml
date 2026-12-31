@@ -13,6 +13,7 @@ rust-version = "1.97"
 unsafe_code = "deny"
 
 [dependencies]
+brique-ffi.workspace = true
 brique-diagnostics.workspace = true
 brique-ast.workspace = true
 brique-runtime.workspace = true

@@ -1,4 +1,4 @@
-//! The native backend must behave exactly like the VM wherever it accepts a
+//! The native backend must behave exactly like the VM on every
 //! program: same output, same run-time error (message, function, line).
 
 use brique_compiler::{check, compile_verified};
@@ -17,7 +17,7 @@ fn vm(file: &SourceFile) -> Result<String, String> {
     }
 }
 
-/// `None` when the program is outside the native subset.
+/// `None` when the program is refused.
 fn native(file: &SourceFile) -> Option<Result<String, String>> {
     let hir = check(file).ok()?;
     let mut out = Vec::new();
@@ -163,19 +163,92 @@ fn deep_recursion_of_a_large_function_works() {
     assert!(a.is_ok());
 }
 
+/// Both engines with the same limits: output, and error if any.
+fn with_limits(src: &str, limits: Limits) -> [(String, Option<brique_vm::RuntimeError>); 2] {
+    let file = SourceFile::new("t.bq", src);
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    let vm = run(&compile_verified(&file).unwrap(), &mut a, limits).err();
+    let native = match brique_native::run(&check(&file).unwrap(), &file, &mut b, limits) {
+        Ok(()) => None,
+        Err(NativeError::Runtime(e)) => Some(e),
+        Err(e) => panic!("{src}: {e}"),
+    };
+    [
+        (String::from_utf8(a).unwrap(), vm),
+        (String::from_utf8(b).unwrap(), native),
+    ]
+}
+
 #[test]
-fn unsupported_programs_are_refused_before_running() {
-    for src in [
-        "print(\"never\");\nasync fn f() -> Int { return 1; }\nprint(await f());\n",
-        "extern fn abs(n: Int32) -> Int32;\nprint(\"never\");\nprint(abs(-1));\n",
+fn task_limits_match_the_vm() {
+    let limits = Limits {
+        max_call_depth: 50,
+        max_tasks: 4,
+        max_total_frames: 80,
+        ..Limits::default()
+    };
+    let one = "async fn one() -> Int {\n    yield_now();\n    return 1;\n}\n";
+    let deep = "fn deep(n: Int) {\n    if n == 0 {\n        yield_now();\n        return;\n    }\n    deep(n - 1);\n}\nasync fn go(n: Int) {\n    deep(n);\n}\n";
+    for (rest, message) in [
+        (
+            "print(await one() + await one());\none();\none();\none();\n",
+            "",
+        ),
+        ("one();\none();\none();\none();\n", "too many tasks"),
+        ("await go(45);\n", ""),
+        ("await go(60);\n", "limit is 50 nested calls"),
+        (
+            "let a = go(45);\nlet b = go(45);\nawait a;\nawait b;\n",
+            "across tasks (limit is 80)",
+        ),
     ] {
-        let file = SourceFile::new("t.bq", src);
-        let hir = check(&file).unwrap();
-        let mut out = Vec::new();
-        let r = brique_native::run(&hir, &file, &mut out, Limits::default());
-        assert!(matches!(r, Err(NativeError::Unsupported(_))), "{src}");
-        assert!(out.is_empty(), "nothing may run: {src}");
+        let src = format!("{one}{deep}{rest}");
+        let [vm, native] = with_limits(&src, limits);
+        assert_eq!(vm, native, "{src}");
+        let said = vm.1.map_or(String::new(), |e| e.message);
+        assert!(
+            said.contains(message) && said.is_empty() == message.is_empty(),
+            "{said}"
+        );
     }
+}
+
+#[test]
+fn a_task_cannot_use_more_than_its_stack() {
+    let lets: String = (0..1200)
+        .map(|i| format!("let v{i} = n * {i} + {i};\n"))
+        .collect();
+    let sum: String = (0..1200)
+        .map(|i| format!("r = (r + v{i}) % 1000;\n"))
+        .collect();
+    let src = format!(
+        "fn f(n: Int) -> Int {{\nif n == 0 {{ return 0; }}\n{lets}var r = f(n - 1);\n{sum}return r;\n}}\nasync fn t(n: Int) -> Int {{\nreturn f(n);\n}}\nprint(await t(1000));\nprint(await t(9500));\n"
+    );
+    let [vm, native] = with_limits(&src, Limits::default());
+    assert_eq!(native.0, vm.0[..native.0.len()]);
+    // the frames of this function are about 10 KB; the VM keeps them elsewhere
+    let e = native.1.unwrap();
+    assert_eq!(e.kind, brique_vm::RuntimeErrorKind::CallDepthExceeded);
+}
+
+#[cfg(unix)]
+#[test]
+fn c_functions_match_the_vm() {
+    let src = "extern fn labs(n: Int) -> Int;\nextern fn abs(n: Int32) -> Int32;\nextern fn atof_nothing(x: Float) -> Float;\nasync fn t(n: Int) -> Int {\n    yield_now();\n    return labs(n);\n}\nprint(labs(-9000000000));\nprint(abs(-7));\nprint(map([-1, 2], labs));\nprint(await t(-5));\n";
+    let limits = |allow_ffi| Limits {
+        allow_ffi,
+        ..Limits::default()
+    };
+    let [vm, native] = with_limits(src, limits(true));
+    assert_eq!(vm, native);
+    assert_eq!(native, ("9000000000\n7\n[1, 2]\n5\n".to_string(), None));
+    let [vm, native] = with_limits(src, limits(false));
+    assert_eq!(vm, native);
+    assert!(native.1.unwrap().message.contains("--allow-ffi"));
+    let missing = format!("{src}atof_nothing(1.0);\n");
+    let [vm, native] = with_limits(&missing, limits(true));
+    assert_eq!(vm, native);
+    assert!(native.1.unwrap().message.contains("cannot find"));
 }
 
 #[test]
@@ -229,9 +302,9 @@ fn step_limit_stops_an_endless_loop() {
 }
 
 #[test]
-fn whole_corpus_agrees_where_native_accepts() {
+fn whole_corpus_agrees() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
-    let (mut compared, mut skipped) = (0, 0);
+    let mut compared = 0;
     for dir in ["programs", "runtime"] {
         for entry in std::fs::read_dir(root.join(dir)).unwrap() {
             let path = entry.unwrap().path();
@@ -240,15 +313,10 @@ fn whole_corpus_agrees_where_native_accepts() {
             }
             let text = std::fs::read_to_string(&path).unwrap();
             let file = SourceFile::new(path.display().to_string(), text);
-            match native(&file) {
-                Some(n) => {
-                    assert_eq!(vm(&file), n, "{}", path.display());
-                    compared += 1;
-                }
-                None => skipped += 1,
-            }
+            let n = native(&file).unwrap_or_else(|| panic!("refused: {}", path.display()));
+            assert_eq!(vm(&file), n, "{}", path.display());
+            compared += 1;
         }
     }
-    eprintln!("native compared {compared}, outside the subset {skipped}");
     assert!(compared >= 50, "only {compared} programs compared");
 }

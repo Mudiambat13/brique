@@ -41,13 +41,14 @@ fn vm(file: &SourceFile) -> Ran {
     }
 }
 
-/// `None` when the program is outside the native subset.
+/// `None` when the program does not compile.
 fn executable(dir: &Dir, file: &SourceFile, release: bool) -> Option<Ran> {
     let hir = check(file).ok()?;
     let exe = dir.0.join("program");
     let options = Options {
         release,
         allow_fs: false,
+        allow_ffi: false,
     };
     match build(&hir, file, &exe, options) {
         Err(NativeError::Unsupported(_)) => return None,
@@ -167,6 +168,7 @@ fn files_need_a_permission_given_when_building() {
         let options = Options {
             release: false,
             allow_fs,
+            allow_ffi: false,
         };
         build(&hir, &file, &exe, options).unwrap();
         let o = Command::new(&exe).output().unwrap();
@@ -176,9 +178,30 @@ fn files_need_a_permission_given_when_building() {
 }
 
 #[test]
-fn nothing_is_written_for_an_unsupported_program() {
-    let dir = Dir::new("unsupported");
-    let file = SourceFile::new("t.bq", "async fn f() { }\nawait f();\n");
-    assert!(executable(&dir, &file, false).is_none());
-    assert!(!dir.0.join("program").exists());
+fn c_functions_need_a_permission_given_when_building() {
+    let dir = Dir::new("c");
+    let file = SourceFile::new(
+        "t.bq",
+        "extern fn labs(n: Int) -> Int;\nextern fn no_such_symbol(n: Int);\nprint(labs(-3));\nno_such_symbol(1);\n",
+    );
+    let hir = check(&file).unwrap();
+    let exe = dir.0.join("program");
+    for allow_ffi in [false, true] {
+        let options = Options {
+            release: allow_ffi,
+            allow_fs: false,
+            allow_ffi,
+        };
+        build(&hir, &file, &exe, options).unwrap();
+        let o = Command::new(&exe).output().unwrap();
+        assert_eq!(o.status.code(), Some(3));
+        assert_eq!(o.stdout == b"3\n", allow_ffi);
+        let said = String::from_utf8(o.stderr).unwrap();
+        let expected = if allow_ffi {
+            "cannot find `no_such_symbol`"
+        } else {
+            "`labs` refused"
+        };
+        assert!(said.contains(expected), "{said}");
+    }
 }

@@ -13,11 +13,11 @@ use brique_ast::{BinaryOp, UnaryOp};
 use brique_diagnostics::SourceFile;
 use brique_runtime::{self as runtime, code, kind, offset, op};
 use brique_semantics::hir::{self, Conversion, Expr, ExprKind, Stmt, StmtKind, GLOBAL_SLOT};
-use brique_types::{MathFn, NumFn, Operator, Type};
+use brique_types::{CType, MathFn, NumFn, Operator, Type};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
-    types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, StackSlot, StackSlotData,
-    StackSlotKind, Value,
+    types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlot,
+    StackSlotData, StackSlotKind, Value,
 };
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::Context;
@@ -64,6 +64,8 @@ enum Kind {
     Float32,
     /// As its code.
     Char,
+    /// The handle of a task.
+    Task,
     /// A pointer to a boxed value: strings, lists, structs, enums...
     Boxed,
 }
@@ -71,7 +73,7 @@ enum Kind {
 impl Kind {
     fn ir(self) -> cranelift_codegen::ir::Type {
         match self {
-            Kind::Int | Kind::UInt | Kind::Char | Kind::Boxed => types::I64,
+            Kind::Int | Kind::UInt | Kind::Char | Kind::Task | Kind::Boxed => types::I64,
             Kind::Float => types::F64,
             Kind::Float32 => types::F32,
             Kind::Bool => types::I8,
@@ -79,8 +81,8 @@ impl Kind {
     }
 }
 
-fn kind_of(ty: &Type, line: usize) -> Res<Option<Kind>> {
-    Ok(match ty {
+fn kind_of(ty: &Type) -> Option<Kind> {
+    match ty {
         Type::Int | Type::Small(_) => Some(Kind::Int),
         Type::UInt => Some(Kind::UInt),
         Type::Float32 => Some(Kind::Float32),
@@ -88,9 +90,24 @@ fn kind_of(ty: &Type, line: usize) -> Res<Option<Kind>> {
         Type::Float => Some(Kind::Float),
         Type::Bool => Some(Kind::Bool),
         Type::Unit => None,
-        Type::Task(_) => return unsupported("async tasks", line),
+        Type::Task(_) => Some(Kind::Task),
         _ => Some(Kind::Boxed),
-    })
+    }
+}
+
+/// What the runtime calls a value held as `k`, which it is given.
+fn code_of(k: Option<Kind>) -> i64 {
+    match k {
+        None => kind::UNIT,
+        Some(Kind::Int) => kind::INT,
+        Some(Kind::Float) => kind::FLOAT,
+        Some(Kind::Bool) => kind::BOOL,
+        Some(Kind::UInt) => kind::UINT,
+        Some(Kind::Float32) => kind::FLOAT32,
+        Some(Kind::Char) => kind::CHAR,
+        Some(Kind::Task) => kind::TASK,
+        Some(Kind::Boxed) => kind::OWNED,
+    }
 }
 
 /// The result of an expression.
@@ -124,6 +141,9 @@ struct Helpers {
     fail: FuncRef,
     fail_conv: FuncRef,
     fail_assert: FuncRef,
+    r#await: FuncRef,
+    r#yield: FuncRef,
+    r#extern: FuncRef,
     fmod: FuncRef,
 }
 
@@ -135,6 +155,22 @@ struct Shared<'p> {
     texts: Vec<String>,
     /// Index of each global, by its slot in `main`.
     globals: HashMap<u32, i32>,
+    /// Whether calls must check the stack, because they may run in a task.
+    tasks: bool,
+    /// For each `async fn` that is called, the code that starts it.
+    starters: HashMap<u32, FuncId>,
+    largest_frame: usize,
+}
+
+/// What the code of a function comes from.
+#[derive(Clone, Copy)]
+enum Body<'a> {
+    Stmts(&'a [Stmt]),
+    /// A call of the C function of this index.
+    Extern(i64, &'a hir::ExternSig),
+    /// Calls function `.0`, which has these parameters, with arguments read
+    /// from memory, and returns its result as 64 bits.
+    Starter(u32, &'a [Type]),
 }
 
 struct Gen<'g, 'p> {
@@ -166,6 +202,10 @@ fn isa(builder: cranelift_codegen::isa::Builder, pic: bool, optimize: bool) -> R
     for (k, v) in [
         ("use_colocated_libcalls", "false"),
         ("is_pic", if pic { "true" } else { "false" }),
+        // touch the pages of a large frame in order, as systems that grow
+        // the stack page by page need
+        ("enable_probestack", "true"),
+        ("probestack_strategy", "inline"),
         ("opt_level", if optimize { "speed" } else { "none" }),
     ] {
         flags.set(k, v).map_err(backend)?;
@@ -175,21 +215,16 @@ fn isa(builder: cranelift_codegen::isa::Builder, pic: bool, optimize: bool) -> R
 
 /// Compile to an object file that defines what `brique-runtime` asks for:
 /// `brique_entry` and the data of the program.
-pub fn object(
-    program: &hir::Program,
-    file: &SourceFile,
-    optimize: bool,
-    allow_fs: bool,
-) -> Res<Vec<u8>> {
+pub fn object(program: &hir::Program, file: &SourceFile, options: crate::Options) -> Res<Vec<u8>> {
     // the architecture without the extras of this processor, so that the
     // executable also runs on another computer
     let builder =
         cranelift_codegen::isa::lookup_by_name(runtime::archive::TARGET).map_err(backend)?;
-    let isa = isa(builder, true, optimize)?;
+    let isa = isa(builder, true, options.release)?;
     let ob = ObjectBuilder::new(isa, "brique", default_libcall_names()).map_err(backend)?;
     let mut module = ObjectModule::new(ob);
     let (_, data) = lower(&mut module, program, file)?;
-    let bytes = runtime::encode(&data, allow_fs);
+    let bytes = runtime::encode(&data, options.allow_fs, options.allow_ffi);
     let length = (bytes.len() as u64).to_le_bytes().to_vec();
     for (name, bytes) in [("brique_program", bytes), ("brique_program_length", length)] {
         let id = module
@@ -227,6 +262,9 @@ pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
         ("rt_fail", runtime::rt_fail as *const u8),
         ("rt_fail_conv", runtime::rt_fail_conv as *const u8),
         ("rt_fail_assert", runtime::rt_fail_assert as *const u8),
+        ("rt_await", runtime::rt_await as *const u8),
+        ("rt_yield", runtime::rt_yield as *const u8),
+        ("rt_extern", runtime::rt_extern as *const u8),
         ("rt_fmod", runtime::rt_fmod as *const u8),
     ] {
         jb.symbol(name, address);
@@ -258,17 +296,14 @@ fn lower(
     main_sig.params.push(AbiParam::new(ptr));
     sigs.push(main_sig);
     for f in &program.functions {
-        if f.ext.is_some() {
-            return unsupported(&format!("foreign function `{}`", f.name), 0);
-        }
         let mut sig = module.make_signature();
         sig.params.push(AbiParam::new(ptr));
         for p in &f.params {
-            if let Some(k) = kind_of(p, 0)? {
+            if let Some(k) = kind_of(p) {
                 sig.params.push(AbiParam::new(k.ir()));
             }
         }
-        let rk = kind_of(&f.ret, 0)?;
+        let rk = kind_of(&f.ret);
         if let Some(k) = rk {
             sig.returns.push(AbiParam::new(k.ir()));
         }
@@ -295,39 +330,58 @@ fn lower(
         rets,
         texts: Vec::new(),
         globals: program.globals.iter().copied().zip(0..).collect(),
+        tasks: program.tasks,
+        starters: HashMap::new(),
+        largest_frame: 0,
     };
     let mut fb_ctx = FunctionBuilderContext::new();
+    let mut externs = Vec::new();
     for (i, sig) in sigs.iter().enumerate() {
-        let (body, params): (&[Stmt], &[Type]) = if i == 0 {
-            (&program.body, &[])
+        let (body, params): (Body, &[Type]) = if i == 0 {
+            (Body::Stmts(&program.body), &[])
         } else {
             let f = &program.functions[i - 1];
-            (&f.body, &f.params)
+            let body = match &f.ext {
+                None => Body::Stmts(&f.body),
+                Some(x) => {
+                    externs.push(runtime::Extern {
+                        library: x.lib.clone(),
+                        symbol: x.symbol.clone(),
+                    });
+                    Body::Extern(externs.len() as i64 - 1, x)
+                }
+            };
+            (body, &f.params)
         };
-        // The first time finds out which variables hold boxes; if there are
-        // any, the second frees all of them at the end.
-        let mut boxed = BTreeSet::new();
-        loop {
-            let mut ctx = Context::new();
-            ctx.func.signature = sig.clone();
-            let found = gen_function(
-                module,
-                &mut sh,
-                &mut ctx,
-                &mut fb_ctx,
-                i as u32,
-                body,
-                params,
-                &boxed,
-            )?;
-            if found == boxed {
-                module
-                    .define_function(sh.func_ids[i], &mut ctx)
-                    .map_err(backend)?;
-                break;
-            }
-            boxed = found;
-        }
+        let (id, ret) = (sh.func_ids[i], sh.rets[i]);
+        define(
+            module,
+            &mut sh,
+            &mut fb_ctx,
+            id,
+            sig,
+            i as u32,
+            ret,
+            body,
+            params,
+        )?;
+    }
+    let mut starters: Vec<(u32, FuncId)> = sh.starters.iter().map(|(f, id)| (*f, *id)).collect();
+    starters.sort_unstable();
+    for (f, id) in starters {
+        let body = Body::Starter(f, &program.functions[f as usize - 1].params);
+        let sig = starter_signature(module);
+        define(
+            module,
+            &mut sh,
+            &mut fb_ctx,
+            id,
+            &sig,
+            f,
+            Some(Kind::Int),
+            body,
+            &[],
+        )?;
     }
     let defs = runtime::Defs {
         structs: program
@@ -354,8 +408,53 @@ fn lower(
             texts: sh.texts,
             defs,
             globals: program.globals.len(),
+            largest_frame: sh.largest_frame,
+            externs,
         },
     ))
+}
+
+fn starter_signature(module: &dyn Module) -> Signature {
+    let mut sig = module.make_signature();
+    let ptr = module.target_config().pointer_type();
+    sig.params = vec![AbiParam::new(ptr), AbiParam::new(ptr)];
+    sig.returns.push(AbiParam::new(types::I64));
+    sig
+}
+
+/// Generate a function and give its code to `module`.
+#[allow(clippy::too_many_arguments)]
+fn define(
+    module: &mut dyn Module,
+    sh: &mut Shared<'_>,
+    fb_ctx: &mut FunctionBuilderContext,
+    id: FuncId,
+    sig: &Signature,
+    index: u32,
+    ret: Option<Kind>,
+    body: Body<'_>,
+    params: &[Type],
+) -> Res<()> {
+    // The first time finds out which variables hold boxes; if there are any,
+    // the second frees all of them at the end.
+    let mut boxed = BTreeSet::new();
+    loop {
+        let mut ctx = Context::new();
+        ctx.func.signature = sig.clone();
+        let found = gen_function(
+            module, sh, &mut ctx, fb_ctx, index, ret, body, params, &boxed,
+        )?;
+        if found == boxed {
+            module.define_function(id, &mut ctx).map_err(backend)?;
+            let frame = ctx
+                .compiled_code()
+                .and_then(|c| c.buffer.frame_layout())
+                .ok_or_else(|| backend("the size of a frame is not known"))?;
+            sh.largest_frame = sh.largest_frame.max(frame.frame_to_fp_offset as usize);
+            return Ok(());
+        }
+        boxed = found;
+    }
 }
 
 /// Generate one function, freeing the variables `boxed` at its end. Returns
@@ -367,12 +466,12 @@ fn gen_function(
     ctx: &mut Context,
     fb_ctx: &mut FunctionBuilderContext,
     index: u32,
-    body: &[Stmt],
+    ret: Option<Kind>,
+    body: Body<'_>,
     params: &[Type],
     boxed: &BTreeSet<u32>,
 ) -> Res<BTreeSet<u32>> {
     let ptr = module.target_config().pointer_type();
-    let ret = sh.rets[index as usize];
     let mut b = FunctionBuilder::new(&mut ctx.func, fb_ctx);
     let entry = b.create_block();
     b.append_block_params_for_function_params(entry);
@@ -408,7 +507,7 @@ fn gen_function(
         g.b.def_var(var, null);
     }
     for (slot, ty) in params.iter().enumerate() {
-        if let Some(k) = kind_of(ty, 0)? {
+        if let Some(k) = kind_of(ty) {
             let v = values
                 .next()
                 .ok_or_else(|| backend("a parameter is missing"))?;
@@ -416,7 +515,16 @@ fn gen_function(
             g.b.def_var(var, v);
         }
     }
-    g.stmts(body)?;
+    match body {
+        Body::Stmts(list) => g.stmts(list)?,
+        Body::Extern(i, x) => g.call_c(i, x)?,
+        Body::Starter(f, params) => {
+            let args = values
+                .next()
+                .ok_or_else(|| backend("a parameter is missing"))?;
+            g.start_task(f, params, args);
+        }
+    }
     // Falling off the end: fine for `Unit`, a bug-guard otherwise.
     match g.ret {
         None => {
@@ -493,6 +601,9 @@ fn declare_helpers(
         fail: import("rt_fail", &[p, i, i, i], None)?,
         fail_conv: import("rt_fail_conv", &[p, f, i, i], None)?,
         fail_assert: import("rt_fail_assert", &[p, i, i, i], None)?,
+        r#await: import("rt_await", &[p, i, i, i], Some(i))?,
+        r#yield: import("rt_yield", &[p], None)?,
+        r#extern: import("rt_extern", &[p, i, i], Some(i))?,
         fmod: import("rt_fmod", &[f, f], Some(f))?,
     })
 }
@@ -592,7 +703,7 @@ impl Gen<'_, '_> {
 
     fn pack(&mut self, v: Value, k: Kind) -> Value {
         match k {
-            Kind::Int | Kind::UInt | Kind::Char | Kind::Boxed => v,
+            Kind::Int | Kind::UInt | Kind::Char | Kind::Task | Kind::Boxed => v,
             Kind::Float32 => {
                 let bits = self.b.ins().bitcast(types::I32, MemFlagsData::new(), v);
                 self.b.ins().uextend(types::I64, bits)
@@ -604,7 +715,7 @@ impl Gen<'_, '_> {
 
     fn unpack(&mut self, bits: Value, k: Kind) -> Value {
         match k {
-            Kind::Int | Kind::UInt | Kind::Char | Kind::Boxed => bits,
+            Kind::Int | Kind::UInt | Kind::Char | Kind::Task | Kind::Boxed => bits,
             Kind::Float32 => {
                 let bits = self.b.ins().ireduce(types::I32, bits);
                 self.b.ins().bitcast(types::F32, MemFlagsData::new(), bits)
@@ -618,17 +729,7 @@ impl Gen<'_, '_> {
     fn pair(&mut self, o: Operand) -> [Value; 2] {
         let (bits, code) = match o {
             Operand::Unit => (self.iconst(0), kind::UNIT),
-            Operand::Number(v, k) => (
-                self.pack(v, k),
-                match k {
-                    Kind::Float => kind::FLOAT,
-                    Kind::Bool => kind::BOOL,
-                    Kind::UInt => kind::UINT,
-                    Kind::Float32 => kind::FLOAT32,
-                    Kind::Char => kind::CHAR,
-                    _ => kind::INT,
-                },
-            ),
+            Operand::Number(v, k) => (self.pack(v, k), code_of(Some(k))),
             Operand::Owned(v) => (v, kind::OWNED),
             Operand::Place(v) => (v, kind::BORROWED),
         };
@@ -714,7 +815,7 @@ impl Gen<'_, '_> {
 
     /// Call `rt_op`. The operands are given away.
     fn op(&mut self, what: i64, args: &[Operand], ty: &Type, line: usize) -> Res<Operand> {
-        let k = kind_of(ty, line)?;
+        let k = kind_of(ty);
         self.most_arguments = self.most_arguments.max(args.len());
         let slot = *self.arguments.get_or_insert_with(|| {
             self.b
@@ -1019,7 +1120,7 @@ impl Gen<'_, '_> {
 
     fn expr(&mut self, e: &Expr) -> Res<Operand> {
         let line = self.line(e.span);
-        let k = kind_of(&e.ty, line)?;
+        let k = kind_of(&e.ty);
         let number = match &e.kind {
             ExprKind::Unit => return Ok(Operand::Unit),
             ExprKind::Int(n) => self.iconst(*n),
@@ -1298,8 +1399,22 @@ impl Gen<'_, '_> {
                 let what = op::IO | i64::from(f.code()) << op::MEMBER_SHIFT;
                 return self.library(what, args, &e.ty, line);
             }
-            ExprKind::Spawn { .. } | ExprKind::Await(_) | ExprKind::Yield => {
-                return unsupported("async tasks", line)
+            ExprKind::Spawn { func, args } => return self.spawn(*func, args, &e.ty, line),
+            ExprKind::Await(task) => {
+                let task = self.value(task)?;
+                let [line, func] = self.at(line);
+                let call = self
+                    .b
+                    .ins()
+                    .call(self.h.r#await, &[self.ctx, task, line, func]);
+                let bits = self.b.inst_results(call)[0];
+                self.propagate_error();
+                return Ok(self.given(bits, k));
+            }
+            ExprKind::Yield => {
+                self.b.ins().call(self.h.r#yield, &[self.ctx]);
+                self.propagate_error();
+                return Ok(Operand::Unit);
             }
         };
         match k {
@@ -1411,7 +1526,7 @@ impl Gen<'_, '_> {
         if let Some(bad) = bad {
             self.unlikely_num(bad, what, &args, ty, line)?;
         }
-        match kind_of(ty, line)? {
+        match kind_of(ty) {
             Some(k) => Ok(Operand::Number(result, k)),
             None => unsupported("this operation", line),
         }
@@ -1484,6 +1599,15 @@ impl Gen<'_, '_> {
             .load(types::I64, self.mf, self.ctx, offset::MAX_DEPTH);
         let too_deep = self.b.ins().icmp(IntCC::SignedGreaterThan, next, max);
         self.guard(too_deep, code::CALL_DEPTH, line);
+        if self.sh.tasks {
+            let sp = self.b.ins().get_stack_pointer(types::I64);
+            let limit = self
+                .b
+                .ins()
+                .load(types::I64, self.mf, self.ctx, offset::STACK_LIMIT);
+            let full = self.b.ins().icmp(IntCC::UnsignedLessThan, sp, limit);
+            self.guard(full, code::STACK, line);
+        }
         self.b.ins().store(self.mf, next, self.ctx, offset::DEPTH);
         self.burn_fuel(line);
         depth
@@ -1540,6 +1664,94 @@ impl Gen<'_, '_> {
         let code = self.b.inst_results(call)[0];
         let inst = self.b.ins().call_indirect(sig, code, &vals);
         Ok(self.after_call(inst, depth, ret))
+    }
+
+    /// The body of an `extern fn`: its parameters are the arguments.
+    fn call_c(&mut self, index: i64, x: &hir::ExternSig) -> Res<()> {
+        let (i, func) = (self.iconst(index), self.iconst(i64::from(self.func)));
+        let call = self.b.ins().call(self.h.r#extern, &[self.ctx, i, func]);
+        let address = self.b.inst_results(call)[0];
+        self.propagate_error();
+        let mut sig = self.module.make_signature();
+        let mut args = Vec::new();
+        for (slot, ty) in x.params.iter().enumerate() {
+            let k = match ty {
+                CType::Float => Kind::Float,
+                _ => Kind::Int,
+            };
+            let mut v = self.read(slot as u32, k);
+            if *ty == CType::Int32 {
+                v = self.b.ins().ireduce(types::I32, v);
+            }
+            sig.params
+                .push(AbiParam::new(self.b.func.dfg.value_type(v)));
+            args.push(v);
+        }
+        match x.ret {
+            CType::Int => sig.returns.push(AbiParam::new(types::I64)),
+            CType::Int32 => sig.returns.push(AbiParam::new(types::I32)),
+            CType::Float => sig.returns.push(AbiParam::new(types::F64)),
+            CType::Unit => {}
+        }
+        let sig = self.b.import_signature(sig);
+        let call = self.b.ins().call_indirect(sig, address, &args);
+        let result = self.b.inst_results(call).first().copied();
+        let result = match (result, x.ret) {
+            (Some(v), CType::Int32) => {
+                Operand::Number(self.b.ins().sextend(types::I64, v), Kind::Int)
+            }
+            (Some(v), CType::Float) => Operand::Number(v, Kind::Float),
+            (Some(v), _) => Operand::Number(v, Kind::Int),
+            (None, _) => Operand::Unit,
+        };
+        self.return_value(result);
+        self.dead_block();
+        Ok(())
+    }
+
+    /// The body of a starter (see [`Body::Starter`]).
+    fn start_task(&mut self, func: u32, params: &[Type], args: Value) {
+        let mut vals = vec![self.ctx];
+        for k in params.iter().filter_map(kind_of) {
+            let at = (vals.len() as i32 - 1) * 8;
+            let bits = self.b.ins().load(types::I64, self.mf, args, at);
+            vals.push(self.unpack(bits, k));
+        }
+        let function = self.function(func);
+        let call = self.b.ins().call(function, &vals);
+        let result = self.b.inst_results(call).first().copied();
+        let bits = match (result, self.sh.rets[func as usize]) {
+            (Some(v), Some(k)) => self.pack(v, k),
+            _ => self.iconst(0),
+        };
+        self.return_value(Operand::Number(bits, Kind::Int));
+        self.dead_block();
+    }
+
+    /// Call of an `async fn`: a new task.
+    fn spawn(&mut self, func: u32, args: &[Expr], ty: &Type, line: usize) -> Res<Operand> {
+        let values = self.exprs(args)?;
+        let id = match self.sh.starters.get(&func) {
+            Some(id) => *id,
+            None => {
+                let sig = starter_signature(self.module);
+                let id = self
+                    .module
+                    .declare_function(&format!("brique_start_{func}"), Linkage::Local, &sig)
+                    .map_err(backend)?;
+                self.sh.starters.insert(func, id);
+                id
+            }
+        };
+        let starter = self.module.declare_func_in_func(id, self.b.func);
+        let code = self.b.ins().func_addr(types::I64, starter);
+        let returns = self.iconst(code_of(self.sh.rets[func as usize]));
+        let mut all = vec![
+            Operand::Number(code, Kind::Int),
+            Operand::Number(returns, Kind::Int),
+        ];
+        all.extend(values);
+        self.op(op::SPAWN, &all, ty, line)
     }
 
     fn after_call(
@@ -1679,7 +1891,7 @@ impl Gen<'_, '_> {
                 self.b.ins().icmp(cc, a, b)
             }
         };
-        match kind_of(ty, line)? {
+        match kind_of(ty) {
             Some(k) => Ok(Operand::Number(v, k)),
             None => unsupported("this operation", line),
         }

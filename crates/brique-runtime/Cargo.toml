@@ -4,7 +4,8 @@ description = "What compiled BRIQUE programs call while they run, for the JIT an
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version.workspace = true
+# As `brique-native`, the only crate that uses it.
+rust-version = "1.97"
 
 # `build.rs` compiles this crate a second time, with the two it depends on, into
 # the archive that executables are linked with. They must depend on nothing else.

@@ -246,6 +246,12 @@ impl Loader {
 }
 
 impl Function {
+    /// Its address, valid while the `Loader` that bound it lives: for code
+    /// that makes the call itself, with the declared signature.
+    pub fn address(&self) -> usize {
+        self.ptr as usize
+    }
+
     /// Calls the function. `args` must match the declared parameters in count
     /// and kind (`Int`/`Int32` as `Arg::I`, `Float` as `Arg::F`).
     pub fn call(&self, args: &[Arg]) -> Result<Ret, String> {

@@ -5,15 +5,18 @@ and runs it at once. `brique build` makes an executable.
 
 ## What is supported
 
-The whole language **except `async` tasks and `extern fn`**. A program that uses
-them is refused before anything runs, with exit code 6; the VM runs it.
+The whole language, with one restriction: `async` tasks need an x86-64 or
+AArch64 processor, or Windows.
 
 Output and run-time errors (message, function, line) are those of the VM, which
 stays the reference; the tests compare both. Differences:
 
 * the step limit of `run --native` counts loop iterations and calls, not
   instructions, and an executable has no step limit;
-* at most 10,000 calls can be nested.
+* at most 10,000 calls can be nested;
+* a task has a stack of 64 MB, and stops with `call stack too deep` when it is
+  full. That takes thousands of nested calls of functions with hundreds of
+  variables. A task that started and waits uses about 12 KB.
 
 Numbers are computed in registers, so code that works on them is tens of times
 faster than on the VM. Lists, strings and structs are the same values as the
@@ -34,7 +37,9 @@ Cranelift writes an object file, which is linked with a small runtime that
 
 * Linking needs a C compiler: `cc`, or the one named by the variable `CC`.
 * An executable has the exit codes of `brique run`.
-* It cannot read or write files unless it was built with `--allow-fs`.
+* It cannot read or write files unless it was built with `--allow-fs`, nor call
+  C functions without `--allow-ffi`. Libraries are looked for when the first
+  function of theirs is called.
 * `--target` accepts only the system `brique` itself was built for: there is no
   cross-compilation. There is no debug information either.
 * Tested on Linux and macOS. Windows is refused.

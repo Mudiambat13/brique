@@ -667,7 +667,7 @@ fn no_file_and_no_manifest_is_a_usage_error() {
 
 #[cfg(feature = "native")]
 #[test]
-fn native_flag_matches_the_vm_and_refuses_unsupported_programs() {
+fn native_flag_matches_the_vm() {
     let dir = std::env::temp_dir().join(format!("brique-native-cli-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let ok = dir.join("ok.bq");
@@ -700,17 +700,20 @@ fn native_flag_matches_the_vm_and_refuses_unsupported_programs() {
     assert_eq!(stdout(&nat), "1\n");
     assert_eq!(stderr(&nat), stderr(&vm));
 
-    // Outside the subset: exit code 6, nothing printed.
-    let lists = dir.join("lists.bq");
-    fs::write(&lists, "print(1);\nasync fn f() { }\nawait f();\n").unwrap();
+    // Tasks run natively too.
+    let tasks = dir.join("tasks.bq");
+    fs::write(
+        &tasks,
+        "async fn f() { print(2); }\nprint(1);\nawait f();\n",
+    )
+    .unwrap();
     let nat = brique()
         .args(["run", "--native"])
-        .arg(&lists)
+        .arg(&tasks)
         .output()
         .unwrap();
-    assert_eq!(nat.status.code(), Some(6));
-    assert_eq!(stdout(&nat), "");
-    assert!(stderr(&nat).contains("not supported by the native backend"));
+    assert_eq!(nat.status.code(), Some(0));
+    assert_eq!(stdout(&nat), "1\n2\n");
 
     // Bytecode cannot be run natively.
     let nat = brique()
@@ -1051,6 +1054,17 @@ fn extern_functions_need_allow_ffi() {
         .unwrap();
     assert_eq!(ok.status.code(), Some(0), "{}", stderr(&ok));
     assert_eq!(stdout(&ok), expected);
+
+    #[cfg(feature = "native")]
+    {
+        let native = brique()
+            .args(["run", "--native", "--allow-ffi"])
+            .arg(&p)
+            .output()
+            .unwrap();
+        assert_eq!(native.status.code(), Some(0), "{}", stderr(&native));
+        assert_eq!(stdout(&native), expected);
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1170,11 +1184,7 @@ fn build_makes_an_executable_that_runs_alone() {
     assert!(!dir.join("build").exists());
     assert_eq!(go(&["clean"]), (0, "nothing to delete\n".into()));
 
-    // errors: refused program, compile error, no linker, bad names
-    fs::write(dir.join("list.bq"), "async fn f() { }\nawait f();\n").unwrap();
-    let (code, text) = go(&["build", "list.bq"]);
-    assert!(code == 6 && text.contains("async tasks"), "{text}");
-    assert!(!dir.join("list").exists());
+    // errors: compile error, no linker, bad names
     fs::write(dir.join("bad.bq"), "print(x);\n").unwrap();
     assert_eq!(go(&["build", "bad.bq"]).0, 1);
     fs::write(dir.join("ok.bq"), "print(1);\n").unwrap();

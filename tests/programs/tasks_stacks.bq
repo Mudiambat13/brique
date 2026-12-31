@@ -1,0 +1,52 @@
+// Tasks that hold values, call deeply, and wait inside ordinary functions.
+async fn d(n: Int) -> Int { if n == 0 { return 0; } return 1 + await d(n - 1); }
+print(await d(500));
+fn rec(n: Int) -> Int { if n == 0 { return 0; } return 1 + rec(n - 1); }
+async fn r() -> Int { return rec(9000); }
+print(await r());
+async fn cats(a: String, b: List<String>, c: Float32, d: Bool, e: Char, f: Int8) -> (String, List<String>, Float32, Bool, Char, Int8) {
+    yield_now(); return (a + "!", b, c, d, e, f); }
+let t = cats("x", ["y", "z"], 1.5, true, 'q', -3);
+print(t); print(await t); print(await t);
+async fn u(s: String) { print(s); }
+await u("unit"); u("nobody waits");
+let un = u("nor here");
+
+// many tasks alive at once, finished in the order they started
+async fn wait(n: Int, log: String) -> String {
+    for i in 0..n % 3 {
+        yield_now();
+    }
+    return "{log}{n}";
+}
+fn collect(ts: List<Task<String>>) -> List<String> {
+    var out: List<String> = [];
+    for t in ts {
+        push(out, await t);
+    }
+    return out;
+}
+var running: List<Task<String>> = [];
+for i in 0..300 {
+    push(running, wait(i, "t"));
+}
+let all = collect(running);
+print(len(all));
+print(slice(all, 0, 5));
+
+// global variables change while a task waits
+var names = ["first"];
+async fn rename() {
+    names = ["second"];
+}
+print(names[0] + await wait(1, "-"));
+rename();
+print(names[0] + await wait(2, "-") + names[0]);
+
+// `?` in a task
+async fn number(s: String) -> Result<Int, String> {
+    yield_now();
+    return Ok(parse_int(s)? * 2);
+}
+print(await number("21"));
+print(await number("x"));

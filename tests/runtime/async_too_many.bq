@@ -1,0 +1,3 @@
+// runtime-error: too many tasks
+async fn w(n: Int) -> Int { return n; }
+for i in 0..200000 { w(i); }

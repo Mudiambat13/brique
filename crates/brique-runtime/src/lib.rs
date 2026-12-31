@@ -22,12 +22,19 @@
 //! variable nothing changes meanwhile), and never uses a box it gave away.
 #![allow(unsafe_code)]
 
+#[cfg(brique_standalone)]
+mod dl;
+mod fiber;
+mod tasks;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::rc::Rc;
 
 use brique_types::{IoFn, ListFn, MathFn, NumFn, StrFn};
 use brique_values::library::{self, Fault};
+pub use tasks::{rt_await, rt_yield};
+
 pub use brique_values::{Bounds, Defs, EnumDef, RuntimeError, RuntimeErrorKind, StructDef};
 use brique_values::{ClosureVal, EnumVal, Key, Stack, StructVal, Value};
 
@@ -44,6 +51,7 @@ pub mod code {
     pub const CALL_DEPTH: i64 = 9;
     pub const STEPS: i64 = 10;
     pub const NO_RETURN: i64 = 11;
+    pub const STACK: i64 = 12;
 }
 
 /// What the 64 bits of a value of any type are.
@@ -59,6 +67,8 @@ pub mod kind {
     pub const UINT: i64 = 6;
     pub const FLOAT32: i64 = 7;
     pub const CHAR: i64 = 8;
+    /// The handle of a task.
+    pub const TASK: i64 = 9;
 }
 
 /// Operations of [`rt_op`]: a family, and in the bits above it which member.
@@ -84,6 +94,9 @@ pub mod op {
     pub const NUM: i64 = 17;
     /// The member is the function; the first argument is its address.
     pub const CLOSURE: i64 = 18;
+    /// The first arguments are the address of the code and the kind of what it
+    /// returns.
+    pub const SPAWN: i64 = 19;
 
     pub const MEMBER_SHIFT: u32 = 8;
     pub const VARIANT_SHIFT: u32 = 40;
@@ -104,12 +117,26 @@ pub struct Ctx<'a> {
     globals: *mut u64,
     /// The string literals, as places to borrow.
     literals: *const *const Value,
+    /// Compiled code makes no call with a stack pointer below this address; 0
+    /// for the stack of the thread, which has a limit of its own.
+    stack_limit: usize,
     max_steps: u64,
     bounds: Bounds,
     texts: Vec<String>,
     func_names: Vec<String>,
     defs: Defs,
     out: &'a mut (dyn Write + Send),
+    tasks: tasks::Tasks,
+    /// The limits `max_depth` comes from: for one task, and for all together.
+    call_limit: i64,
+    total_calls: i64,
+    max_tasks: usize,
+    largest_frame: usize,
+    allow_ffi: bool,
+    externs: Vec<Extern>,
+    /// Address of each C function already used.
+    addresses: Vec<Option<usize>>,
+    find: &'a mut Find,
     failure: Option<RuntimeError>,
 }
 
@@ -121,6 +148,7 @@ pub mod offset {
     pub const MAX_DEPTH: i32 = 24;
     pub const GLOBALS: i32 = 32;
     pub const LITERALS: i32 = 40;
+    pub const STACK_LIMIT: i32 = 48;
 }
 
 /// The part of a compiled program that is not code.
@@ -131,12 +159,30 @@ pub struct Program {
     pub texts: Vec<String>,
     pub defs: Defs,
     pub globals: usize,
+    /// Bytes of stack that the largest function uses.
+    pub largest_frame: usize,
+    pub externs: Vec<Extern>,
 }
+
+/// A C function: the library, or the whole process, and its name there.
+#[derive(Debug, Clone)]
+pub struct Extern {
+    pub library: Option<String>,
+    pub symbol: String,
+}
+
+/// Finds the address of a C function, or says why it cannot.
+pub type Find = dyn FnMut(&Extern) -> Result<usize, String> + Send;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub max_steps: u64,
     pub max_depth: usize,
+    /// Calls active in all the tasks together.
+    pub max_total_calls: usize,
+    pub max_tasks: usize,
+    /// Whether C functions may be called.
+    pub allow_ffi: bool,
     pub bounds: Bounds,
 }
 
@@ -156,12 +202,13 @@ pub unsafe fn start(
     entry: Entry,
     program: Program,
     limits: Limits,
+    find: &mut Find,
     out: &mut (dyn Write + Send),
 ) -> std::io::Result<Result<(), RuntimeError>> {
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new()
             .stack_size(STACK_SIZE)
-            .spawn_scoped(scope, move || run(entry, program, limits, out))?;
+            .spawn_scoped(scope, move || run(entry, program, limits, find, out))?;
         thread
             .join()
             .map_err(|_| std::io::Error::other("the runtime failed"))
@@ -172,6 +219,7 @@ fn run(
     entry: Entry,
     program: Program,
     limits: Limits,
+    find: &mut Find,
     out: &mut (dyn Write + Send),
 ) -> Result<(), RuntimeError> {
     let literals: Vec<Value> = program
@@ -181,19 +229,30 @@ fn run(
         .collect();
     let places: Vec<*const Value> = literals.iter().map(std::ptr::from_ref).collect();
     let mut globals = vec![0u64; program.globals * 2];
+    let call_limit = i64::try_from(limits.max_depth).unwrap_or(i64::MAX);
     let mut ctx = Ctx {
         fuel: i64::try_from(limits.max_steps).unwrap_or(i64::MAX),
         depth: 1,
         error: 0,
-        max_depth: i64::try_from(limits.max_depth).unwrap_or(i64::MAX),
+        max_depth: call_limit,
         globals: globals.as_mut_ptr(),
         literals: places.as_ptr(),
+        stack_limit: 0,
         max_steps: limits.max_steps,
         bounds: limits.bounds,
         texts: program.texts,
         func_names: program.func_names,
         defs: program.defs,
         out,
+        tasks: tasks::Tasks::new(),
+        call_limit,
+        total_calls: i64::try_from(limits.max_total_calls).unwrap_or(i64::MAX),
+        max_tasks: limits.max_tasks,
+        largest_frame: program.largest_frame,
+        allow_ffi: limits.allow_ffi,
+        addresses: vec![None; program.externs.len()],
+        externs: program.externs,
+        find,
         failure: None,
     };
     // SAFETY: `start`'s caller vouches for `entry`; the context and what it
@@ -251,6 +310,7 @@ unsafe fn take(bits: u64, k: i64) -> Value {
         kind::UINT => Value::UInt(bits),
         kind::FLOAT32 => Value::Float32(f32::from_bits(bits as u32)),
         // compiled code only makes characters from characters
+        kind::TASK => Value::Task(bits as usize),
         kind::CHAR => Value::Char(char::from_u32(bits as u32).unwrap_or_default()),
         // SAFETY: the caller gave this box away.
         kind::OWNED => *unsafe { Box::from_raw(bits as *mut Value) },
@@ -269,6 +329,7 @@ fn give(v: Value) -> u64 {
         Value::UInt(n) => n,
         Value::Float32(x) => u64::from(x.to_bits()),
         Value::Char(c) => u64::from(u32::from(c)),
+        Value::Task(id) => id as u64,
         Value::Unit => 0,
         v => boxed(v) as u64,
     }
@@ -283,6 +344,7 @@ fn read(v: &Value) -> u64 {
         Value::UInt(n) => *n,
         Value::Float32(x) => u64::from(x.to_bits()),
         Value::Char(c) => u64::from(u32::from(*c)),
+        Value::Task(id) => *id as u64,
         Value::Unit => 0,
         v => std::ptr::from_ref(v) as u64,
     }
@@ -587,6 +649,7 @@ fn operation(ctx: &mut Ctx<'_>, what: i64, mut stack: Vec<Value>) -> Result<Valu
                 captures,
             })))
         }
+        op::SPAWN => ctx.spawn(stack),
         op::STRUCT => Ok(Value::Struct(Rc::new(StructVal {
             def: member as u32,
             fields: stack,
@@ -632,6 +695,17 @@ pub unsafe extern "C" fn rt_fail(ctx: *mut Ctx<'static>, code: i64, line: i64, f
             RuntimeErrorKind::DivisionByZero,
             "remainder by zero".to_string(),
         ),
+        code::CALL_DEPTH if ctx.max_depth < ctx.call_limit => (
+            RuntimeErrorKind::CallDepthExceeded,
+            format!(
+                "too many call frames across tasks (limit is {})",
+                ctx.total_calls
+            ),
+        ),
+        code::STACK => (
+            RuntimeErrorKind::CallDepthExceeded,
+            "call stack too deep: the task has used all the memory of its stack".to_string(),
+        ),
         code::CALL_DEPTH => (
             RuntimeErrorKind::CallDepthExceeded,
             format!(
@@ -656,6 +730,30 @@ fn overflow(what: &str) -> (RuntimeErrorKind, String) {
         RuntimeErrorKind::IntegerOverflow,
         format!("integer overflow in {what}"),
     )
+}
+
+/// The address of the C function `index`.
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_extern(ctx: *mut Ctx<'static>, index: i64, func: i64) -> u64 {
+    let ctx = unsafe { &mut *ctx };
+    let index = index as usize;
+    if let Some(Some(address)) = ctx.addresses.get(index) {
+        return *address as u64;
+    }
+    let r = if ctx.allow_ffi {
+        (ctx.find)(&ctx.externs[index])
+    } else {
+        Err(format!(
+            "call to foreign function `{}` refused: foreign calls are disabled (run with --allow-ffi)",
+            ctx.externs[index].symbol
+        ))
+    };
+    if let Ok(address) = r {
+        ctx.addresses[index] = Some(address);
+    }
+    ctx.check(r.map_err(|e| (RuntimeErrorKind::Ffi, e)), 0, 0, func) as u64
 }
 
 /// # Safety
@@ -694,10 +792,10 @@ pub mod archive {
     pub const TARGET: &str = env!("BRIQUE_RUNTIME_TARGET");
 }
 
-/// `program`, and whether it may use files, as the bytes an executable carries:
+/// `program`, and whether it may use files and call C, as the bytes an executable carries:
 /// numbers are little-endian `u64`, a text is its length and its bytes, a list
 /// is its length and its items.
-pub fn encode(program: &Program, allow_fs: bool) -> Vec<u8> {
+pub fn encode(program: &Program, allow_fs: bool, allow_ffi: bool) -> Vec<u8> {
     fn number(out: &mut Vec<u8>, n: usize) {
         out.extend((n as u64).to_le_bytes());
     }
@@ -713,6 +811,8 @@ pub fn encode(program: &Program, allow_fs: bool) -> Vec<u8> {
     }
     let mut out = Vec::new();
     number(&mut out, usize::from(allow_fs));
+    number(&mut out, usize::from(allow_ffi));
+    number(&mut out, program.largest_frame);
     number(&mut out, program.globals);
     texts(&mut out, &program.func_names);
     texts(&mut out, &program.texts);
@@ -726,11 +826,16 @@ pub fn encode(program: &Program, allow_fs: bool) -> Vec<u8> {
         text(&mut out, &d.name);
         texts(&mut out, &d.variants);
     }
+    number(&mut out, program.externs.len());
+    for x in &program.externs {
+        texts(&mut out, x.library.as_slice());
+        text(&mut out, &x.symbol);
+    }
     out
 }
 
 /// The inverse of [`encode`]; `None` if the data is damaged.
-pub fn decode(mut data: &[u8]) -> Option<(Program, bool)> {
+pub fn decode(mut data: &[u8]) -> Option<(Program, bool, bool)> {
     fn number(data: &mut &[u8]) -> Option<usize> {
         let (n, rest) = data.split_first_chunk::<8>()?;
         *data = rest;
@@ -747,7 +852,9 @@ pub fn decode(mut data: &[u8]) -> Option<(Program, bool)> {
     }
     let d = &mut data;
     let allow_fs = number(d)? != 0;
+    let allow_ffi = number(d)? != 0;
     let program = Program {
+        largest_frame: number(d)?,
         globals: number(d)?,
         func_names: list(d, text)?,
         texts: list(d, text)?,
@@ -765,8 +872,14 @@ pub fn decode(mut data: &[u8]) -> Option<(Program, bool)> {
                 })
             })?,
         },
+        externs: list(d, |d| {
+            Some(Extern {
+                library: list(d, text)?.pop(),
+                symbol: text(d)?,
+            })
+        })?,
     };
-    Some((program, allow_fs))
+    Some((program, allow_fs, allow_ffi))
 }
 
 /// The start of an executable made by `brique build`.
@@ -792,13 +905,16 @@ mod standalone {
         let data = unsafe {
             std::slice::from_raw_parts(&raw const brique_program, brique_program_length as usize)
         };
-        let Some((program, allow_fs)) = decode(data) else {
+        let Some((program, allow_fs, allow_ffi)) = decode(data) else {
             return IO_ERROR;
         };
         let limits = Limits {
             // an executable has no instruction limit: 2^63 is out of reach
             max_steps: u64::MAX,
             max_depth: 10_000,
+            max_total_calls: 1_000_000,
+            max_tasks: 100_000,
+            allow_ffi,
             bounds: Bounds {
                 max_string_len: 16 * 1024 * 1024,
                 max_collection_len: 10_000_000,
@@ -806,8 +922,9 @@ mod standalone {
             },
         };
         let mut out = std::io::BufWriter::new(std::io::stdout());
+        let mut find = |x: &Extern| dl::find(x.library.as_deref(), &x.symbol);
         // SAFETY: `brique build` put this entry function and `data` together.
-        let result = unsafe { start(brique_entry, program, limits, &mut out) };
+        let result = unsafe { start(brique_entry, program, limits, &mut find, &mut out) };
         let flushed = out.flush();
         let (code, message) = match (result, flushed) {
             (Ok(Err(e)), _) => (RUNTIME_ERROR, e.to_string()),
@@ -841,6 +958,10 @@ mod tests {
                 std::mem::offset_of!(Ctx<'static>, literals),
                 offset::LITERALS,
             ),
+            (
+                std::mem::offset_of!(Ctx<'static>, stack_limit),
+                offset::STACK_LIMIT,
+            ),
         ] {
             assert_eq!(real, used as usize);
         }
@@ -864,10 +985,21 @@ mod tests {
                 }],
             },
             globals: 3,
+            largest_frame: 48,
+            externs: vec![
+                Extern {
+                    library: None,
+                    symbol: "labs".into(),
+                },
+                Extern {
+                    library: Some("libm.so.6".into()),
+                    symbol: "hypot".into(),
+                },
+            ],
         };
-        let data = encode(&p, true);
-        let (q, allow_fs) = decode(&data).unwrap();
-        assert!(allow_fs);
+        let data = encode(&p, true, false);
+        let (q, allow_fs, allow_ffi) = decode(&data).unwrap();
+        assert!(allow_fs && !allow_ffi);
         assert_eq!(format!("{p:?}"), format!("{q:?}"));
         for n in 0..data.len() {
             assert!(decode(&data[..n]).is_none(), "{n}");

@@ -52,7 +52,7 @@ COMMANDS:
                                    --allow-fs      let the program read and write files (off by
                                                    default)
                                    --native        run as machine code (JIT, Cranelift) instead of
-                                                   the VM; without async tasks and `extern fn`
+                                                   the VM
     check [file.bq]                Parse and type-check without running
     fmt [--check] [files or dirs]  Format .bq files in place (default: the project's source
                                    directory). --check only reports files that would change
@@ -69,11 +69,10 @@ COMMANDS:
     init [--lib] [dir]             Create brique.toml and src/main.bq (--lib: src/lib.bq)
     add, remove, install, update   Manage the dependencies: the same as `stone add`, etc.
                                    (see `stone help`)
-    build [file.bq] [-o <out>] [--release] [--allow-fs] [--target T]
-                                   Make an executable; it needs `cc` to link, and refuses the
-                                   same programs as `run --native`. A project's goes to
-                                   build/NAME. --release optimizes it; --allow-fs lets it read
-                                   and write files
+    build [file.bq] [-o <out>] [--release] [--allow-fs] [--allow-ffi] [--target T]
+                                   Make an executable; it needs `cc` to link. A project's goes
+                                   to build/NAME. --release optimizes it; --allow-fs lets it
+                                   read and write files, --allow-ffi call C
     clean                          Delete what `build` made for ./brique.toml
     compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
                                    Without a file, `run`, `check`, `build` and `compile` use the
@@ -393,16 +392,25 @@ fn project_output(m: &manifest::Manifest) -> PathBuf {
     Path::new(BUILD_DIR).join(format!("{}{}", m.name, std::env::consts::EXE_SUFFIX))
 }
 
+#[derive(Default, Clone, Copy)]
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
+struct BuildOptions {
+    release: bool,
+    allow_fs: bool,
+    allow_ffi: bool,
+}
+
 /// `brique build`: an executable from a program.
 fn cmd_build(args: &[String]) -> u8 {
     let (mut input, mut output) = (None::<&str>, None::<PathBuf>);
-    let (mut release, mut allow_fs) = (false, false);
+    let mut options = BuildOptions::default();
     let mut target = None::<&str>;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--release" => release = true,
-            "--allow-fs" => allow_fs = true,
+            "--release" => options.release = true,
+            "--allow-fs" => options.allow_fs = true,
+            "--allow-ffi" => options.allow_ffi = true,
             "-o" | "--output" => match it.next() {
                 Some(p) => output = Some(PathBuf::from(p)),
                 None => return usage_error("`-o` needs a file name"),
@@ -440,28 +448,16 @@ fn cmd_build(args: &[String]) -> u8 {
             Err(m) => return usage_error(&m),
         },
     };
-    build(
-        &input,
-        &output.unwrap_or(default),
-        release,
-        allow_fs,
-        target,
-    )
+    build(&input, &output.unwrap_or(default), options, target)
 }
 
 #[cfg(not(feature = "native"))]
-fn build(
-    _input: &Path,
-    _output: &Path,
-    _release: bool,
-    _allow_fs: bool,
-    _target: Option<&str>,
-) -> u8 {
+fn build(_input: &Path, _output: &Path, _options: BuildOptions, _target: Option<&str>) -> u8 {
     usage_error("this build of brique has no native backend (built without the `native` feature)")
 }
 
 #[cfg(feature = "native")]
-fn build(input: &Path, output: &Path, release: bool, allow_fs: bool, target: Option<&str>) -> u8 {
+fn build(input: &Path, output: &Path, options: BuildOptions, target: Option<&str>) -> u8 {
     if let Some(t) = target.filter(|t| *t != brique_native::TARGET) {
         errln!(
             "error: cannot build for `{t}`: this brique only makes executables for `{}`",
@@ -496,7 +492,11 @@ fn build(input: &Path, output: &Path, release: bool, allow_fs: bool, target: Opt
             return EXIT_IO;
         }
     }
-    let options = brique_native::Options { release, allow_fs };
+    let options = brique_native::Options {
+        release: options.release,
+        allow_fs: options.allow_fs,
+        allow_ffi: options.allow_ffi,
+    };
     match brique_native::build(&hir, &file, output, options) {
         Ok(()) => {
             outln!("built {}", output.display());

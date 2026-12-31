@@ -19,6 +19,8 @@ pub struct Program {
     /// Slots of `main` whose variables functions use, in ascending order.
     /// Backends must give them storage that every function can reach.
     pub globals: Vec<u32>,
+    /// Whether the program has an `async fn`.
+    pub tasks: bool,
     /// User functions in declaration order. `Call { func }` indexes the
     /// bytecode function table, where `main` is 0, so function `i` of this
     /// vector has index `i + 1`.

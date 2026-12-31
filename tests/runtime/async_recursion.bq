@@ -1,0 +1,4 @@
+// runtime-error: call stack too deep (limit is 10000 nested calls)
+async fn f(n: Int) -> Int { return g(n); }
+fn g(n: Int) -> Int { return g(n + 1); }
+print("a"); print(await f(1));

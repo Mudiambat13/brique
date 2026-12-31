@@ -1,8 +1,8 @@
 //! Native backend: compiles the typed HIR to machine code with Cranelift, and
 //! either runs it in-process (JIT, [`run`]) or makes an executable ([`build`]).
 //!
-//! It supports the whole language except `async` tasks and `extern fn`; those
-//! are refused with [`NativeError::Unsupported`] *before* any code runs. Values
+//! It supports the whole language. Each `async` task runs on a stack of its own
+//! (see `brique-runtime`), in the order of the VM. Values
 //! other than numbers, and the built-in functions, are those of the VM (crate
 //! `brique-values`), reached through `brique-runtime`.
 //!
@@ -28,7 +28,7 @@ pub const MAX_NATIVE_DEPTH: usize = 10_000;
 
 #[derive(Debug)]
 pub enum NativeError {
-    /// The program uses a feature this backend does not implement yet.
+    /// The program cannot be compiled, or not on this system.
     Unsupported(String),
     /// Cranelift or the JIT failed (a bug or an unsupported host).
     Backend(String),
@@ -57,6 +57,8 @@ pub struct Options {
     pub release: bool,
     /// Let the program read and write files.
     pub allow_fs: bool,
+    /// Let the program call C.
+    pub allow_ffi: bool,
 }
 
 /// Compile `program` to an executable that needs neither BRIQUE nor its
@@ -74,7 +76,7 @@ pub fn build(
             "making executables on this system".into(),
         ));
     }
-    let object = codegen::object(program, file, options.release, options.allow_fs)?;
+    let object = codegen::object(program, file, options)?;
     link::executable(&object, output, options.release)
 }
 
@@ -89,6 +91,9 @@ pub fn run(
     let limits = brique_runtime::Limits {
         max_steps: limits.max_steps,
         max_depth: limits.max_call_depth.min(MAX_NATIVE_DEPTH),
+        max_total_calls: limits.max_total_frames,
+        max_tasks: limits.max_tasks,
+        allow_ffi: limits.allow_ffi,
         bounds: brique_runtime::Bounds {
             max_string_len: limits.max_string_len,
             max_collection_len: limits.max_collection_len,

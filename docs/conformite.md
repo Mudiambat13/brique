@@ -40,7 +40,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 |---|---|---|
 | Rust, Cargo, monorepo, `.bq`, `.bbc`, CLI `brique` | ✅ | |
 | Typage statique avec inférence, VM, UTF-8 | ✅ | |
-| Cranelift | 🟡 | JIT et exécutables ; ni `async` ni `extern fn` |
+| Cranelift | 🟡 | JIT et exécutables ; pas de compilation croisée ni d'exécutables sous Windows |
 | BRIQUE IR | ❌ | HIR typé → bytecode directement ; l'optimiseur travaille sur le bytecode |
 | Crates demandées | 🟡 | manquent `ir`, `codegen` (remplacé par `native`), `stdlib` (dans `values`), `project` et `package` (dans `stone`), `test` ; en plus : `native`, `values`, `ffi`, `doc`, `lsp` |
 | Dossiers `compiler/`, `stdlib/`, `benchmarks/`, `tools/` | ❌ | |
@@ -48,7 +48,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | `LICENSE-APACHE` | ❌ | licence MIT seule, à votre demande |
 | Dépendances entre crates (AST sans VM, lexer sans driver) | ✅ | |
 | Un seul vérificateur de types pour les deux backends | ✅ | |
-| Mêmes résultats VM et natif | ✅ | tests différentiels sur le sous-ensemble scalaire |
+| Mêmes résultats VM et natif | ✅ | tests différentiels sur tout le langage |
 
 ## Section 6 : langage
 
@@ -96,7 +96,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 
 | Exigence | État | Remarque |
 |---|---|---|
-| Cranelift, appels de fonctions, fonctions du runtime | 🟡 | tout le langage sauf `async` et `extern fn` |
+| Cranelift, appels de fonctions, fonctions du runtime | ✅ | tout le langage |
 | Fichiers objets, édition de liens, exécutables | ✅ | testés en les lançant, sous Linux et macOS ; il faut `cc` ; Windows refusé |
 | `brique build`, `--release` | ✅ | `--allow-fs` donne accès aux fichiers |
 | `--target` | 🟡 | seulement le système où tourne `brique` |
@@ -174,7 +174,7 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 | 0.1.0 à 0.4.0 | ✅ | les tags v0.1.0 à v0.3.0 |
 | 0.5.0 Modules | ✅ | |
 | 0.6.0 IR typée | 🟡 | BRIQUE IR, analyse du code mort |
-| 0.7.0 Natif | 🟡 | autres cibles, `async`, `extern fn` |
+| 0.7.0 Natif | 🟡 | autres cibles |
 | 0.8.0 Outils | 🟡 | LSP complet |
 | 0.9.0 Runtime | 🟡 | réseau, parallélisme |
 | 1.0.0 Stable | ❌ | spécification figée, binaires, politique de compatibilité |
@@ -184,4 +184,4 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. `async` et `extern fn` dans le backend natif.
+1. Serveur de langage : complétion, définitions, types au survol.

@@ -30,8 +30,9 @@ recompiled.
   and not on Windows. `brique clean` deletes the project's executable.
 - The native backend (`run --native` and `build`) supports lists, tuples,
   structs, enums, `match`, traits, `Result`, `Option`, maps, sets, global
-  variables and the standard library. Only `async` tasks and `extern fn` are
-  still refused. Strings are freed when they are no longer used.
+  variables, closures, `async` tasks, `extern fn` and the standard library: it
+  now accepts the whole language. `build --allow-ffi` lets an executable call
+  C. Strings are freed when they are no longer used.
 - Stone, the package manager: `[dependencies]` in `brique.toml` accepts local
   directories (`path`) and git repositories (`git`, with `tag`, `branch` or
   `rev`), each with an optional version constraint. `brique.lock` records the
