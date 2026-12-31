@@ -1,19 +1,15 @@
 //! Native backend: compiles the typed HIR to machine code with Cranelift, and
 //! either runs it in-process (JIT, [`run`]) or makes an executable ([`build`]).
 //!
-//! This slice supports `Int`, `Float`, `Bool`, `String` (literals, `+`, `==`,
-//! `!=`, `print`), `Unit`, locals, `if`, `while`, `loop`, `break`, `continue`,
-//! functions and recursion. Anything else (lists, tuples, structs, enums,
-//! maps, sets) is refused with [`NativeError::Unsupported`]
-//! *before* any code runs; use the VM for those programs.
+//! It supports the whole language except `async` tasks and `extern fn`; those
+//! are refused with [`NativeError::Unsupported`] *before* any code runs. Values
+//! other than numbers, and the built-in functions, are those of the VM (crate
+//! `brique-values`), reached through `brique-runtime`.
 //!
-//! Run-time errors (overflow, division by zero, bad `to_int`, call depth) carry
-//! the same message, function and line as the VM's. Two documented
-//! differences: the step limit counts loop iterations and calls (not
+//! Run-time errors carry the same message, function and line as the VM's. Two
+//! documented differences: the step limit counts loop iterations and calls (not
 //! instructions), and the call-depth limit is capped at [`MAX_NATIVE_DEPTH`]
-//! because native frames use the real stack. Strings live in an arena that is
-//! only freed when the run ends, so a run may create at most 256 MiB of string
-//! data in total (the VM frees strings as they die).
+//! because native frames use the real stack.
 
 mod codegen;
 mod ffi;
@@ -24,9 +20,8 @@ use std::io::Write;
 use std::path::Path;
 
 use brique_diagnostics::SourceFile;
-use brique_runtime::{Ctx, Failure, FailureKind};
 use brique_semantics::hir;
-use brique_vm::{Limits, RuntimeError, RuntimeErrorKind};
+use brique_vm::{Limits, RuntimeError};
 
 /// Largest call depth the native backend will honour.
 pub const MAX_NATIVE_DEPTH: usize = 10_000;
@@ -56,43 +51,31 @@ impl std::error::Error for NativeError {}
 /// The system `build` makes executables for.
 pub const TARGET: &str = brique_runtime::archive::TARGET;
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Options {
+    /// Optimize, and leave out the names of functions.
+    pub release: bool,
+    /// Let the program read and write files.
+    pub allow_fs: bool,
+}
+
 /// Compile `program` to an executable that needs neither BRIQUE nor its
-/// sources. `release` optimizes, and removes the names of functions.
+/// sources.
 ///
 /// It behaves like [`run`], without an instruction limit.
 pub fn build(
     program: &hir::Program,
     file: &SourceFile,
     output: &Path,
-    release: bool,
+    options: Options,
 ) -> Result<(), NativeError> {
     if !cfg!(unix) {
         return Err(NativeError::Unsupported(
             "making executables on this system".into(),
         ));
     }
-    let object = codegen::object(program, file, release)?;
-    link::executable(&object, output, release)
-}
-
-fn as_vm_error(e: Failure) -> RuntimeError {
-    let kind = match e.kind {
-        FailureKind::IntegerOverflow => RuntimeErrorKind::IntegerOverflow,
-        FailureKind::DivisionByZero => RuntimeErrorKind::DivisionByZero,
-        FailureKind::StepLimitExceeded => RuntimeErrorKind::StepLimitExceeded,
-        FailureKind::StringTooLong => RuntimeErrorKind::StringTooLong,
-        FailureKind::CallDepthExceeded => RuntimeErrorKind::CallDepthExceeded,
-        FailureKind::InvalidConversion => RuntimeErrorKind::InvalidConversion,
-        FailureKind::Trap => RuntimeErrorKind::Trap,
-        FailureKind::AssertionFailed => RuntimeErrorKind::AssertionFailed,
-        FailureKind::Io => RuntimeErrorKind::Io,
-    };
-    RuntimeError {
-        kind,
-        message: e.message,
-        function: e.function,
-        line: e.line,
-    }
+    let object = codegen::object(program, file, options.release, options.allow_fs)?;
+    link::executable(&object, output, options.release)
 }
 
 /// Compile `program` to machine code and run it, writing output to `out`.
@@ -103,25 +86,16 @@ pub fn run(
     limits: Limits,
 ) -> Result<(), NativeError> {
     let compiled = codegen::compile(program, file)?;
-    let max_depth = limits.max_call_depth.min(MAX_NATIVE_DEPTH);
-    let mut ctx = Ctx {
-        fuel: i64::try_from(limits.max_steps).unwrap_or(i64::MAX),
-        depth: 1,
-        error: 0,
-        max_depth_i64: i64::try_from(max_depth).unwrap_or(i64::MAX),
+    let limits = brique_runtime::Limits {
         max_steps: limits.max_steps,
-        max_string_len: limits.max_string_len,
-        string_bytes: 0,
-        max_depth,
-        strings: compiled.strings.clone(),
-        func_names: compiled.func_names.clone(),
-        out,
-        failure: None,
+        max_depth: limits.max_call_depth.min(MAX_NATIVE_DEPTH),
+        bounds: brique_runtime::Bounds {
+            max_string_len: limits.max_string_len,
+            max_collection_len: limits.max_collection_len,
+            allow_fs: limits.allow_fs,
+        },
     };
-    ffi::call_entry(&compiled, &mut ctx)
-        .map_err(|e| NativeError::Backend(format!("cannot start the program: {e}")))?;
-    match ctx.failure.take() {
-        Some(e) => Err(NativeError::Runtime(as_vm_error(e))),
-        None => Ok(()),
-    }
+    ffi::run(&compiled, limits, out)
+        .map_err(|e| NativeError::Backend(format!("cannot start the program: {e}")))?
+        .map_err(NativeError::Runtime)
 }

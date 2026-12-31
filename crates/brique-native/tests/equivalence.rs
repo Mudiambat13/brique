@@ -166,9 +166,8 @@ fn deep_recursion_of_a_large_function_works() {
 #[test]
 fn unsupported_programs_are_refused_before_running() {
     for src in [
-        "let xs = [1, 2];\nprint(\"never\");\nprint(len(xs));\n",
-        "print(\"never\");\nlet m = {1: 2};\nprint(m[1]);\n",
-        "print(\"never\");\nlet t = (1, 2);\nprint(t.0);\n",
+        "print(\"never\");\nasync fn f() -> Int { return 1; }\nprint(await f());\n",
+        "extern fn abs(n: Int32) -> Int32;\nprint(\"never\");\nprint(abs(-1));\n",
     ] {
         let file = SourceFile::new("t.bq", src);
         let hir = check(&file).unwrap();
@@ -177,6 +176,40 @@ fn unsupported_programs_are_refused_before_running() {
         assert!(matches!(r, Err(NativeError::Unsupported(_))), "{src}");
         assert!(out.is_empty(), "nothing may run: {src}");
     }
+}
+
+#[test]
+fn collection_limits_match_the_vm() {
+    let limits = Limits {
+        max_collection_len: 3,
+        max_string_len: 8,
+        ..Limits::default()
+    };
+    for src in [
+        "var xs = [1, 2];\nwhile true { push(xs, 0); }\n",
+        "print([1, 2, 3, 4]);\n",
+        "var m = {1: 1};\nvar i = 0;\nwhile true { m[i] = i; i += 1; }\n",
+        "print({1, 2, 3, 4});\n",
+        "print(range(0, 4));\n",
+        "print(\"{[1, 2, 3]}\");\n",
+    ] {
+        let file = SourceFile::new("t.bq", src);
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        let vm = run(&compile_verified(&file).unwrap(), &mut a, limits).unwrap_err();
+        match brique_native::run(&check(&file).unwrap(), &file, &mut b, limits) {
+            Err(NativeError::Runtime(e)) => assert_eq!(e, vm, "{src}"),
+            other => panic!("{src}: {other:?}"),
+        }
+        assert_eq!(a, b);
+    }
+}
+
+#[test]
+fn files_need_permission() {
+    let src = "print(file_exists(\"/\"));\n";
+    let (a, b) = both(src);
+    assert!(a.as_ref().unwrap_err().contains("--allow-fs"));
+    assert_eq!(a, b);
 }
 
 #[test]
@@ -217,5 +250,5 @@ fn whole_corpus_agrees_where_native_accepts() {
         }
     }
     eprintln!("native compared {compared}, outside the subset {skipped}");
-    assert!(compared >= 8, "only {compared} programs compared");
+    assert!(compared >= 50, "only {compared} programs compared");
 }

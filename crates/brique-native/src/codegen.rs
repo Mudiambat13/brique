@@ -1,13 +1,24 @@
 //! HIR to Cranelift IR.
+//!
+//! Numbers live in registers. Every other value is a box (see
+//! `brique-runtime`) with one owner: a variable, or a temporary of the
+//! expression being evaluated. An expression gives either a box it owns or a
+//! place to read, inside a variable or a string literal; [`Gen::own`] turns the
+//! second into the first. What is owned is given away exactly once or freed.
+//! After a run-time error the program ends, so nothing is freed on that path.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use brique_ast::{BinaryOp, UnaryOp};
 use brique_diagnostics::SourceFile;
-use brique_semantics::hir::{self, Conversion, Expr, ExprKind, Stmt, StmtKind};
-use brique_types::{StrFn, Type};
+use brique_runtime::{self as runtime, code, kind, offset, op};
+use brique_semantics::hir::{self, Conversion, Expr, ExprKind, Stmt, StmtKind, GLOBAL_SLOT};
+use brique_types::{MathFn, Type};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Value};
+use cranelift_codegen::ir::{
+    types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, StackSlot, StackSlotData,
+    StackSlotKind, Value,
+};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
@@ -16,14 +27,12 @@ use cranelift_module::{default_libcall_names, DataDescription, FuncId, Linkage, 
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 use crate::NativeError;
-use brique_runtime::{self as runtime, code};
 
 /// Compiled program. Dropping it frees the machine code.
 pub struct Compiled {
     /// Address of the finalized entry function; valid while `_module` lives.
     pub(crate) entry: *const u8,
-    pub strings: Vec<String>,
-    pub func_names: Vec<String>,
+    pub program: runtime::Program,
     // Owns the executable memory behind `entry`.
     _module: JITModule,
 }
@@ -44,20 +53,20 @@ fn backend<E: std::fmt::Display>(e: E) -> NativeError {
     NativeError::Backend(e.to_string())
 }
 
-/// Scalar representation of a HIR type: `None` means `Unit` (no value).
+/// How a value is held. `Unit` is not held at all.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Kind {
     Int,
     Float,
     Bool,
-    /// Index into the run-time string arena.
-    Str,
+    /// A pointer to a boxed value: strings, lists, structs, enums...
+    Boxed,
 }
 
 impl Kind {
     fn ir(self) -> cranelift_codegen::ir::Type {
         match self {
-            Kind::Int | Kind::Str => types::I64,
+            Kind::Int | Kind::Boxed => types::I64,
             Kind::Float => types::F64,
             Kind::Bool => types::I8,
         }
@@ -65,30 +74,47 @@ impl Kind {
 }
 
 fn kind_of(ty: &Type, line: usize) -> Res<Option<Kind>> {
-    match ty {
-        Type::Int => Ok(Some(Kind::Int)),
-        Type::Float => Ok(Some(Kind::Float)),
-        Type::Bool => Ok(Some(Kind::Bool)),
-        Type::String => Ok(Some(Kind::Str)),
-        Type::Unit => Ok(None),
-        other => unsupported(&format!("values of type `{other}`"), line),
-    }
+    Ok(match ty {
+        Type::Int => Some(Kind::Int),
+        Type::Float => Some(Kind::Float),
+        Type::Bool => Some(Kind::Bool),
+        Type::Unit => None,
+        Type::Task(_) => return unsupported("async tasks", line),
+        _ => Some(Kind::Boxed),
+    })
+}
+
+/// The result of an expression.
+#[derive(Clone, Copy)]
+enum Operand {
+    Unit,
+    Number(Value, Kind),
+    /// A box that must be given away or freed.
+    Owned(Value),
+    /// A place that may be read until the end of the expression.
+    Place(Value),
 }
 
 struct Helpers {
-    print_int: FuncRef,
-    print_float: FuncRef,
-    print_bool: FuncRef,
-    print_str: FuncRef,
+    clone: FuncRef,
+    drop: FuncRef,
+    print: FuncRef,
+    concat: FuncRef,
+    variant: FuncRef,
+    field: FuncRef,
+    index: FuncRef,
+    unwrap: FuncRef,
+    set_field: FuncRef,
+    set_index: FuncRef,
+    push: FuncRef,
+    map_set: FuncRef,
+    set_add: FuncRef,
+    remove: FuncRef,
+    op: FuncRef,
     fail: FuncRef,
     fail_conv: FuncRef,
     fail_assert: FuncRef,
     fmod: FuncRef,
-    concat: FuncRef,
-    int_to_str: FuncRef,
-    float_to_str: FuncRef,
-    bool_to_str: FuncRef,
-    str_eq: FuncRef,
 }
 
 struct Shared<'p> {
@@ -96,7 +122,9 @@ struct Shared<'p> {
     func_ids: Vec<FuncId>,
     /// Return kind of every function (index 0 is `main`).
     rets: Vec<Option<Kind>>,
-    strings: Vec<String>,
+    texts: Vec<String>,
+    /// Index of each global, by its slot in `main`.
+    globals: HashMap<u32, i32>,
 }
 
 struct Gen<'g, 'p> {
@@ -108,9 +136,16 @@ struct Gen<'g, 'p> {
     func: u32,
     ret: Option<Kind>,
     vars: HashMap<(u32, Kind), Variable>,
+    /// Every return goes through here, to free the variables.
+    exit: Block,
     /// (continue target, break target) of the enclosing loops.
     loops: Vec<(Block, Block)>,
     callees: HashMap<u32, FuncRef>,
+    /// Boxes owned by expressions that are not finished: `?` frees them.
+    temporaries: Vec<Value>,
+    /// Memory for the arguments of `rt_op`, and how many it must hold.
+    arguments: Option<StackSlot>,
+    most_arguments: usize,
     mf: MemFlagsData,
 }
 
@@ -129,8 +164,13 @@ fn isa(builder: cranelift_codegen::isa::Builder, pic: bool, optimize: bool) -> R
 }
 
 /// Compile to an object file that defines what `brique-runtime` asks for:
-/// `brique_entry` and the texts of the program.
-pub fn object(program: &hir::Program, file: &SourceFile, optimize: bool) -> Res<Vec<u8>> {
+/// `brique_entry` and the data of the program.
+pub fn object(
+    program: &hir::Program,
+    file: &SourceFile,
+    optimize: bool,
+    allow_fs: bool,
+) -> Res<Vec<u8>> {
     // the architecture without the extras of this processor, so that the
     // executable also runs on another computer
     let builder =
@@ -138,10 +178,10 @@ pub fn object(program: &hir::Program, file: &SourceFile, optimize: bool) -> Res<
     let isa = isa(builder, true, optimize)?;
     let ob = ObjectBuilder::new(isa, "brique", default_libcall_names()).map_err(backend)?;
     let mut module = ObjectModule::new(ob);
-    let lowered = lower(&mut module, program, file)?;
-    let texts = runtime::encode_texts(&lowered.names, &lowered.strings);
-    let length = (texts.len() as u64).to_le_bytes().to_vec();
-    for (name, bytes) in [("brique_texts", texts), ("brique_texts_length", length)] {
+    let (_, data) = lower(&mut module, program, file)?;
+    let bytes = runtime::encode(&data, allow_fs);
+    let length = (bytes.len() as u64).to_le_bytes().to_vec();
+    for (name, bytes) in [("brique_program", bytes), ("brique_program_length", length)] {
         let id = module
             .declare_data(name, Linkage::Export, false, false)
             .map_err(backend)?;
@@ -157,48 +197,52 @@ pub fn object(program: &hir::Program, file: &SourceFile, optimize: bool) -> Res<
 pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
     let isa = isa(cranelift_native::builder().map_err(backend)?, false, true)?;
     let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
-    jb.symbol("rt_print_int", runtime::rt_print_int as *const u8);
-    jb.symbol("rt_print_float", runtime::rt_print_float as *const u8);
-    jb.symbol("rt_print_bool", runtime::rt_print_bool as *const u8);
-    jb.symbol("rt_print_str", runtime::rt_print_str as *const u8);
-    jb.symbol("rt_fail", runtime::rt_fail as *const u8);
-    jb.symbol("rt_fail_conv", runtime::rt_fail_conv as *const u8);
-    jb.symbol("rt_fail_assert", runtime::rt_fail_assert as *const u8);
-    jb.symbol("rt_fmod", runtime::rt_fmod as *const u8);
-    jb.symbol("rt_concat", runtime::rt_concat as *const u8);
-    jb.symbol("rt_int_to_str", runtime::rt_int_to_str as *const u8);
-    jb.symbol("rt_float_to_str", runtime::rt_float_to_str as *const u8);
-    jb.symbol("rt_bool_to_str", runtime::rt_bool_to_str as *const u8);
-    jb.symbol("rt_str_eq", runtime::rt_str_eq as *const u8);
+    for (name, address) in [
+        ("rt_clone", runtime::rt_clone as *const u8),
+        ("rt_drop", runtime::rt_drop as *const u8),
+        ("rt_print", runtime::rt_print as *const u8),
+        ("rt_concat", runtime::rt_concat as *const u8),
+        ("rt_variant", runtime::rt_variant as *const u8),
+        ("rt_field", runtime::rt_field as *const u8),
+        ("rt_index", runtime::rt_index as *const u8),
+        ("rt_unwrap", runtime::rt_unwrap as *const u8),
+        ("rt_set_field", runtime::rt_set_field as *const u8),
+        ("rt_set_index", runtime::rt_set_index as *const u8),
+        ("rt_push", runtime::rt_push as *const u8),
+        ("rt_map_set", runtime::rt_map_set as *const u8),
+        ("rt_set_add", runtime::rt_set_add as *const u8),
+        ("rt_remove", runtime::rt_remove as *const u8),
+        ("rt_op", runtime::rt_op as *const u8),
+        ("rt_fail", runtime::rt_fail as *const u8),
+        ("rt_fail_conv", runtime::rt_fail_conv as *const u8),
+        ("rt_fail_assert", runtime::rt_fail_assert as *const u8),
+        ("rt_fmod", runtime::rt_fmod as *const u8),
+    ] {
+        jb.symbol(name, address);
+    }
     let mut module = JITModule::new(jb);
-    let lowered = lower(&mut module, program, file)?;
+    let (entry, program) = lower(&mut module, program, file)?;
     module.finalize_definitions().map_err(backend)?;
-    let entry = module.get_finalized_function(lowered.entry);
+    let entry = module.get_finalized_function(entry);
     Ok(Compiled {
         entry,
-        strings: lowered.strings,
-        func_names: lowered.names,
+        program,
         _module: module,
     })
 }
 
-struct Lowered {
-    entry: FuncId,
-    strings: Vec<String>,
-    names: Vec<String>,
-}
-
 /// Define every function of the program in `module`.
-fn lower(module: &mut dyn Module, program: &hir::Program, file: &SourceFile) -> Res<Lowered> {
-    if !program.globals.is_empty() {
-        return unsupported("functions that use top-level variables", 0);
-    }
+fn lower(
+    module: &mut dyn Module,
+    program: &hir::Program,
+    file: &SourceFile,
+) -> Res<(FuncId, runtime::Program)> {
     let ptr = module.target_config().pointer_type();
 
     // Every function takes the context pointer first: (ctx, params..) -> ret?
     let mut sigs = Vec::new();
     let mut rets = vec![None];
-    let mut names = vec!["main".to_string()];
+    let mut func_names = vec!["main".to_string()];
     let mut main_sig = module.make_signature();
     main_sig.params.push(AbiParam::new(ptr));
     sigs.push(main_sig);
@@ -209,17 +253,16 @@ fn lower(module: &mut dyn Module, program: &hir::Program, file: &SourceFile) -> 
         let mut sig = module.make_signature();
         sig.params.push(AbiParam::new(ptr));
         for p in &f.params {
-            let Some(k) = kind_of(p, 0)? else {
-                return unsupported(&format!("`Unit` parameter in `{}`", f.name), 0);
-            };
-            sig.params.push(AbiParam::new(k.ir()));
+            if let Some(k) = kind_of(p, 0)? {
+                sig.params.push(AbiParam::new(k.ir()));
+            }
         }
         let rk = kind_of(&f.ret, 0)?;
         if let Some(k) = rk {
             sig.returns.push(AbiParam::new(k.ir()));
         }
         rets.push(rk);
-        names.push(f.name.clone());
+        func_names.push(f.name.clone());
         sigs.push(sig);
     }
     let mut func_ids = Vec::new();
@@ -239,38 +282,74 @@ fn lower(module: &mut dyn Module, program: &hir::Program, file: &SourceFile) -> 
         file,
         func_ids,
         rets,
-        strings: Vec::new(),
+        texts: Vec::new(),
+        globals: program.globals.iter().copied().zip(0..).collect(),
     };
     let mut fb_ctx = FunctionBuilderContext::new();
     for (i, sig) in sigs.iter().enumerate() {
-        let mut ctx = Context::new();
-        ctx.func.signature = sig.clone();
         let (body, params): (&[Stmt], &[Type]) = if i == 0 {
             (&program.body, &[])
         } else {
             let f = &program.functions[i - 1];
             (&f.body, &f.params)
         };
-        gen_function(
-            module,
-            &mut sh,
-            &mut ctx,
-            &mut fb_ctx,
-            i as u32,
-            body,
-            params,
-        )?;
-        module
-            .define_function(sh.func_ids[i], &mut ctx)
-            .map_err(backend)?;
+        // The first time finds out which variables hold boxes; if there are
+        // any, the second frees all of them at the end.
+        let mut boxed = BTreeSet::new();
+        loop {
+            let mut ctx = Context::new();
+            ctx.func.signature = sig.clone();
+            let found = gen_function(
+                module,
+                &mut sh,
+                &mut ctx,
+                &mut fb_ctx,
+                i as u32,
+                body,
+                params,
+                &boxed,
+            )?;
+            if found == boxed {
+                module
+                    .define_function(sh.func_ids[i], &mut ctx)
+                    .map_err(backend)?;
+                break;
+            }
+            boxed = found;
+        }
     }
-    Ok(Lowered {
-        entry: sh.func_ids[0],
-        strings: sh.strings,
-        names,
-    })
+    let defs = runtime::Defs {
+        structs: program
+            .structs
+            .iter()
+            .map(|d| runtime::StructDef {
+                name: d.name.clone(),
+                fields: d.fields.clone(),
+            })
+            .collect(),
+        enums: program
+            .enums
+            .iter()
+            .map(|d| runtime::EnumDef {
+                name: d.name.clone(),
+                variants: d.variants.iter().map(|(n, _)| n.clone()).collect(),
+            })
+            .collect(),
+    };
+    Ok((
+        sh.func_ids[0],
+        runtime::Program {
+            func_names,
+            texts: sh.texts,
+            defs,
+            globals: program.globals.len(),
+        },
+    ))
 }
 
+/// Generate one function, freeing the variables `boxed` at its end. Returns
+/// the slots that hold boxes.
+#[allow(clippy::too_many_arguments)]
 fn gen_function(
     module: &mut dyn Module,
     sh: &mut Shared<'_>,
@@ -279,7 +358,8 @@ fn gen_function(
     index: u32,
     body: &[Stmt],
     params: &[Type],
-) -> Res<()> {
+    boxed: &BTreeSet<u32>,
+) -> Res<BTreeSet<u32>> {
     let ptr = module.target_config().pointer_type();
     let ret = sh.rets[index as usize];
     let mut b = FunctionBuilder::new(&mut ctx.func, fb_ctx);
@@ -287,9 +367,13 @@ fn gen_function(
     b.append_block_params_for_function_params(entry);
     b.switch_to_block(entry);
     let ctx_val = b.block_params(entry)[0];
-    let param_vals: Vec<Value> = b.block_params(entry)[1..].to_vec();
+    let values: Vec<Value> = b.block_params(entry)[1..].to_vec();
+    let mut values = values.into_iter();
+    let exit = b.create_block();
+    if let Some(k) = ret {
+        b.append_block_param(exit, k.ir());
+    }
     let h = declare_helpers(module, &mut b, ptr)?;
-    let mf = MemFlagsData::trusted();
     let mut g = Gen {
         b,
         module,
@@ -299,12 +383,24 @@ fn gen_function(
         func: index,
         ret,
         vars: HashMap::new(),
+        exit,
         loops: Vec::new(),
         callees: HashMap::new(),
-        mf,
+        temporaries: Vec::new(),
+        arguments: None,
+        most_arguments: 0,
+        mf: MemFlagsData::trusted(),
     };
-    for (slot, (ty, v)) in params.iter().zip(param_vals).enumerate() {
+    for slot in boxed {
+        let var = g.var(*slot, Kind::Boxed);
+        let null = g.iconst(0);
+        g.b.def_var(var, null);
+    }
+    for (slot, ty) in params.iter().enumerate() {
         if let Some(k) = kind_of(ty, 0)? {
+            let v = values
+                .next()
+                .ok_or_else(|| backend("a parameter is missing"))?;
             let var = g.var(slot as u32, k);
             g.b.def_var(var, v);
         }
@@ -313,16 +409,33 @@ fn gen_function(
     // Falling off the end: fine for `Unit`, a bug-guard otherwise.
     match g.ret {
         None => {
-            g.b.ins().return_(&[]);
+            g.b.ins().jump(exit, &[]);
         }
-        Some(_) => {
-            g.fail_now(code::NO_RETURN, 0);
-        }
+        Some(_) => g.fail_now(code::NO_RETURN, 0),
+    }
+    g.b.switch_to_block(exit);
+    // before reading variables, which adds parameters to the block
+    let result = g.b.block_params(exit).to_vec();
+    for slot in boxed {
+        let var = g.var(*slot, Kind::Boxed);
+        let v = g.b.use_var(var);
+        g.b.ins().call(g.h.drop, &[v]);
+    }
+    g.b.ins().return_(&result);
+    if let Some(slot) = g.arguments {
+        g.b.func.sized_stack_slots[slot].size =
+            u32::try_from(g.most_arguments * 16).map_err(backend)?;
     }
     g.b.seal_all_blocks();
+    let found = g
+        .vars
+        .keys()
+        .filter(|(_, k)| *k == Kind::Boxed)
+        .map(|(slot, _)| *slot)
+        .collect();
     let cfg = g.module.target_config();
     g.b.finalize(cfg);
-    Ok(())
+    Ok(found)
 }
 
 fn declare_helpers(
@@ -348,27 +461,56 @@ fn declare_helpers(
     };
     let i = types::I64;
     let f = types::F64;
+    let p = ptr;
     Ok(Helpers {
-        print_int: import("rt_print_int", &[ptr, i], None)?,
-        print_float: import("rt_print_float", &[ptr, f], None)?,
-        print_bool: import("rt_print_bool", &[ptr, i], None)?,
-        print_str: import("rt_print_str", &[ptr, i], None)?,
-        fail: import("rt_fail", &[ptr, i, i, i], None)?,
-        fail_conv: import("rt_fail_conv", &[ptr, f, i, i], None)?,
-        fail_assert: import("rt_fail_assert", &[ptr, i, i, i], None)?,
+        clone: import("rt_clone", &[p], Some(p))?,
+        drop: import("rt_drop", &[p], None)?,
+        print: import("rt_print", &[p, i, i, i, i], None)?,
+        concat: import("rt_concat", &[p, p, p, i, i], Some(p))?,
+        variant: import("rt_variant", &[p], Some(i))?,
+        field: import("rt_field", &[p, i], Some(i))?,
+        index: import("rt_index", &[p, p, i, i, i], Some(i))?,
+        unwrap: import("rt_unwrap", &[p, p, i, i], Some(i))?,
+        set_field: import("rt_set_field", &[p, p, i, i, i, i, i], None)?,
+        set_index: import("rt_set_index", &[p, p, i, i, i, i, i], None)?,
+        push: import("rt_push", &[p, p, i, i, i, i], None)?,
+        map_set: import("rt_map_set", &[p, p, i, i, i, i, i, i], None)?,
+        set_add: import("rt_set_add", &[p, p, i, i, i, i], None)?,
+        remove: import("rt_remove", &[p, p, i, i, i, i], None)?,
+        op: import("rt_op", &[p, i, p, i, i, i], Some(i))?,
+        fail: import("rt_fail", &[p, i, i, i], None)?,
+        fail_conv: import("rt_fail_conv", &[p, f, i, i], None)?,
+        fail_assert: import("rt_fail_assert", &[p, i, i, i], None)?,
         fmod: import("rt_fmod", &[f, f], Some(f))?,
-        concat: import("rt_concat", &[ptr, i, i, i, i], Some(i))?,
-        int_to_str: import("rt_int_to_str", &[ptr, i, i, i], Some(i))?,
-        float_to_str: import("rt_float_to_str", &[ptr, f, i, i], Some(i))?,
-        bool_to_str: import("rt_bool_to_str", &[ptr, i, i, i], Some(i))?,
-        str_eq: import("rt_str_eq", &[ptr, i, i], Some(i))?,
     })
+}
+
+/// Whether evaluating `e` runs no function of the program, so that no global
+/// can change meanwhile.
+fn calls_nothing(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Local(_) => true,
+        ExprKind::Unary { operand, .. } => calls_nothing(operand),
+        ExprKind::Binary { lhs, rhs, .. } => calls_nothing(lhs) && calls_nothing(rhs),
+        _ => false,
+    }
 }
 
 impl Gen<'_, '_> {
     fn line(&self, span: brique_diagnostics::Span) -> usize {
         self.sh.file.line_col(span.start).0
     }
+
+    fn iconst(&mut self, v: i64) -> Value {
+        self.b.ins().iconst(types::I64, v)
+    }
+
+    /// The line and the function, as the last arguments of most helpers.
+    fn at(&mut self, line: usize) -> [Value; 2] {
+        [self.iconst(line as i64), self.iconst(i64::from(self.func))]
+    }
+
+    // ---- variables
 
     fn var(&mut self, slot: u32, k: Kind) -> Variable {
         if let Some(v) = self.vars.get(&(slot, k)) {
@@ -379,78 +521,221 @@ impl Gen<'_, '_> {
         v
     }
 
-    /// Calls a helper that returns a new string (or records an error).
-    fn string_call(&mut self, helper: FuncRef, values: &[Value], line: usize) -> Value {
-        let (line, func) = (self.iconst(line as i64), self.iconst(i64::from(self.func)));
-        let mut args = vec![self.ctx];
-        args.extend_from_slice(values);
-        args.extend([line, func]);
-        let inst = self.b.ins().call(helper, &args);
-        let result = self.b.inst_results(inst)[0];
-        self.propagate_error();
-        result
-    }
-
-    /// Interpolation: the parts joined left to right.
-    fn join_parts(&mut self, parts: &[Expr], line: usize) -> Res<Value> {
-        let Some((first, rest)) = parts.split_first() else {
-            return unsupported("an empty string join", line);
+    /// The address and offset of the global a slot refers to, if any.
+    fn global(&mut self, slot: u32, k: Kind) -> Option<(Value, i32)> {
+        let in_main = if slot & GLOBAL_SLOT != 0 {
+            slot & !GLOBAL_SLOT
+        } else if self.func == 0 {
+            slot
+        } else {
+            return None;
         };
-        let mut joined = self.value(first)?;
-        for part in rest {
-            let next = self.value(part)?;
-            joined = self.string_call(self.h.concat, &[joined, next], line);
-        }
-        Ok(joined)
+        let index = *self.sh.globals.get(&in_main)?;
+        let base = self
+            .b
+            .ins()
+            .load(types::I64, self.mf, self.ctx, offset::GLOBALS);
+        Some((base, index * 16 + if k == Kind::Boxed { 8 } else { 0 }))
     }
 
-    /// `to_string` of an `Int`, `Float` or `Bool`.
-    fn text_of(&mut self, arg: &Expr, line: usize) -> Res<Value> {
-        let v = self.value(arg)?;
-        Ok(match arg.ty {
-            Type::Int => self.string_call(self.h.int_to_str, &[v], line),
-            Type::Float => self.string_call(self.h.float_to_str, &[v], line),
-            Type::Bool => {
-                let wide = self.b.ins().uextend(types::I64, v);
-                self.string_call(self.h.bool_to_str, &[wide], line)
+    /// What the variable holds; its box, for a boxed value.
+    fn read(&mut self, slot: u32, k: Kind) -> Value {
+        match self.global(slot, k) {
+            Some((base, at)) => {
+                let bits = self.b.ins().load(types::I64, self.mf, base, at);
+                self.unpack(bits, k)
             }
-            _ => return unsupported("converting this value to text", line),
-        })
-    }
-
-    fn iconst(&mut self, v: i64) -> Value {
-        self.b.ins().iconst(types::I64, v)
-    }
-
-    fn zero_ret(&mut self) {
-        match self.ret {
             None => {
-                self.b.ins().return_(&[]);
-            }
-            Some(Kind::Int | Kind::Str) => {
-                let z = self.b.ins().iconst(types::I64, 0);
-                self.b.ins().return_(&[z]);
-            }
-            Some(Kind::Bool) => {
-                let z = self.b.ins().iconst(types::I8, 0);
-                self.b.ins().return_(&[z]);
-            }
-            Some(Kind::Float) => {
-                let z = self.b.ins().f64const(0.0);
-                self.b.ins().return_(&[z]);
+                let var = self.var(slot, k);
+                self.b.use_var(var)
             }
         }
+    }
+
+    /// Give a variable a new value and free the old one.
+    fn write(&mut self, slot: u32, value: Operand) {
+        let (v, k) = match self.own(value) {
+            Operand::Number(v, k) => (v, k),
+            Operand::Owned(v) | Operand::Place(v) => (v, Kind::Boxed),
+            Operand::Unit => return,
+        };
+        let old = (k == Kind::Boxed).then(|| self.read(slot, k));
+        match self.global(slot, k) {
+            Some((base, at)) => {
+                let bits = self.pack(v, k);
+                self.b.ins().store(self.mf, bits, base, at);
+            }
+            None => {
+                let var = self.var(slot, k);
+                self.b.def_var(var, v);
+            }
+        }
+        if let Some(old) = old {
+            self.b.ins().call(self.h.drop, &[old]);
+        }
+    }
+
+    // ---- operands
+
+    fn pack(&mut self, v: Value, k: Kind) -> Value {
+        match k {
+            Kind::Int | Kind::Boxed => v,
+            Kind::Float => self.b.ins().bitcast(types::I64, MemFlagsData::new(), v),
+            Kind::Bool => self.b.ins().uextend(types::I64, v),
+        }
+    }
+
+    fn unpack(&mut self, bits: Value, k: Kind) -> Value {
+        match k {
+            Kind::Int | Kind::Boxed => bits,
+            Kind::Float => self.b.ins().bitcast(types::F64, MemFlagsData::new(), bits),
+            Kind::Bool => self.b.ins().ireduce(types::I8, bits),
+        }
+    }
+
+    /// An operand as the pair that helpers take.
+    fn pair(&mut self, o: Operand) -> [Value; 2] {
+        let (bits, code) = match o {
+            Operand::Unit => (self.iconst(0), kind::UNIT),
+            Operand::Number(v, k) => (
+                self.pack(v, k),
+                match k {
+                    Kind::Float => kind::FLOAT,
+                    Kind::Bool => kind::BOOL,
+                    _ => kind::INT,
+                },
+            ),
+            Operand::Owned(v) => (v, kind::OWNED),
+            Operand::Place(v) => (v, kind::BORROWED),
+        };
+        [bits, self.iconst(code)]
+    }
+
+    /// A result a helper gave: a number, or a box that is now ours.
+    fn given(&mut self, bits: Value, k: Option<Kind>) -> Operand {
+        match k {
+            None => Operand::Unit,
+            Some(Kind::Boxed) => Operand::Owned(bits),
+            Some(k) => Operand::Number(self.unpack(bits, k), k),
+        }
+    }
+
+    fn own(&mut self, o: Operand) -> Operand {
+        match o {
+            Operand::Place(v) => {
+                let call = self.b.ins().call(self.h.clone, &[v]);
+                Operand::Owned(self.b.inst_results(call)[0])
+            }
+            o => o,
+        }
+    }
+
+    /// Free an operand that was only read.
+    fn release(&mut self, o: Operand) {
+        if let Operand::Owned(v) = o {
+            self.b.ins().call(self.h.drop, &[v]);
+        }
+    }
+
+    /// What `inside` (a result of `rt_field` or `rt_index`) becomes when
+    /// `base`, which holds it, is done with.
+    fn part(&mut self, inside: Value, k: Option<Kind>, base: Operand) -> Operand {
+        let part = match k {
+            Some(Kind::Boxed) => {
+                let place = Operand::Place(inside);
+                match base {
+                    Operand::Place(_) => place,
+                    _ => self.own(place),
+                }
+            }
+            k => self.given(inside, k),
+        };
+        self.release(base);
+        part
+    }
+
+    /// Evaluate a boxed value and return where it is.
+    fn place(&mut self, e: &Expr) -> Res<(Value, Operand)> {
+        let o = self.expr(e)?;
+        match o {
+            Operand::Owned(v) | Operand::Place(v) => Ok((v, o)),
+            _ => unsupported("this value", self.line(e.span)),
+        }
+    }
+
+    /// Evaluate several expressions, left to right.
+    fn exprs<'e>(&mut self, list: impl IntoIterator<Item = &'e Expr>) -> Res<Vec<Operand>> {
+        let before = self.temporaries.len();
+        let mut all = Vec::new();
+        for e in list {
+            let o = self.expr(e)?;
+            if let Operand::Owned(v) = o {
+                self.temporaries.push(v);
+            }
+            all.push(o);
+        }
+        self.temporaries.truncate(before);
+        Ok(all)
+    }
+
+    /// Evaluate an expression that must produce a number.
+    fn value(&mut self, e: &Expr) -> Res<Value> {
+        match self.expr(e)? {
+            Operand::Number(v, _) => Ok(v),
+            _ => unsupported("this operand", self.line(e.span)),
+        }
+    }
+
+    // ---- helpers and errors
+
+    /// Call `rt_op`. The operands are given away.
+    fn op(&mut self, what: i64, args: &[Operand], ty: &Type, line: usize) -> Res<Operand> {
+        let k = kind_of(ty, line)?;
+        self.most_arguments = self.most_arguments.max(args.len());
+        let slot = *self.arguments.get_or_insert_with(|| {
+            self.b
+                .create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 16, 3))
+        });
+        for (i, a) in args.iter().enumerate() {
+            let [bits, code] = self.pair(*a);
+            let at = i32::try_from(i * 16).map_err(backend)?;
+            self.b.ins().stack_store(types::I64, bits, slot, at);
+            self.b.ins().stack_store(types::I64, code, slot, at + 8);
+        }
+        let address = self.b.ins().stack_addr(types::I64, slot, 0);
+        let (what, n) = (self.iconst(what), self.iconst(args.len() as i64));
+        let [line, func] = self.at(line);
+        let call = self
+            .b
+            .ins()
+            .call(self.h.op, &[self.ctx, what, address, n, line, func]);
+        let bits = self.b.inst_results(call)[0];
+        self.propagate_error();
+        Ok(self.given(bits, k))
+    }
+
+    /// Call the function `member` of a family of `rt_op` on expressions.
+    fn library(&mut self, what: i64, args: &[Expr], ty: &Type, line: usize) -> Res<Operand> {
+        let args = self.exprs(args)?;
+        self.op(what, &args, ty, line)
+    }
+
+    /// Leave the function after an error.
+    fn leave(&mut self) {
+        let zero = match self.ret {
+            None => None,
+            Some(Kind::Float) => Some(self.b.ins().f64const(0.0)),
+            Some(k) => Some(self.b.ins().iconst(k.ir(), 0)),
+        };
+        self.b.ins().return_(zero.as_slice());
     }
 
     /// Record error `code` and leave the current function at once.
     fn fail_now(&mut self, c: i64, line: usize) {
-        let (cv, lv, fv) = (
-            self.iconst(c),
-            self.iconst(line as i64),
-            self.iconst(i64::from(self.func)),
-        );
-        self.b.ins().call(self.h.fail, &[self.ctx, cv, lv, fv]);
-        self.zero_ret();
+        let c = self.iconst(c);
+        let [line, func] = self.at(line);
+        self.b.ins().call(self.h.fail, &[self.ctx, c, line, func]);
+        self.leave();
     }
 
     /// Continue in a fresh block (used after a terminator).
@@ -459,28 +744,58 @@ impl Gen<'_, '_> {
         self.b.switch_to_block(b);
     }
 
-    /// If `bad` (an `I8` boolean) is true, fail with `code`.
-    fn guard(&mut self, bad: Value, c: i64, line: usize) {
+    /// Run `then` in a block of its own, which must leave, if `bad` is true.
+    fn unlikely(&mut self, bad: Value, then: impl FnOnce(&mut Self)) {
         let cold = self.b.create_block();
         let cont = self.b.create_block();
         self.b.set_cold_block(cold);
         self.b.ins().brif(bad, cold, &[], cont, &[]);
         self.b.switch_to_block(cold);
-        self.fail_now(c, line);
+        then(self);
         self.b.switch_to_block(cont);
+    }
+
+    /// If `bad` (an `I8` boolean) is true, fail with `code`.
+    fn guard(&mut self, bad: Value, c: i64, line: usize) {
+        self.unlikely(bad, |g| g.fail_now(c, line));
+    }
+
+    /// Return from the function if a callee or helper recorded an error.
+    fn propagate_error(&mut self) {
+        let err = self
+            .b
+            .ins()
+            .load(types::I64, self.mf, self.ctx, offset::ERROR);
+        let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, err, 0);
+        self.unlikely(failed, Self::leave);
     }
 
     /// Decrement the fuel counter; fail when it is exhausted.
     fn burn_fuel(&mut self, line: usize) {
-        let fuel = self.b.ins().load(types::I64, self.mf, self.ctx, 0);
+        let fuel = self
+            .b
+            .ins()
+            .load(types::I64, self.mf, self.ctx, offset::FUEL);
         let left = self.b.ins().iadd_imm_s(fuel, -1);
-        self.b.ins().store(self.mf, left, self.ctx, 0);
+        self.b.ins().store(self.mf, left, self.ctx, offset::FUEL);
         let out = self
             .b
             .ins()
             .icmp_imm_s(IntCC::SignedLessThanOrEqual, left, 0);
         self.guard(out, code::STEPS, line);
     }
+
+    fn text(&mut self, text: &str) -> usize {
+        match self.sh.texts.iter().position(|s| s == text) {
+            Some(i) => i,
+            None => {
+                self.sh.texts.push(text.to_string());
+                self.sh.texts.len() - 1
+            }
+        }
+    }
+
+    // ---- statements
 
     fn stmts(&mut self, list: &[Stmt]) -> Res<()> {
         for s in list {
@@ -489,28 +804,34 @@ impl Gen<'_, '_> {
         Ok(())
     }
 
+    fn return_value(&mut self, o: Operand) {
+        match self.own(o) {
+            Operand::Number(v, _) | Operand::Owned(v) | Operand::Place(v) => {
+                self.b.ins().jump(self.exit, &[v.into()]);
+            }
+            Operand::Unit => {
+                self.b.ins().jump(self.exit, &[]);
+            }
+        }
+    }
+
+    /// Change the boxed variable `slot` with `helper`, whose arguments are the
+    /// context, the variable's box, `args`, and the position.
+    fn change(&mut self, helper: FuncRef, slot: u32, args: &[Value], line: usize) {
+        let target = self.read(slot, Kind::Boxed);
+        let mut all = vec![self.ctx, target];
+        all.extend_from_slice(args);
+        all.extend(self.at(line));
+        self.b.ins().call(helper, &all);
+        self.propagate_error();
+    }
+
     fn stmt(&mut self, s: &Stmt) -> Res<()> {
         let line = self.line(s.span);
         match &s.kind {
-            StmtKind::Let { slot, init } => {
-                let v = self.expr(init)?;
-                match (kind_of(&init.ty, line)?, v) {
-                    (Some(k), Some(v)) => {
-                        let var = self.var(*slot, k);
-                        self.b.def_var(var, v);
-                    }
-                    _ => return unsupported("`let` of a `Unit` value", line),
-                }
-            }
-            StmtKind::Assign { slot, value } => {
+            StmtKind::Let { slot, init: value } | StmtKind::Assign { slot, value } => {
                 let v = self.expr(value)?;
-                match (kind_of(&value.ty, line)?, v) {
-                    (Some(k), Some(v)) => {
-                        let var = self.var(*slot, k);
-                        self.b.def_var(var, v);
-                    }
-                    _ => return unsupported("assignment of a `Unit` value", line),
-                }
+                self.write(*slot, v);
             }
             StmtKind::While { cond, body } => {
                 let head = self.b.create_block();
@@ -555,47 +876,37 @@ impl Gen<'_, '_> {
                 self.dead_block();
             }
             StmtKind::Return(e) => {
-                match e {
-                    Some(e) => {
-                        let v = self.value(e)?;
-                        self.b.ins().return_(&[v]);
-                    }
-                    None => {
-                        self.b.ins().return_(&[]);
-                    }
-                }
+                let v = match e {
+                    Some(e) => self.expr(e)?,
+                    None => Operand::Unit,
+                };
+                self.return_value(v);
                 self.dead_block();
             }
             StmtKind::Block(list) => self.stmts(list)?,
-            StmtKind::Print(e) => self.print(e, line)?,
-            StmtKind::Assert { cond, message } => {
-                let c = self.value(cond)?;
-                let idx = match self.sh.strings.iter().position(|s| s == message) {
-                    Some(i) => i,
-                    None => {
-                        self.sh.strings.push(message.clone());
-                        self.sh.strings.len() - 1
-                    }
-                };
-                let bad = self.b.ins().bxor_imm_s(c, 1);
-                let cold = self.b.create_block();
-                let cont = self.b.create_block();
-                self.b.set_cold_block(cold);
-                self.b.ins().brif(bad, cold, &[], cont, &[]);
-                self.b.switch_to_block(cold);
-                let (mv, lv, fv) = (
-                    self.iconst(idx as i64),
-                    self.iconst(line as i64),
-                    self.iconst(i64::from(self.func)),
-                );
+            StmtKind::Print(e) => {
+                let v = self.expr(e)?;
+                let [bits, code] = self.pair(v);
+                let [line, func] = self.at(line);
                 self.b
                     .ins()
-                    .call(self.h.fail_assert, &[self.ctx, mv, lv, fv]);
-                self.zero_ret();
-                self.b.switch_to_block(cont);
+                    .call(self.h.print, &[self.ctx, bits, code, line, func]);
+                self.propagate_error();
+            }
+            StmtKind::Assert { cond, message } => {
+                let c = self.value(cond)?;
+                let text = self.text(message);
+                let bad = self.b.ins().bxor_imm_s(c, 1);
+                self.unlikely(bad, |g| {
+                    let text = g.iconst(text as i64);
+                    let [line, func] = g.at(line);
+                    g.b.ins().call(g.h.fail_assert, &[g.ctx, text, line, func]);
+                    g.leave();
+                });
             }
             StmtKind::Expr(e) => {
-                self.expr(e)?;
+                let v = self.expr(e)?;
+                self.release(v);
             }
             StmtKind::If {
                 cond,
@@ -615,72 +926,104 @@ impl Gen<'_, '_> {
                 self.b.ins().jump(done, &[]);
                 self.b.switch_to_block(done);
             }
-            StmtKind::Push { .. } => return unsupported("lists (`push`)", line),
-            StmtKind::SetField { .. } => return unsupported("struct field assignment", line),
-            StmtKind::SetIndex { .. } => return unsupported("list element assignment", line),
-            StmtKind::MapSet { .. } => return unsupported("maps", line),
-            StmtKind::SetAdd { .. } => return unsupported("sets", line),
-            StmtKind::Remove { .. } => return unsupported("maps and sets (`remove`)", line),
+            StmtKind::Push { slot, value } => {
+                let v = self.expr(value)?;
+                let v = self.pair(v);
+                self.change(self.h.push, *slot, &v, line);
+            }
+            StmtKind::SetField { slot, field, value } => {
+                let v = self.expr(value)?;
+                let [bits, code] = self.pair(v);
+                let field = self.iconst(i64::from(*field));
+                self.change(self.h.set_field, *slot, &[field, bits, code], line);
+            }
+            StmtKind::SetIndex { slot, index, value } => {
+                let i = self.value(index)?;
+                let v = self.expr(value)?;
+                let [bits, code] = self.pair(v);
+                self.change(self.h.set_index, *slot, &[i, bits, code], line);
+            }
+            StmtKind::MapSet { slot, key, value } => {
+                let both = self.exprs([key, value])?;
+                let [k, kk] = self.pair(both[0]);
+                let [v, vk] = self.pair(both[1]);
+                self.change(self.h.map_set, *slot, &[k, kk, v, vk], line);
+            }
+            StmtKind::SetAdd { slot, value } => {
+                let v = self.expr(value)?;
+                let v = self.pair(v);
+                self.change(self.h.set_add, *slot, &v, line);
+            }
+            StmtKind::Remove { slot, key } => {
+                let k = self.expr(key)?;
+                let k = self.pair(k);
+                self.change(self.h.remove, *slot, &k, line);
+            }
         }
         Ok(())
     }
 
-    fn print(&mut self, e: &Expr, line: usize) -> Res<()> {
-        let Some(k) = kind_of(&e.ty, line)? else {
-            return unsupported("printing a `Unit` value", line);
+    // ---- expressions
+
+    /// A list, map or set literal: a new collection, then its items one by one.
+    fn collection<'e>(
+        &mut self,
+        new: i64,
+        add: FuncRef,
+        items: impl IntoIterator<Item = Vec<&'e Expr>>,
+        ty: &Type,
+        line: usize,
+    ) -> Res<Operand> {
+        let made = self.op(new, &[], ty, line)?;
+        let Operand::Owned(target) = made else {
+            return unsupported("this collection", line);
         };
-        let v = self.value(e)?;
-        match k {
-            Kind::Int => {
-                self.b.ins().call(self.h.print_int, &[self.ctx, v]);
+        self.temporaries.push(target);
+        for item in items {
+            let mut args = vec![self.ctx, target];
+            for part in self.exprs(item)? {
+                args.extend(self.pair(part));
             }
-            Kind::Float => {
-                self.b.ins().call(self.h.print_float, &[self.ctx, v]);
-            }
-            Kind::Bool => {
-                let w = self.b.ins().uextend(types::I64, v);
-                self.b.ins().call(self.h.print_bool, &[self.ctx, w]);
-            }
-            Kind::Str => {
-                self.b.ins().call(self.h.print_str, &[self.ctx, v]);
-            }
+            args.extend(self.at(line));
+            self.b.ins().call(add, &args);
+            self.propagate_error();
         }
-        Ok(())
+        self.temporaries.pop();
+        Ok(made)
     }
 
-    /// Return from the function if a callee or helper recorded an error.
-    fn propagate_error(&mut self) {
-        let err = self.b.ins().load(types::I64, self.mf, self.ctx, 16);
-        let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, err, 0);
-        let cold = self.b.create_block();
-        let cont = self.b.create_block();
-        self.b.set_cold_block(cold);
-        self.b.ins().brif(failed, cold, &[], cont, &[]);
-        self.b.switch_to_block(cold);
-        self.zero_ret();
-        self.b.switch_to_block(cont);
-    }
-
-    /// Evaluate an expression that must produce a scalar.
-    fn value(&mut self, e: &Expr) -> Res<Value> {
-        match self.expr(e)? {
-            Some(v) => Ok(v),
-            None => unsupported("a `Unit` value used as an operand", self.line(e.span)),
-        }
-    }
-
-    fn expr(&mut self, e: &Expr) -> Res<Option<Value>> {
+    fn expr(&mut self, e: &Expr) -> Res<Operand> {
         let line = self.line(e.span);
-        let v = match &e.kind {
+        let k = kind_of(&e.ty, line)?;
+        let number = match &e.kind {
+            ExprKind::Unit => return Ok(Operand::Unit),
             ExprKind::Int(n) => self.iconst(*n),
             ExprKind::Float(x) => self.b.ins().f64const(*x),
             ExprKind::Bool(x) => self.b.ins().iconst(types::I8, i64::from(*x)),
+            ExprKind::Str(text) => {
+                let at = i32::try_from(self.text(text) * 8).map_err(backend)?;
+                let all = self
+                    .b
+                    .ins()
+                    .load(types::I64, self.mf, self.ctx, offset::LITERALS);
+                let place = self.b.ins().load(types::I64, self.mf, all, at);
+                return Ok(Operand::Place(place));
+            }
             ExprKind::Local(slot) => {
-                let Some(k) = kind_of(&e.ty, line)? else {
-                    return unsupported("a `Unit` local", line);
+                let Some(k) = k else {
+                    return Ok(Operand::Unit);
                 };
-                let var = self.var(*slot, k);
-                self.b.use_var(var)
+                let v = self.read(*slot, k);
+                if k != Kind::Boxed {
+                    return Ok(Operand::Number(v, k));
+                }
+                // a function called later in this expression could change a
+                // global, so it is copied
+                let place = Operand::Place(v);
+                return Ok(match self.global(*slot, k) {
+                    Some(_) => self.own(place),
+                    None => place,
+                });
             }
             ExprKind::Unary { op, operand } => {
                 let x = self.value(operand)?;
@@ -694,7 +1037,7 @@ impl Gen<'_, '_> {
                     }
                 }
             }
-            ExprKind::Binary { op, lhs, rhs } => return self.binary(*op, lhs, rhs, line).map(Some),
+            ExprKind::Binary { op, lhs, rhs } => return self.binary(*op, lhs, rhs, &e.ty, line),
             ExprKind::Convert { kind, operand } => {
                 let x = self.value(operand)?;
                 match kind {
@@ -707,16 +1050,11 @@ impl Gen<'_, '_> {
                         let lt = self.b.ins().fcmp(FloatCC::LessThan, x, hi);
                         let ok = self.b.ins().band(ge, lt);
                         let bad = self.b.ins().icmp_imm_s(IntCC::Equal, ok, 0);
-                        let cold = self.b.create_block();
-                        let cont = self.b.create_block();
-                        self.b.set_cold_block(cold);
-                        self.b.ins().brif(bad, cold, &[], cont, &[]);
-                        self.b.switch_to_block(cold);
-                        let (lv, fv) =
-                            (self.iconst(line as i64), self.iconst(i64::from(self.func)));
-                        self.b.ins().call(self.h.fail_conv, &[self.ctx, x, lv, fv]);
-                        self.zero_ret();
-                        self.b.switch_to_block(cont);
+                        self.unlikely(bad, |g| {
+                            let [line, func] = g.at(line);
+                            g.b.ins().call(g.h.fail_conv, &[g.ctx, x, line, func]);
+                            g.leave();
+                        });
                         self.b.ins().fcvt_to_sint_sat(types::I64, x)
                     }
                 }
@@ -726,7 +1064,6 @@ impl Gen<'_, '_> {
                 then,
                 otherwise,
             } => {
-                let k = kind_of(&e.ty, line)?;
                 let c = self.value(cond)?;
                 let (t, f, done) = (
                     self.b.create_block(),
@@ -740,80 +1077,255 @@ impl Gen<'_, '_> {
                 for (blk, arm) in [(t, then), (f, otherwise)] {
                     self.b.switch_to_block(blk);
                     let v = self.expr(arm)?;
-                    match (k, v) {
-                        (Some(_), Some(v)) => self.b.ins().jump(done, &[v.into()]),
-                        _ => self.b.ins().jump(done, &[]),
-                    };
+                    match self.own(v) {
+                        Operand::Number(v, _) | Operand::Owned(v) | Operand::Place(v) => {
+                            self.b.ins().jump(done, &[v.into()]);
+                        }
+                        Operand::Unit => {
+                            self.b.ins().jump(done, &[]);
+                        }
+                    }
                 }
                 self.b.switch_to_block(done);
-                return Ok(k.map(|_| self.b.block_params(done)[0]));
+                return Ok(match k {
+                    None => Operand::Unit,
+                    Some(k) => {
+                        let v = self.b.block_params(done)[0];
+                        if k == Kind::Boxed {
+                            Operand::Owned(v)
+                        } else {
+                            Operand::Number(v, k)
+                        }
+                    }
+                });
             }
             ExprKind::Block { stmts, result } => {
                 self.stmts(stmts)?;
-                return self.expr(result);
+                let v = self.expr(result)?;
+                // the block's variables may be used again for something else
+                return Ok(self.own(v));
             }
-            ExprKind::Call { func, args } => return self.call(*func, args, line),
-            ExprKind::Str(text) => {
-                let idx = match self.sh.strings.iter().position(|s| s == text) {
-                    Some(i) => i,
-                    None => {
-                        self.sh.strings.push(text.clone());
-                        self.sh.strings.len() - 1
+            ExprKind::Call { func, args } => return self.call(*func, args, k, line),
+            ExprKind::Concat(parts) => {
+                let mut joined = Operand::Unit;
+                for (i, part) in parts.iter().enumerate() {
+                    if let Operand::Owned(v) = joined {
+                        self.temporaries.push(v);
                     }
-                };
-                self.iconst(idx as i64)
+                    let next = self.expr(part)?;
+                    if let Operand::Owned(_) = joined {
+                        self.temporaries.pop();
+                    }
+                    joined = if i == 0 {
+                        next
+                    } else {
+                        self.concat(joined, next, line)?
+                    };
+                }
+                return Ok(joined);
             }
-            ExprKind::List(_) | ExprKind::Index { .. } | ExprKind::Len(_) => {
-                return unsupported("lists", line)
+            ExprKind::List(items) => {
+                let items = items.iter().map(|i| vec![i]);
+                return self.collection(op::NEW_LIST, self.h.push, items, &e.ty, line);
+            }
+            ExprKind::MapLit(pairs) => {
+                let items = pairs.iter().map(|(k, v)| vec![k, v]);
+                return self.collection(op::NEW_MAP, self.h.map_set, items, &e.ty, line);
+            }
+            ExprKind::SetLit(items) => {
+                let items = items.iter().map(|i| vec![i]);
+                return self.collection(op::NEW_SET, self.h.set_add, items, &e.ty, line);
+            }
+            ExprKind::Tuple(items) => return self.library(op::TUPLE, items, &e.ty, line),
+            ExprKind::StructNew { def, fields } => {
+                let what = op::STRUCT | i64::from(*def) << op::MEMBER_SHIFT;
+                return self.library(what, fields, &e.ty, line);
+            }
+            ExprKind::EnumNew {
+                def,
+                variant,
+                fields,
+            } => {
+                let what = op::ENUM
+                    | i64::from(*def) << op::MEMBER_SHIFT
+                    | i64::from(*variant) << op::VARIANT_SHIFT;
+                return self.library(what, fields, &e.ty, line);
+            }
+            ExprKind::IsVariant { base, variant } => {
+                let (at, base) = self.inspect(base, true)?;
+                let call = self.b.ins().call(self.h.variant, &[at]);
+                let found = self.b.inst_results(call)[0];
+                self.release(base);
+                self.b
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, found, i64::from(*variant))
+            }
+            ExprKind::TupleField { base, field } => {
+                let boxed = k == Some(Kind::Boxed);
+                let (at, base) = self.inspect(base, !boxed)?;
+                let field = self.iconst(i64::from(*field));
+                let call = self.b.ins().call(self.h.field, &[at, field]);
+                let inside = self.b.inst_results(call)[0];
+                return Ok(self.part(inside, k, base));
+            }
+            ExprKind::Index { base, index } => {
+                let boxed = k == Some(Kind::Boxed);
+                let (at, base) = self.inspect(base, !boxed && calls_nothing(index))?;
+                if let Operand::Owned(v) = base {
+                    self.temporaries.push(v);
+                }
+                let i = self.value(index)?;
+                if let Operand::Owned(_) = base {
+                    self.temporaries.pop();
+                }
+                let [line, func] = self.at(line);
+                let call = self
+                    .b
+                    .ins()
+                    .call(self.h.index, &[self.ctx, at, i, line, func]);
+                let inside = self.b.inst_results(call)[0];
+                self.propagate_error();
+                return Ok(self.part(inside, k, base));
+            }
+            ExprKind::Unwrap(base) => {
+                let (at, base) = self.place(base)?;
+                let [line, func] = self.at(line);
+                let call = self
+                    .b
+                    .ins()
+                    .call(self.h.unwrap, &[self.ctx, at, line, func]);
+                let bits = self.b.inst_results(call)[0];
+                self.propagate_error();
+                self.release(base);
+                return Ok(self.given(bits, k));
+            }
+            ExprKind::Try { inner, slot } => {
+                let result = self.expr(inner)?;
+                self.write(*slot, result);
+                let kept = self.read(*slot, Kind::Boxed);
+                let call = self.b.ins().call(self.h.variant, &[kept]);
+                let variant = self.b.inst_results(call)[0];
+                let failed = self.b.ins().icmp_imm_s(IntCC::Equal, variant, 1);
+                self.unlikely(failed, |g| {
+                    for v in g.temporaries.clone() {
+                        g.release(Operand::Owned(v));
+                    }
+                    g.return_value(Operand::Place(kept));
+                });
+                let first = self.iconst(0);
+                let call = self.b.ins().call(self.h.field, &[kept, first]);
+                let inside = self.b.inst_results(call)[0];
+                // another `?` may use the same variable
+                let v = self.part(inside, k, Operand::Place(kept));
+                return Ok(self.own(v));
+            }
+            ExprKind::Show(value) => {
+                return self.library(op::SHOW, std::slice::from_ref(value), &e.ty, line)
+            }
+            ExprKind::Len(c) => return self.library(op::LEN, std::slice::from_ref(c), &e.ty, line),
+            ExprKind::Keys(c) => {
+                return self.library(op::KEYS, std::slice::from_ref(c), &e.ty, line)
+            }
+            ExprKind::Values(c) => {
+                return self.library(op::VALUES, std::slice::from_ref(c), &e.ty, line)
+            }
+            ExprKind::MapGet { base, key } => {
+                let args = self.exprs([&**base, &**key])?;
+                return self.op(op::MAP_GET, &args, &e.ty, line);
+            }
+            ExprKind::Has { base, key } => {
+                let args = self.exprs([&**base, &**key])?;
+                return self.op(op::HAS, &args, &e.ty, line);
+            }
+            ExprKind::MathCall {
+                f: MathFn::Sqrt,
+                args,
+            } if args.len() == 1 => {
+                let x = self.value(&args[0])?;
+                self.b.ins().sqrt(x)
+            }
+            ExprKind::StrCall { f, args } => {
+                let what = op::STRING | i64::from(f.code()) << op::MEMBER_SHIFT;
+                return self.library(what, args, &e.ty, line);
+            }
+            ExprKind::ListCall { f, args } => {
+                let what = op::LIST | i64::from(f.code()) << op::MEMBER_SHIFT;
+                return self.library(what, args, &e.ty, line);
+            }
+            ExprKind::MathCall { f, args } => {
+                let what = op::MATH | i64::from(f.code()) << op::MEMBER_SHIFT;
+                return self.library(what, args, &e.ty, line);
+            }
+            ExprKind::IoCall { f, args } => {
+                let what = op::IO | i64::from(f.code()) << op::MEMBER_SHIFT;
+                return self.library(what, args, &e.ty, line);
             }
             ExprKind::Spawn { .. } | ExprKind::Await(_) | ExprKind::Yield => {
                 return unsupported("async tasks", line)
             }
-            ExprKind::Concat(parts) => return self.join_parts(parts, line).map(Some),
-            ExprKind::Show(_) => return unsupported("interpolating this value", line),
-            ExprKind::StrCall {
-                f: StrFn::IntToStr | StrFn::FloatToStr | StrFn::BoolToStr,
-                args,
-            } if args.len() == 1 => return self.text_of(&args[0], line).map(Some),
-            ExprKind::StrCall { .. } => return unsupported("string library functions", line),
-            ExprKind::ListCall { .. } => return unsupported("list library functions", line),
-            ExprKind::IoCall { .. } => return unsupported("input/output functions", line),
-            ExprKind::MathCall { .. } => return unsupported("math library functions", line),
-            ExprKind::StructNew { .. } => return unsupported("structs", line),
-            ExprKind::EnumNew { def: 0 | 1, .. } | ExprKind::Unwrap(_) | ExprKind::Try { .. } => {
-                return unsupported("`Result` and `Option` values", line)
-            }
-            ExprKind::EnumNew { .. } if matches!(e.ty, Type::Trait(_)) => {
-                return unsupported("traits", line)
-            }
-            ExprKind::EnumNew { .. } | ExprKind::IsVariant { .. } => {
-                return unsupported("enums", line)
-            }
-            // only occurs inside `Ok()`, which is refused above
-            ExprKind::Unit => return unsupported("`Result` values", line),
-            ExprKind::MapLit(_)
-            | ExprKind::MapGet { .. }
-            | ExprKind::Has { .. }
-            | ExprKind::Keys(_)
-            | ExprKind::Values(_) => return unsupported("maps", line),
-            ExprKind::SetLit(_) => return unsupported("sets", line),
-            ExprKind::Tuple(_) | ExprKind::TupleField { .. } => return unsupported("tuples", line),
         };
-        Ok(Some(v))
+        match k {
+            Some(k) => Ok(Operand::Number(number, k)),
+            None => unsupported("this value", line),
+        }
     }
 
-    fn call(&mut self, func: u32, args: &[Expr], line: usize) -> Res<Option<Value>> {
+    /// Like [`Gen::place`], for a value that is only looked into. With
+    /// `at_once` (nothing else runs before, and nothing of it is kept) a
+    /// global is read where it is.
+    fn inspect(&mut self, e: &Expr, at_once: bool) -> Res<(Value, Operand)> {
+        if let (ExprKind::Local(slot), true) = (&e.kind, at_once) {
+            let v = self.read(*slot, Kind::Boxed);
+            return Ok((v, Operand::Place(v)));
+        }
+        self.place(e)
+    }
+
+    fn concat(&mut self, a: Operand, b: Operand, line: usize) -> Res<Operand> {
+        let (Operand::Owned(x) | Operand::Place(x), Operand::Owned(y) | Operand::Place(y)) = (a, b)
+        else {
+            return unsupported("joining these values", line);
+        };
+        let [line, func] = self.at(line);
+        let call = self
+            .b
+            .ins()
+            .call(self.h.concat, &[self.ctx, x, y, line, func]);
+        let joined = self.b.inst_results(call)[0];
+        self.propagate_error();
+        self.release(a);
+        self.release(b);
+        Ok(Operand::Owned(joined))
+    }
+
+    fn call(&mut self, func: u32, args: &[Expr], ret: Option<Kind>, line: usize) -> Res<Operand> {
+        let before = self.temporaries.len();
         let mut vals = vec![self.ctx];
         for a in args {
-            vals.push(self.value(a)?);
+            let v = self.expr(a)?;
+            match self.own(v) {
+                Operand::Number(v, _) => vals.push(v),
+                Operand::Owned(v) | Operand::Place(v) => {
+                    self.temporaries.push(v);
+                    vals.push(v);
+                }
+                Operand::Unit => {}
+            }
         }
+        self.temporaries.truncate(before);
         // Depth is checked at the call site so the error names the caller's line.
-        let depth = self.b.ins().load(types::I64, self.mf, self.ctx, 8);
+        let depth = self
+            .b
+            .ins()
+            .load(types::I64, self.mf, self.ctx, offset::DEPTH);
         let next = self.b.ins().iadd_imm_s(depth, 1);
-        let max = self.load_max_depth();
+        let max = self
+            .b
+            .ins()
+            .load(types::I64, self.mf, self.ctx, offset::MAX_DEPTH);
         let too_deep = self.b.ins().icmp(IntCC::SignedGreaterThan, next, max);
         self.guard(too_deep, code::CALL_DEPTH, line);
-        self.b.ins().store(self.mf, next, self.ctx, 8);
+        self.b.ins().store(self.mf, next, self.ctx, offset::DEPTH);
         self.burn_fuel(line);
         let fref = match self.callees.get(&func) {
             Some(r) => *r,
@@ -825,60 +1337,58 @@ impl Gen<'_, '_> {
             }
         };
         let inst = self.b.ins().call(fref, &vals);
-        let res = self.b.inst_results(inst).first().copied();
+        let result = self.b.inst_results(inst).first().copied();
         // Restore the depth and propagate a failure recorded by the callee.
-        self.b.ins().store(self.mf, depth, self.ctx, 8);
+        self.b.ins().store(self.mf, depth, self.ctx, offset::DEPTH);
         self.propagate_error();
-        Ok(res)
+        Ok(match (result, ret) {
+            (Some(v), Some(Kind::Boxed)) => Operand::Owned(v),
+            (Some(v), Some(k)) => Operand::Number(v, k),
+            _ => Operand::Unit,
+        })
     }
 
-    fn load_max_depth(&mut self) -> Value {
-        // `max_depth` is a plain Rust field after the repr(C) prefix; its offset
-        // is fetched from the context layout at compile time.
-        let off = i32::try_from(runtime::MAX_DEPTH_OFFSET).expect("small offset");
-        self.b.ins().load(types::I64, self.mf, self.ctx, off)
-    }
-
-    fn binary(&mut self, op: BinaryOp, lhs: &Expr, rhs: &Expr, line: usize) -> Res<Value> {
+    fn binary(
+        &mut self,
+        op: BinaryOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        ty: &Type,
+        line: usize,
+    ) -> Res<Operand> {
         if matches!(op, BinaryOp::And | BinaryOp::Or) {
-            let l = self.value(lhs)?;
-            let (eval_rhs, done) = (self.b.create_block(), self.b.create_block());
+            let a = self.value(lhs)?;
+            let more = self.b.create_block();
+            let done = self.b.create_block();
             self.b.append_block_param(done, types::I8);
             if op == BinaryOp::And {
-                self.b.ins().brif(l, eval_rhs, &[], done, &[l.into()]);
+                self.b.ins().brif(a, more, &[], done, &[a.into()]);
             } else {
-                self.b.ins().brif(l, done, &[l.into()], eval_rhs, &[]);
+                self.b.ins().brif(a, done, &[a.into()], more, &[]);
             }
-            self.b.switch_to_block(eval_rhs);
+            self.b.switch_to_block(more);
             let r = self.value(rhs)?;
             self.b.ins().jump(done, &[r.into()]);
             self.b.switch_to_block(done);
-            return Ok(self.b.block_params(done)[0]);
+            return Ok(Operand::Number(self.b.block_params(done)[0], Kind::Bool));
         }
-        let a = self.value(lhs)?;
-        let b = self.value(rhs)?;
-        if lhs.ty == Type::String {
-            let (lv, fv) = (self.iconst(line as i64), self.iconst(i64::from(self.func)));
-            match op {
-                BinaryOp::Add => {
-                    let inst = self.b.ins().call(self.h.concat, &[self.ctx, a, b, lv, fv]);
-                    let r = self.b.inst_results(inst)[0];
-                    self.propagate_error();
-                    return Ok(r);
+        let both = self.exprs([lhs, rhs])?;
+        let (a, b) = match (both[0], both[1]) {
+            (Operand::Number(a, _), Operand::Number(b, _)) => (a, b),
+            (a, b) => {
+                return match op {
+                    BinaryOp::Add => self.concat(a, b, line),
+                    BinaryOp::Eq => self.op(op::EQUAL, &[a, b], ty, line),
+                    BinaryOp::Ne => match self.op(op::EQUAL, &[a, b], ty, line)? {
+                        Operand::Number(v, k) => {
+                            Ok(Operand::Number(self.b.ins().bxor_imm_s(v, 1), k))
+                        }
+                        o => Ok(o),
+                    },
+                    _ => unsupported("this operation", line),
                 }
-                BinaryOp::Eq | BinaryOp::Ne => {
-                    let inst = self.b.ins().call(self.h.str_eq, &[self.ctx, a, b]);
-                    let r = self.b.inst_results(inst)[0];
-                    let eq = self.b.ins().icmp_imm_s(IntCC::NotEqual, r, 0);
-                    return Ok(if op == BinaryOp::Eq {
-                        eq
-                    } else {
-                        self.b.ins().bxor_imm_s(eq, 1)
-                    });
-                }
-                _ => return unsupported("this string operation", line),
             }
-        }
+        };
         let float = lhs.ty == Type::Float;
         let v = match (op, float) {
             (BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul, false) => {
@@ -955,6 +1465,9 @@ impl Gen<'_, '_> {
                 self.b.ins().icmp(cc, a, b)
             }
         };
-        Ok(v)
+        match kind_of(ty, line)? {
+            Some(k) => Ok(Operand::Number(v, k)),
+            None => unsupported("this operation", line),
+        }
     }
 }

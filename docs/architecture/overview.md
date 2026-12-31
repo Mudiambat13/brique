@@ -16,12 +16,13 @@ source ─lex─▶ tokens ─parse─▶ AST ─check─▶ typed HIR ─emit�
 | `brique-types` | the `Type` enum | — |
 | `brique-semantics` | scopes, inference, type checking, typed HIR | ast, types |
 | `brique-bytecode` | `Op`, `Module`, `.bbc` codec, verifier | — |
-| `brique-vm` | reference interpreter, runtime limits | bytecode |
+| `brique-vm` | reference interpreter, runtime limits | bytecode, values |
 | `brique-stone` | manifest, version constraints, lockfile, package resolution and download | lexer |
 | `brique-compiler` | HIR → bytecode emitter, phase orchestration | all of the above |
 | `brique-ffi` | binds and calls scalar C functions (`libloading`); the other crate with `unsafe` (`call.rs`) | types |
-| `brique-runtime` | what compiled programs call (printing, strings, errors); also built as a static library that executables are linked with; `unsafe` | — |
-| `brique-native` | HIR → machine code with Cranelift, scalar subset: JIT, and object files linked into executables; `unsafe` confined to `ffi.rs` | semantics, runtime, vm (error type, limits) |
+| `brique-values` | run-time values, printing, comparison and the built-in functions, shared by the VM and compiled programs | types |
+| `brique-runtime` | what compiled programs call; also built as a static library that executables are linked with; `unsafe` | types, values |
+| `brique-native` | HIR → machine code with Cranelift: JIT, and object files linked into executables; `unsafe` confined to `ffi.rs` | semantics, runtime, vm (limits) |
 | `brique-cli` | `brique` executable | compiler, vm, bytecode, native (optional feature) |
 
 Rules enforced by the graph: the AST and bytecode crates know nothing about the
@@ -35,3 +36,10 @@ The native backend (`brique-native`) compiles the typed HIR directly, not
 bytecode, and refuses what it does not support before running anything. It must
 produce the same observable behavior as the VM, which stays the reference for conformance (the end-to-end fixtures under
 `tests/` are the seed of that suite).
+
+In compiled code a number is held in a register and any other value in a box
+with exactly one owner: a variable, or a temporary of the expression being
+evaluated. Passing a value on gives the box away or makes another one, which only
+copies a reference count; changing a value first copies it if it is shared, as
+in the VM. Boxes are freed when their variable is replaced and when the function
+returns. After a run-time error nothing is freed, since the program ends.

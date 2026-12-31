@@ -1,0 +1,154 @@
+// Values shared, copied and replaced in ways that a compiler which manages
+// memory itself could get wrong.
+struct Item {
+    name: String,
+    tags: List<String>
+}
+
+enum Tree {
+    Leaf,
+    Node(Tree, Item, Tree)
+}
+
+var names = ["a", "b"];
+var item = Item { name: "first", tags: ["x"] };
+var count = 0;
+var label = "start";
+
+fn change() -> String {
+    names = ["changed"];
+    push(names, "again");
+    item.name = "second" + to_string(count);
+    item = Item { name: item.name + "!", tags: [] };
+    label = label + ".";
+    count += 1;
+    return "c";
+}
+
+// the first operand is read before the call changes it
+print(names[0] + change() + names[0]);
+print(item.name + change() + item.name);
+print([item.name, change(), item.name, label]);
+print((names, change(), names, item));
+print(label == label + change());
+print(names[len(change()) - 1]);
+
+fn pick(items: List<Item>, i: Int) -> Result<String, String> {
+    if i >= len(items) {
+        return Err("no item {i}");
+    }
+    return Ok(items[i].name);
+}
+
+// `?` leaves while other operands are waiting
+fn join_all(items: List<Item>, i: Int, j: Int) -> Result<String, String> {
+    let parts = [pick(items, 0)? + "-", "k" + pick(items, i)?, pick(items, j)?];
+    return Ok(join(parts, "/") + "{pick(items, i)?}{pick(items, j)?}");
+}
+
+fn first_tag(o: Option<Item>) -> Option<String> {
+    let tags = o?.tags;
+    if len(tags) == 0 {
+        return None;
+    }
+    return Some(tags[0]);
+}
+
+let items = [Item { name: "p", tags: ["t"] }, Item { name: "q", tags: [] }];
+print(join_all(items, 1, 0));
+print(join_all(items, 1, 2));
+print(join_all(items, 5, 0));
+print(first_tag(Some(items[0])));
+print(first_tag(Some(items[1])));
+print(first_tag(None));
+
+// a variable replaced by a part of itself, and changed copies
+var nested = [[1, 2], [3]];
+nested = [nested[1], nested[0], nested[1]];
+let copy = nested;
+nested[0][0] = 9;
+push(nested, nested[0]);
+print(nested);
+print(copy);
+var it = items[0];
+it.tags = it.tags;
+it.tags = [it.tags[0], it.name];
+it.tags[0] = it.tags[1] + it.tags[0];
+it.name = it.tags[1] + it.name;
+print(it);
+print(items[0]);
+
+fn insert_name(t: Tree, name: String) -> Tree {
+    match t {
+        Tree::Leaf => { return Tree::Node(Tree::Leaf, Item { name: name, tags: [name] }, Tree::Leaf); }
+        Tree::Node(l, i, r) => {
+            if len(name) < len(i.name) {
+                return Tree::Node(insert_name(l, name), i, r);
+            }
+            return Tree::Node(l, i, insert_name(r, name));
+        }
+    }
+}
+
+fn walk(t: Tree) -> String {
+    return match t {
+        Tree::Leaf => ".",
+        Tree::Node(l, i, r) => "({walk(l)}{i.name}{walk(r)})"
+    };
+}
+
+var tree = Tree::Leaf;
+for n in ["ccc", "a", "dddd", "bb", "a"] {
+    tree = insert_name(tree, n);
+}
+print(walk(tree));
+
+// leaving loops and functions with values alive
+fn search(lists: List<List<String>>, wanted: String) -> String {
+    var seen = "";
+    for l in lists {
+        let head = "<" + join(l, "") + ">";
+        for s in l {
+            let quoted = "'{s}'";
+            if s == "skip" { continue; }
+            if s == "stop" { break; }
+            if s == wanted { return head + quoted + seen; }
+            seen = seen + s;
+        }
+    }
+    return "none" + seen;
+}
+
+print(search([["u", "skip", "v"], ["stop", "w"], ["z"]], "z"));
+print(search([["u"]], "z"));
+
+// maps and sets of values
+var m: Map<String, List<Int>> = { "k": [1] };
+m["k"] = m["k"];
+m["l"] = [len(m), 5];
+let before = m;
+remove(m, "k");
+print(m);
+print(before["k"]);
+print(contains(m, "k") || contains(before, "k"));
+var s = { "x", "y" };
+insert(s, join(keys(before), ""));
+print(s);
+print(values(before));
+
+// a value on either side of a choice
+let c = if_text(true, "yes", "no") + if_text(false, "yes", "no");
+fn if_text(b: Bool, x: String, y: String) -> String {
+    return match b {
+        true => x,
+        false => y + x
+    };
+}
+print(c);
+var i = 0;
+var text = "";
+while i < 2000 {
+    text = "{i}" + substr(text + "abc", 0, min(len(text) + 3, 20));
+    i += 1;
+}
+print(text);

@@ -7,7 +7,7 @@ use std::process::Command;
 
 use brique_compiler::{check, compile_verified};
 use brique_diagnostics::SourceFile;
-use brique_native::{build, NativeError};
+use brique_native::{build, NativeError, Options};
 use brique_vm::{run, Limits};
 
 struct Dir(PathBuf);
@@ -45,7 +45,11 @@ fn vm(file: &SourceFile) -> Ran {
 fn executable(dir: &Dir, file: &SourceFile, release: bool) -> Option<Ran> {
     let hir = check(file).ok()?;
     let exe = dir.0.join("program");
-    match build(&hir, file, &exe, release) {
+    let options = Options {
+        release,
+        allow_fs: false,
+    };
+    match build(&hir, file, &exe, options) {
         Err(NativeError::Unsupported(_)) => return None,
         r => r.unwrap(),
     }
@@ -88,7 +92,7 @@ fn whole_corpus_agrees() {
             }
         }
     }
-    assert!(compared >= 16, "only {compared} executables compared");
+    assert!(compared >= 100, "only {compared} executables compared");
 }
 
 #[test]
@@ -135,9 +139,45 @@ fn an_executable_has_no_instruction_limit() {
 }
 
 #[test]
+fn text_made_in_a_loop_is_freed() {
+    // two gigabytes of text in all: this needs the memory to be given back
+    let dir = Dir::new("memory");
+    let src = "var s = \"0123456789abcdef\";\nvar i = 0;\nwhile i < 16 { s = s + s; i += 1; }\nvar n = 0;\nfor k in 0..2000 { let t = s + \"{k}\"; let l = [t]; n += len(l) + len(t); }\nprint(n);\n";
+    let file = SourceFile::new("t.bq", src);
+    let hir = check(&file).unwrap();
+    let exe = dir.0.join("program");
+    build(&hir, &file, &exe, Options::default()).unwrap();
+    let o = Command::new("sh")
+        .args(["-c", "ulimit -v 1200000; exec \"$0\""])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert_eq!(vm(&file).0, String::from_utf8(o.stdout).unwrap());
+    assert!(o.status.success());
+}
+
+#[test]
+fn files_need_a_permission_given_when_building() {
+    let dir = Dir::new("files");
+    let file = SourceFile::new("t.bq", "print(file_exists(\"/\"));\n");
+    let hir = check(&file).unwrap();
+    let exe = dir.0.join("program");
+    for allow_fs in [false, true] {
+        let options = Options {
+            release: false,
+            allow_fs,
+        };
+        build(&hir, &file, &exe, options).unwrap();
+        let o = Command::new(&exe).output().unwrap();
+        assert_eq!(o.status.success(), allow_fs);
+        assert_eq!(o.stdout == b"true\n", allow_fs);
+    }
+}
+
+#[test]
 fn nothing_is_written_for_an_unsupported_program() {
     let dir = Dir::new("unsupported");
-    let file = SourceFile::new("t.bq", "print([1, 2]);\n");
+    let file = SourceFile::new("t.bq", "async fn f() { }\nawait f();\n");
     assert!(executable(&dir, &file, false).is_none());
     assert!(!dir.0.join("program").exists());
 }

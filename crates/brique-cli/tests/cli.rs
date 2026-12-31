@@ -702,7 +702,7 @@ fn native_flag_matches_the_vm_and_refuses_unsupported_programs() {
 
     // Outside the subset: exit code 6, nothing printed.
     let lists = dir.join("lists.bq");
-    fs::write(&lists, "print(1);\nlet xs = [1, 2];\nprint(len(xs));\n").unwrap();
+    fs::write(&lists, "print(1);\nasync fn f() { }\nawait f();\n").unwrap();
     let nat = brique()
         .args(["run", "--native"])
         .arg(&lists)
@@ -1171,9 +1171,9 @@ fn build_makes_an_executable_that_runs_alone() {
     assert_eq!(go(&["clean"]), (0, "nothing to delete\n".into()));
 
     // errors: refused program, compile error, no linker, bad names
-    fs::write(dir.join("list.bq"), "print([1]);\n").unwrap();
+    fs::write(dir.join("list.bq"), "async fn f() { }\nawait f();\n").unwrap();
     let (code, text) = go(&["build", "list.bq"]);
-    assert!(code == 6 && text.contains("`List<Int>`"), "{text}");
+    assert!(code == 6 && text.contains("async tasks"), "{text}");
     assert!(!dir.join("list").exists());
     fs::write(dir.join("bad.bq"), "print(x);\n").unwrap();
     assert_eq!(go(&["build", "bad.bq"]).0, 1);
