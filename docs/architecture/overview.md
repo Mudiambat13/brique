@@ -20,7 +20,8 @@ source ─lex─▶ tokens ─parse─▶ AST ─check─▶ typed HIR ─emit�
 | `brique-stone` | manifest, version constraints, lockfile, package resolution and download | lexer |
 | `brique-compiler` | HIR → bytecode emitter, phase orchestration | all of the above |
 | `brique-ffi` | binds and calls scalar C functions (`libloading`); the other crate with `unsafe` (`call.rs`) | types |
-| `brique-native` | HIR → machine code with Cranelift (JIT), scalar subset; `unsafe` confined to `ffi.rs` | semantics, vm (error type, limits) |
+| `brique-runtime` | what compiled programs call (printing, strings, errors); also built as a static library that executables are linked with; `unsafe` | — |
+| `brique-native` | HIR → machine code with Cranelift, scalar subset: JIT, and object files linked into executables; `unsafe` confined to `ffi.rs` | semantics, runtime, vm (error type, limits) |
 | `brique-cli` | `brique` executable | compiler, vm, bytecode, native (optional feature) |
 
 Rules enforced by the graph: the AST and bytecode crates know nothing about the

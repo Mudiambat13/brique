@@ -10,6 +10,11 @@ The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
+- `brique build` makes executables: object files from Cranelift, linked by the
+  system's C compiler with a runtime `brique` carries. Same programs as
+  `run --native` (`Int`, `Float`, `Bool`, `String`, functions); `--release`
+  optimizes. Only for the system `brique` runs on, and not on Windows.
+  `brique clean` deletes the project's executable.
 - Stone, the package manager: `[dependencies]` in `brique.toml` accepts local
   directories (`path`) and git repositories (`git`, with `tag`, `branch` or
   `rev`), each with an optional version constraint. `brique.lock` records the
@@ -74,6 +79,8 @@ recompiled.
   `{{` and `}}` for literal braces.
 
 ### Fixed
+- `run --native` crashed on deep recursion of functions with hundreds of
+  variables; compiled code now has a stack sized for the call-depth limit.
 - The `brique` command no longer panics (exit code 101) when its output pipe is
   closed, as in `brique help | head -1`.
 - `brique fmt` no longer reports an internal error on input such as `: :`.

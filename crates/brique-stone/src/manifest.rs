@@ -471,7 +471,7 @@ pub fn init(dir: &Path, library: bool) -> Result<PathBuf, String> {
     };
     for (path, text) in [
         (src.join(file), code),
-        (dir.join(".gitignore"), "/.brique\n*.bbc\n"),
+        (dir.join(".gitignore"), "/.brique\n/build\n*.bbc\n"),
     ] {
         if !path.exists() {
             std::fs::write(&path, text)

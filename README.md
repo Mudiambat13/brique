@@ -126,6 +126,7 @@ while i < 10 {
 | `brique run [--native] [--allow-ffi] [--allow-fs] [--max-steps N] [--max-depth N] <file.bq \| file.bbc>` | compile if needed, verify, run (`--native`: JIT, see below) |
 | `brique check <file.bq>` | parse and type-check only |
 | `brique compile <file.bq> [-o out.bbc]` | write verified bytecode |
+| `brique build [file.bq] [-o out] [--release] [--target T]` | make an executable (see below); `brique clean` deletes it |
 | `brique lsp` | language server over stdin/stdout (Language Server Protocol): live diagnostics (errors and warnings) of the open file, with imported modules read from disk. No hover, go-to-definition or completion yet |
 | `brique doc [file.bq] [-o out.md]` | Markdown API documentation from `///` comments on top-level `fn`/`struct`/`enum` (the run of `///` lines directly above the item) and `//!` lines at the top of a file, for the entry file and its modules |
 | `brique repl` | interactive session: statements, `fn`/`struct`/`enum` declarations and bare expressions (printed); `:help`, `:source`, `:reset`, `:quit` |
@@ -134,7 +135,7 @@ while i < 10 {
 | `brique version` / `brique help` | |
 
 Exit codes: `0` ok · `1` compile error · `2` usage · `3` runtime error ·
-`4` I/O error · `5` invalid bytecode · `6` not supported by `--native`.
+`4` I/O error · `5` invalid bytecode · `6` not supported natively.
 
 ### Native backend (0.7.0, scalar subset)
 
@@ -150,12 +151,28 @@ the call-depth limit is capped at 10,000, and strings are only freed when the
 run ends (at most 256 MiB of string data per run). On this machine `fib(32)` takes
 0.017 s instead of 0.6 s on the VM. The backend needs Rust 1.97+; build with
 `--no-default-features` on an older toolchain to leave it out. It lives in
-`brique-native`, one of the two crates allowed to contain `unsafe` (confined to
-one file, `ffi.rs`); the other is `brique-ffi` (`call.rs`), which runs `extern fn`
-calls (VM only, `--allow-ffi`).
+`brique-native`. `unsafe` is confined to three crates: `brique-native` (`ffi.rs`),
+`brique-runtime` (what compiled code calls), and `brique-ffi` (`call.rs`), which
+runs `extern fn` calls (VM only, `--allow-ffi`).
 
-`brique build` (native compilation), `new`, `clean`,
-`add` and `remove` from the specification are **not implemented yet**.
+### Executables
+
+```sh
+brique build hello.bq            # ./hello, next to the source
+brique build --release           # in a project: build/NAME, optimized
+```
+
+`brique build` accepts the same subset as `run --native` and makes a real
+executable: Cranelift writes an object file, which is linked with a small
+runtime that `brique` carries. The result needs neither BRIQUE nor the sources.
+
+* Linking needs a C compiler: `cc`, or the one named by the variable `CC`.
+* An executable prints the same output and errors as `brique run`, with the same
+  exit codes, but has **no instruction limit**. The other limits above apply.
+* `--target` accepts only the system `brique` itself was built for; there is no
+  cross-compilation, and no debug information. Tested on Linux x86-64; macOS is
+  written but has not been tried, and Windows is refused.
+* `brique clean` deletes the executable of the project.
 
 ## Quality checks
 
@@ -181,7 +198,8 @@ crates/
   brique-bytecode     instruction set, .bbc format, verifier
   brique-vm           reference virtual machine
   brique-compiler     driver: source -> verified bytecode
-  brique-native       Cranelift JIT backend (subset), with `unsafe` in `ffi.rs`
+  brique-native       Cranelift backend (subset): JIT and executables
+  brique-runtime      what compiled programs call while they run
   brique-ffi          calls scalar C functions for `extern fn`, with `unsafe` in `call.rs`
   brique-formatter    `brique fmt`: token-based formatter that keeps comments
   brique-doc          `brique doc`: Markdown from `///` comments
@@ -200,7 +218,7 @@ added in the milestone that needs it.
 ## Roadmap
 
 0.1.0 Foundation ✅ · 0.2.0 control flow ✅ · 0.3.0 functions ✅ · 0.4.0 data types ✅ ·
-0.5.0 modules ✅ (no lockfile) · 0.6.0 optimizer and faster VM ✅ (a real typed IR is not done) · 0.7.0 native (Cranelift) ⚠️ JIT only, scalar subset (no executables) · 0.8.0 developer
+0.5.0 modules ✅ (no lockfile) · 0.6.0 optimizer and faster VM ✅ (a real typed IR is not done) · 0.7.0 native (Cranelift) ⚠️ scalar subset, no cross-compilation · 0.8.0 developer
 tools ✅ (LSP: diagnostics only) · 0.9.0 runtime & stdlib ✅ (VM only; no networking; FFI scalars only; async cooperative only) · 1.0.0 stable.
 
 ## Documentation

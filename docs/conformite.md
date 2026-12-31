@@ -27,6 +27,7 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | `Option` | `Some(1)`, `None`, `?`, `match` |
 | Traits | `impl Shape for Circle { .. }`, `List<Shape>` |
 | Génériques | `struct Pair<A, B>`, `fn f<T: Shape>(..)` |
+| Exécutables | `brique build --release` |
 | Paquets (Stone) | `stone add geo --path ../geo` |
 
 Incompatibilité : `Option` ne peut plus nommer un type à vous. `const`, `impl`
@@ -38,7 +39,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 |---|---|---|
 | Rust, Cargo, monorepo, `.bq`, `.bbc`, CLI `brique` | ✅ | |
 | Typage statique avec inférence, VM, UTF-8 | ✅ | |
-| Cranelift | 🟡 | exécution JIT seulement |
+| Cranelift | 🟡 | JIT et exécutables, pour une partie du langage |
 | BRIQUE IR | ❌ | HIR typé → bytecode directement ; l'optimiseur travaille sur le bytecode |
 | Crates demandées | 🟡 | manquent `ir`, `codegen` (remplacé par `native`), `runtime`, `stdlib`, `project`, `package`, `test` ; en plus : `native`, `ffi`, `doc`, `lsp` |
 | Dossiers `compiler/`, `stdlib/`, `benchmarks/`, `tools/` | ❌ | |
@@ -84,19 +85,21 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | Contraintes génériques | ✅ | `T: Forme + Autre`, sur les fonctions et les blocs `impl` |
 | Constantes de compilation | ✅ | pas d’appels de fonctions dans une constante |
 | Sûreté face à `null` | ✅ | pas de `null` ; l'absence s'écrit `Option` |
-| `unsafe` isolé, commenté et testé | ✅ | deux crates |
+| `unsafe` isolé, commenté et testé | ✅ | trois crates |
 | Pile, cadres, appels, erreurs, lignes sources, limites | ✅ | |
 | Format : en-tête, version, constantes, fonctions | ✅ | |
 | Vérification avant exécution | ✅ | essai du 31 décembre : 12 000 `.bbc` altérés, aucun plantage |
 
 ## Section 11 : compilation native
 
-| Exigence | État |
-|---|---|
-| Cranelift, appels de fonctions, fonctions du runtime | 🟡 `run --native`, scalaires et chaînes |
-| Fichiers objets, édition de liens, exécutables | ❌ |
-| `brique build`, `--release`, `--target` | ❌ |
-| Niveaux d'optimisation, informations de débogage | ❌ |
+| Exigence | État | Remarque |
+|---|---|---|
+| Cranelift, appels de fonctions, fonctions du runtime | 🟡 | `Int`, `Float`, `Bool`, `String` ; ni listes, ni structures, ni enums |
+| Fichiers objets, édition de liens, exécutables | ✅ | testés en les lançant, sous Linux x86-64 ; il faut `cc` ; Windows refusé, macOS pas essayé |
+| `brique build`, `--release` | ✅ | |
+| `--target` | 🟡 | seulement le système où tourne `brique` |
+| Niveaux d'optimisation | ✅ | deux : sans, et `--release` |
+| Informations de débogage | ❌ | les erreurs donnent quand même la fonction et la ligne |
 
 ## Sections 12 et 13 : CLI et Stone
 
@@ -108,7 +111,7 @@ cahier, marchent aussi.
 |---|---|---|
 | `run`, `check`, `test`, `fmt`, `repl`, `doc`, `version`, `help` | ✅ | en plus : `init`, `compile`, `lsp` |
 | `new`, `add`, `remove` | ✅ | en plus : `install`, `update` |
-| `build`, `clean` | ❌ | |
+| `build`, `clean` | ✅ | voir la section 11 |
 | Aide claire, codes de sortie stables | ✅ | 0 à 6 |
 | Stone : installation, retrait, contraintes de version | ✅ | une seule version de chaque paquet par programme |
 | Stone : dépendances locales et Git | ✅ | Git passe par la commande `git` |
@@ -169,7 +172,7 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 | 0.1.0 à 0.4.0 | ✅ | les tags v0.1.0 à v0.3.0 |
 | 0.5.0 Modules | ✅ | |
 | 0.6.0 IR typée | 🟡 | BRIQUE IR, analyse du code mort |
-| 0.7.0 Natif | 🟡 | objets, liaison, cibles |
+| 0.7.0 Natif | 🟡 | autres cibles, listes et structures |
 | 0.8.0 Outils | 🟡 | LSP complet |
 | 0.9.0 Runtime | 🟡 | réseau, parallélisme |
 | 1.0.0 Stable | ❌ | spécification figée, binaires, politique de compatibilité |
@@ -179,5 +182,5 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Les exécutables natifs (`brique build`).
+1. Les listes, structures et enums dans le backend natif.
 2. Les autres types numériques, puis les fermetures.

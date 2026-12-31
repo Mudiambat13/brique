@@ -1,5 +1,5 @@
-//! Native backend: compiles the typed HIR to machine code with Cranelift and
-//! runs it in-process (JIT).
+//! Native backend: compiles the typed HIR to machine code with Cranelift, and
+//! either runs it in-process (JIT, [`run`]) or makes an executable ([`build`]).
 //!
 //! This slice supports `Int`, `Float`, `Bool`, `String` (literals, `+`, `==`,
 //! `!=`, `print`), `Unit`, locals, `if`, `while`, `loop`, `break`, `continue`,
@@ -17,13 +17,16 @@
 
 mod codegen;
 mod ffi;
+mod link;
 
 use std::fmt;
 use std::io::Write;
+use std::path::Path;
 
 use brique_diagnostics::SourceFile;
+use brique_runtime::{Ctx, Failure, FailureKind};
 use brique_semantics::hir;
-use brique_vm::{Limits, RuntimeError};
+use brique_vm::{Limits, RuntimeError, RuntimeErrorKind};
 
 /// Largest call depth the native backend will honour.
 pub const MAX_NATIVE_DEPTH: usize = 10_000;
@@ -50,16 +53,58 @@ impl fmt::Display for NativeError {
 
 impl std::error::Error for NativeError {}
 
+/// The system `build` makes executables for.
+pub const TARGET: &str = brique_runtime::archive::TARGET;
+
+/// Compile `program` to an executable that needs neither BRIQUE nor its
+/// sources. `release` optimizes, and removes the names of functions.
+///
+/// It behaves like [`run`], without an instruction limit.
+pub fn build(
+    program: &hir::Program,
+    file: &SourceFile,
+    output: &Path,
+    release: bool,
+) -> Result<(), NativeError> {
+    if !cfg!(unix) {
+        return Err(NativeError::Unsupported(
+            "making executables on this system".into(),
+        ));
+    }
+    let object = codegen::object(program, file, release)?;
+    link::executable(&object, output, release)
+}
+
+fn as_vm_error(e: Failure) -> RuntimeError {
+    let kind = match e.kind {
+        FailureKind::IntegerOverflow => RuntimeErrorKind::IntegerOverflow,
+        FailureKind::DivisionByZero => RuntimeErrorKind::DivisionByZero,
+        FailureKind::StepLimitExceeded => RuntimeErrorKind::StepLimitExceeded,
+        FailureKind::StringTooLong => RuntimeErrorKind::StringTooLong,
+        FailureKind::CallDepthExceeded => RuntimeErrorKind::CallDepthExceeded,
+        FailureKind::InvalidConversion => RuntimeErrorKind::InvalidConversion,
+        FailureKind::Trap => RuntimeErrorKind::Trap,
+        FailureKind::AssertionFailed => RuntimeErrorKind::AssertionFailed,
+        FailureKind::Io => RuntimeErrorKind::Io,
+    };
+    RuntimeError {
+        kind,
+        message: e.message,
+        function: e.function,
+        line: e.line,
+    }
+}
+
 /// Compile `program` to machine code and run it, writing output to `out`.
 pub fn run(
     program: &hir::Program,
     file: &SourceFile,
-    out: &mut dyn Write,
+    out: &mut (dyn Write + Send),
     limits: Limits,
 ) -> Result<(), NativeError> {
     let compiled = codegen::compile(program, file)?;
     let max_depth = limits.max_call_depth.min(MAX_NATIVE_DEPTH);
-    let mut ctx = ffi::Ctx {
+    let mut ctx = Ctx {
         fuel: i64::try_from(limits.max_steps).unwrap_or(i64::MAX),
         depth: 1,
         error: 0,
@@ -73,9 +118,10 @@ pub fn run(
         out,
         failure: None,
     };
-    ffi::call_entry(&compiled, &mut ctx);
+    ffi::call_entry(&compiled, &mut ctx)
+        .map_err(|e| NativeError::Backend(format!("cannot start the program: {e}")))?;
     match ctx.failure.take() {
-        Some(e) => Err(NativeError::Runtime(e)),
+        Some(e) => Err(NativeError::Runtime(as_vm_error(e))),
         None => Ok(()),
     }
 }

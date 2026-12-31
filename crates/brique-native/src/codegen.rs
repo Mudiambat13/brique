@@ -12,10 +12,11 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
+use cranelift_module::{default_libcall_names, DataDescription, FuncId, Linkage, Module};
+use cranelift_object::{ObjectBuilder, ObjectModule};
 
-use crate::ffi::{self, code};
 use crate::NativeError;
+use brique_runtime::{self as runtime, code};
 
 /// Compiled program. Dropping it frees the machine code.
 pub struct Compiled {
@@ -100,7 +101,7 @@ struct Shared<'p> {
 
 struct Gen<'g, 'p> {
     b: FunctionBuilder<'g>,
-    module: &'g mut JITModule,
+    module: &'g mut dyn Module,
     sh: &'g mut Shared<'p>,
     h: Helpers,
     ctx: Value,
@@ -113,37 +114,85 @@ struct Gen<'g, 'p> {
     mf: MemFlagsData,
 }
 
-pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
-    if !program.globals.is_empty() {
-        return unsupported("functions that use top-level variables", 0);
-    }
+type Isa = std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>;
+
+fn isa(builder: cranelift_codegen::isa::Builder, pic: bool, optimize: bool) -> Res<Isa> {
     let mut flags = settings::builder();
     for (k, v) in [
         ("use_colocated_libcalls", "false"),
-        ("is_pic", "false"),
-        ("opt_level", "speed"),
+        ("is_pic", if pic { "true" } else { "false" }),
+        ("opt_level", if optimize { "speed" } else { "none" }),
     ] {
         flags.set(k, v).map_err(backend)?;
     }
-    let isa = cranelift_native::builder()
-        .map_err(backend)?
-        .finish(settings::Flags::new(flags))
-        .map_err(backend)?;
+    builder.finish(settings::Flags::new(flags)).map_err(backend)
+}
+
+/// Compile to an object file that defines what `brique-runtime` asks for:
+/// `brique_entry` and the texts of the program.
+pub fn object(program: &hir::Program, file: &SourceFile, optimize: bool) -> Res<Vec<u8>> {
+    // the architecture without the extras of this processor, so that the
+    // executable also runs on another computer
+    let builder =
+        cranelift_codegen::isa::lookup_by_name(runtime::archive::TARGET).map_err(backend)?;
+    let isa = isa(builder, true, optimize)?;
+    let ob = ObjectBuilder::new(isa, "brique", default_libcall_names()).map_err(backend)?;
+    let mut module = ObjectModule::new(ob);
+    let lowered = lower(&mut module, program, file)?;
+    let texts = runtime::encode_texts(&lowered.names, &lowered.strings);
+    let length = (texts.len() as u64).to_le_bytes().to_vec();
+    for (name, bytes) in [("brique_texts", texts), ("brique_texts_length", length)] {
+        let id = module
+            .declare_data(name, Linkage::Export, false, false)
+            .map_err(backend)?;
+        let mut data = DataDescription::new();
+        data.define(bytes.into_boxed_slice());
+        data.set_align(8);
+        module.define_data(id, &data).map_err(backend)?;
+    }
+    module.finish().emit().map_err(backend)
+}
+
+/// Compile into the memory of this process.
+pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
+    let isa = isa(cranelift_native::builder().map_err(backend)?, false, true)?;
     let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
-    jb.symbol("rt_print_int", ffi::rt_print_int as *const u8);
-    jb.symbol("rt_print_float", ffi::rt_print_float as *const u8);
-    jb.symbol("rt_print_bool", ffi::rt_print_bool as *const u8);
-    jb.symbol("rt_print_str", ffi::rt_print_str as *const u8);
-    jb.symbol("rt_fail", ffi::rt_fail as *const u8);
-    jb.symbol("rt_fail_conv", ffi::rt_fail_conv as *const u8);
-    jb.symbol("rt_fail_assert", ffi::rt_fail_assert as *const u8);
-    jb.symbol("rt_fmod", ffi::rt_fmod as *const u8);
-    jb.symbol("rt_concat", ffi::rt_concat as *const u8);
-    jb.symbol("rt_int_to_str", ffi::rt_int_to_str as *const u8);
-    jb.symbol("rt_float_to_str", ffi::rt_float_to_str as *const u8);
-    jb.symbol("rt_bool_to_str", ffi::rt_bool_to_str as *const u8);
-    jb.symbol("rt_str_eq", ffi::rt_str_eq as *const u8);
+    jb.symbol("rt_print_int", runtime::rt_print_int as *const u8);
+    jb.symbol("rt_print_float", runtime::rt_print_float as *const u8);
+    jb.symbol("rt_print_bool", runtime::rt_print_bool as *const u8);
+    jb.symbol("rt_print_str", runtime::rt_print_str as *const u8);
+    jb.symbol("rt_fail", runtime::rt_fail as *const u8);
+    jb.symbol("rt_fail_conv", runtime::rt_fail_conv as *const u8);
+    jb.symbol("rt_fail_assert", runtime::rt_fail_assert as *const u8);
+    jb.symbol("rt_fmod", runtime::rt_fmod as *const u8);
+    jb.symbol("rt_concat", runtime::rt_concat as *const u8);
+    jb.symbol("rt_int_to_str", runtime::rt_int_to_str as *const u8);
+    jb.symbol("rt_float_to_str", runtime::rt_float_to_str as *const u8);
+    jb.symbol("rt_bool_to_str", runtime::rt_bool_to_str as *const u8);
+    jb.symbol("rt_str_eq", runtime::rt_str_eq as *const u8);
     let mut module = JITModule::new(jb);
+    let lowered = lower(&mut module, program, file)?;
+    module.finalize_definitions().map_err(backend)?;
+    let entry = module.get_finalized_function(lowered.entry);
+    Ok(Compiled {
+        entry,
+        strings: lowered.strings,
+        func_names: lowered.names,
+        _module: module,
+    })
+}
+
+struct Lowered {
+    entry: FuncId,
+    strings: Vec<String>,
+    names: Vec<String>,
+}
+
+/// Define every function of the program in `module`.
+fn lower(module: &mut dyn Module, program: &hir::Program, file: &SourceFile) -> Res<Lowered> {
+    if !program.globals.is_empty() {
+        return unsupported("functions that use top-level variables", 0);
+    }
     let ptr = module.target_config().pointer_type();
 
     // Every function takes the context pointer first: (ctx, params..) -> ret?
@@ -175,8 +224,13 @@ pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
     }
     let mut func_ids = Vec::new();
     for (i, sig) in sigs.iter().enumerate() {
+        let (name, linkage) = if i == 0 {
+            ("brique_entry".to_string(), Linkage::Export)
+        } else {
+            (format!("brique_fn_{i}"), Linkage::Local)
+        };
         let id = module
-            .declare_function(&format!("brique_fn_{i}"), Linkage::Local, sig)
+            .declare_function(&name, linkage, sig)
             .map_err(backend)?;
         func_ids.push(id);
     }
@@ -198,7 +252,7 @@ pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
             (&f.body, &f.params)
         };
         gen_function(
-            &mut module,
+            module,
             &mut sh,
             &mut ctx,
             &mut fb_ctx,
@@ -210,18 +264,15 @@ pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
             .define_function(sh.func_ids[i], &mut ctx)
             .map_err(backend)?;
     }
-    module.finalize_definitions().map_err(backend)?;
-    let entry = module.get_finalized_function(sh.func_ids[0]);
-    Ok(Compiled {
-        entry,
+    Ok(Lowered {
+        entry: sh.func_ids[0],
         strings: sh.strings,
-        func_names: names,
-        _module: module,
+        names,
     })
 }
 
 fn gen_function(
-    module: &mut JITModule,
+    module: &mut dyn Module,
     sh: &mut Shared<'_>,
     ctx: &mut Context,
     fb_ctx: &mut FunctionBuilderContext,
@@ -275,7 +326,7 @@ fn gen_function(
 }
 
 fn declare_helpers(
-    module: &mut JITModule,
+    module: &mut dyn Module,
     b: &mut FunctionBuilder<'_>,
     ptr: cranelift_codegen::ir::Type,
 ) -> Res<Helpers> {
@@ -784,7 +835,7 @@ impl Gen<'_, '_> {
     fn load_max_depth(&mut self) -> Value {
         // `max_depth` is a plain Rust field after the repr(C) prefix; its offset
         // is fetched from the context layout at compile time.
-        let off = i32::try_from(ffi::MAX_DEPTH_OFFSET).expect("small offset");
+        let off = i32::try_from(runtime::MAX_DEPTH_OFFSET).expect("small offset");
         self.b.ins().load(types::I64, self.mf, self.ctx, off)
     }
 

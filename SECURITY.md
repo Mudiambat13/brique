@@ -37,9 +37,9 @@ with an error. **Total memory is not capped**: a program can still exhaust it.
 
 ## `unsafe` Rust
 
-The workspace forbids `unsafe` code, with two exceptions: `brique-ffi`
-(`call.rs`, calling C functions) and `brique-native` (`ffi.rs`, the interface
-between JIT-compiled code and the runtime).
+The workspace forbids `unsafe` code, with three exceptions: `brique-ffi`
+(`call.rs`, calling C functions), `brique-native` (`ffi.rs`, calling the machine
+code it made) and `brique-runtime` (the functions that machine code calls).
 
 ## Dependencies
 

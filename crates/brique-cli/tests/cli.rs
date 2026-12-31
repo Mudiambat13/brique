@@ -1119,3 +1119,79 @@ fn closed_output_pipes_do_not_panic() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(feature = "native", unix))]
+#[test]
+fn build_makes_an_executable_that_runs_alone() {
+    let dir = std::env::temp_dir().join(format!("brique-build-cli-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("away")).unwrap();
+    let go = |args: &[&str]| {
+        let o = brique().args(args).current_dir(&dir).output().unwrap();
+        (
+            o.status.code().unwrap(),
+            format!("{}{}", stdout(&o), stderr(&o)),
+        )
+    };
+    assert_eq!(go(&["init"]).0, 0);
+    fs::write(
+        dir.join("brique.toml"),
+        "[package]\nname = \"demo\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/main.bq"),
+        "import tools;\nprint(tools::twice(21));\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/tools.bq"),
+        "pub fn twice(n: Int) -> Int { return n * 2; }\n",
+    )
+    .unwrap();
+    for args in [&["build"][..], &["build", "--release"]] {
+        let (code, text) = go(args);
+        assert_eq!((code, text.as_str()), (0, "built build/demo\n"));
+        // moved elsewhere, without its sources
+        fs::rename(dir.join("build/demo"), dir.join("away/demo")).unwrap();
+        let o = Command::new(dir.join("away/demo"))
+            .current_dir("/")
+            .output()
+            .unwrap();
+        assert_eq!(stdout(&o), "42\n");
+    }
+
+    // the system it is made for
+    let (code, text) = go(&["build", "--target", "sparc-sun-solaris"]);
+    assert_eq!(code, 6);
+    let own = text.split('`').rev().nth(1).unwrap().to_string();
+    assert_eq!(go(&["build", "--target", &own]).0, 0);
+    assert_eq!(go(&["clean"]), (0, "deleted build/demo\n".into()));
+    assert!(!dir.join("build").exists());
+    assert_eq!(go(&["clean"]), (0, "nothing to delete\n".into()));
+
+    // errors: refused program, compile error, no linker, bad names
+    fs::write(dir.join("list.bq"), "print([1]);\n").unwrap();
+    let (code, text) = go(&["build", "list.bq"]);
+    assert!(code == 6 && text.contains("`List<Int>`"), "{text}");
+    assert!(!dir.join("list").exists());
+    fs::write(dir.join("bad.bq"), "print(x);\n").unwrap();
+    assert_eq!(go(&["build", "bad.bq"]).0, 1);
+    fs::write(dir.join("ok.bq"), "print(1);\n").unwrap();
+    let o = brique()
+        .args(["build", "ok.bq"])
+        .env("CC", "/no/such/cc")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(4));
+    assert!(
+        stderr(&o).contains("install a C compiler"),
+        "{}",
+        stderr(&o)
+    );
+    assert_eq!(go(&["build", "ok.bq", "-o", "away"]).0, 2);
+    assert_eq!(go(&["build", "ok.bq", "-o", "ok.bq"]).0, 2);
+    assert_eq!(go(&["build", "ok.bq"]), (0, "built ok\n".into()));
+    let _ = fs::remove_dir_all(&dir);
+}

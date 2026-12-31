@@ -153,6 +153,17 @@ fn deep_recursion_below_the_limit_works() {
 }
 
 #[test]
+fn deep_recursion_of_a_large_function_works() {
+    let lets: String = (0..400).map(|i| format!("let v{i} = n * {i};\n")).collect();
+    let sum: String = (0..400).map(|i| format!("r += v{i} % 2;\n")).collect();
+    let (a, b) = both(&format!(
+        "fn f(n: Int) -> Int {{\nif n == 0 {{ return 0; }}\n{lets}var r = f(n - 1);\n{sum}return r % 1000;\n}}\nprint(f(9000));\n"
+    ));
+    assert_eq!(a, b);
+    assert!(a.is_ok());
+}
+
+#[test]
 fn unsupported_programs_are_refused_before_running() {
     for src in [
         "let xs = [1, 2];\nprint(\"never\");\nprint(len(xs));\n",

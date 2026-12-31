@@ -1,0 +1,15 @@
+[package]
+name = "brique-runtime"
+description = "What compiled BRIQUE programs call while they run, for the JIT and for executables"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# No dependencies: `build.rs` compiles `src/lib.rs` a second time, by itself,
+# into the archive that executables are linked with.
+
+# One of the crates that may contain `unsafe`: compiled code calls it.
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(brique_standalone)"] }

@@ -7,7 +7,7 @@
 //! * 3 runtime error in the program
 //! * 4 I/O error (cannot read or write a file) or package error
 //! * 5 invalid bytecode file
-//! * 6 program outside what the native backend supports (`run --native`)
+//! * 6 program outside what the native backend supports (`run --native`, `build`)
 
 #[macro_use]
 mod output;
@@ -69,15 +69,20 @@ COMMANDS:
     init [--lib] [dir]             Create brique.toml and src/main.bq (--lib: src/lib.bq)
     add, remove, install, update   Manage the dependencies: the same as `stone add`, etc.
                                    (see `stone help`)
+    build [file.bq] [-o <out>] [--release] [--target T]
+                                   Make an executable; it needs `cc` to link, and supports the
+                                   same programs as `run --native`. A project's goes to
+                                   build/NAME. --release optimizes it
+    clean                          Delete what `build` made for ./brique.toml
     compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
-                                   Without a file, `run`, `check` and `compile` use the
+                                   Without a file, `run`, `check`, `build` and `compile` use the
                                    `entry` of ./brique.toml
     version                        Print the version
     help                           Print this help
 
 EXIT CODES:
     0 success   1 compile error   2 usage error
-    3 runtime error   4 I/O or package error   5 invalid bytecode   6 not supported by --native
+    3 runtime error   4 I/O or package error   5 invalid bytecode   6 not supported natively
 ";
 
 fn main() -> ExitCode {
@@ -110,6 +115,11 @@ fn dispatch(args: &[String]) -> u8 {
             _ => usage_error("`brique check` takes at most one file"),
         },
         "compile" => cmd_compile(rest),
+        "build" => cmd_build(rest),
+        "clean" => match rest {
+            [] => cmd_clean(),
+            _ => usage_error("`brique clean` takes no arguments"),
+        },
         "fmt" => cmd_fmt(rest),
         "test" => cmd_test(rest),
         "doc" => cmd_doc(rest),
@@ -263,8 +273,7 @@ fn cmd_run_native(path: &Path, limits: Limits) -> u8 {
         }
     };
     show_warnings(&file, &hir.warnings);
-    let stdout = std::io::stdout();
-    let mut out = BufWriter::new(stdout.lock());
+    let mut out = BufWriter::new(std::io::stdout());
     let result = brique_native::run(&hir, &file, &mut out, limits);
     let flushed = out.flush();
     match result {
@@ -359,6 +368,137 @@ fn cmd_run(path: &Path, limits: Limits) -> u8 {
             EXIT_RUNTIME
         }
     }
+}
+
+/// Where `brique build` puts the executable of a project.
+const BUILD_DIR: &str = "build";
+
+fn project_output(m: &manifest::Manifest) -> PathBuf {
+    Path::new(BUILD_DIR).join(format!("{}{}", m.name, std::env::consts::EXE_SUFFIX))
+}
+
+/// `brique build`: an executable from a program.
+fn cmd_build(args: &[String]) -> u8 {
+    let (mut input, mut output, mut release) = (None::<&str>, None::<PathBuf>, false);
+    let mut target = None::<&str>;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--release" => release = true,
+            "-o" | "--output" => match it.next() {
+                Some(p) => output = Some(PathBuf::from(p)),
+                None => return usage_error("`-o` needs a file name"),
+            },
+            "--target" => match it.next() {
+                Some(t) => target = Some(t),
+                None => {
+                    return usage_error(
+                        "`--target` needs a system, as in `x86_64-unknown-linux-gnu`",
+                    )
+                }
+            },
+            s if s.starts_with('-') => return usage_error(&format!("unknown option `{s}`")),
+            s => {
+                if input.replace(s).is_some() {
+                    return usage_error("`brique build` takes at most one file");
+                }
+            }
+        }
+    }
+    let (input, default) = match input {
+        Some(f) => {
+            let p = PathBuf::from(f);
+            if p.extension().is_none_or(|e| e != "bq") {
+                return usage_error("`brique build` needs a .bq source file");
+            }
+            let out = p.with_extension(std::env::consts::EXE_EXTENSION);
+            (p, out)
+        }
+        None => match manifest::load(Path::new(".")) {
+            Ok((_, p)) if p.ends_with(manifest::LIB_FILE) => {
+                return usage_error("this package is a library: it has no program to build")
+            }
+            Ok((m, p)) => (p, project_output(&m)),
+            Err(m) => return usage_error(&m),
+        },
+    };
+    build(&input, &output.unwrap_or(default), release, target)
+}
+
+#[cfg(not(feature = "native"))]
+fn build(_input: &Path, _output: &Path, _release: bool, _target: Option<&str>) -> u8 {
+    usage_error("this build of brique has no native backend (built without the `native` feature)")
+}
+
+#[cfg(feature = "native")]
+fn build(input: &Path, output: &Path, release: bool, target: Option<&str>) -> u8 {
+    if let Some(t) = target.filter(|t| *t != brique_native::TARGET) {
+        errln!(
+            "error: cannot build for `{t}`: this brique only makes executables for `{}`",
+            brique_native::TARGET
+        );
+        return EXIT_UNSUPPORTED;
+    }
+    if output.is_dir() || output.extension().is_some_and(|e| e == "bq") {
+        return usage_error(&format!(
+            "`{}` cannot be the executable; choose a file with `-o`",
+            output.display()
+        ));
+    }
+    let file = match read_source(input) {
+        Ok(f) => f,
+        Err(LoadError::Io(m)) => {
+            errln!("error: {m}");
+            return EXIT_IO;
+        }
+    };
+    let hir = match check(&file) {
+        Ok(h) => h,
+        Err(d) => {
+            report(&file, &d);
+            return EXIT_COMPILE;
+        }
+    };
+    show_warnings(&file, &hir.warnings);
+    if let Some(dir) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            errln!("error: cannot create `{}`: {e}", dir.display());
+            return EXIT_IO;
+        }
+    }
+    match brique_native::build(&hir, &file, output, release) {
+        Ok(()) => {
+            outln!("built {}", output.display());
+            EXIT_OK
+        }
+        Err(e @ brique_native::NativeError::Unsupported(_)) => {
+            errln!("error: {e}");
+            errln!("note: `brique run` runs it on the VM");
+            EXIT_UNSUPPORTED
+        }
+        Err(e) => {
+            errln!("error: {e}");
+            EXIT_IO
+        }
+    }
+}
+
+fn cmd_clean() -> u8 {
+    let output = match manifest::load(Path::new(".")) {
+        Ok((m, _)) => project_output(&m),
+        Err(m) => return usage_error(&m),
+    };
+    match std::fs::remove_file(&output) {
+        Ok(()) => outln!("deleted {}", output.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => outln!("nothing to delete"),
+        Err(e) => {
+            errln!("error: cannot delete `{}`: {e}", output.display());
+            return EXIT_IO;
+        }
+    }
+    // only if nothing else is in it
+    let _ = std::fs::remove_dir(BUILD_DIR);
+    EXIT_OK
 }
 
 fn cmd_compile(args: &[String]) -> u8 {
