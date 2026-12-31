@@ -1,0 +1,2 @@
+// error: `closure` uses the variable `x`, which is not initialized yet
+let f = || late(); print(f()); fn late() -> Int { return x; } let x = 1;

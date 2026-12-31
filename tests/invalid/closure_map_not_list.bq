@@ -1,0 +1,2 @@
+// error: `map` needs a list, found `Int`
+print(map(1, |x| x));

@@ -216,7 +216,7 @@ fn closes_type_arguments(tokens: &[Token], open: usize) -> bool {
                     });
                 }
             }
-            T::Ident(_) | T::ColonColon | T::Comma | T::LParen | T::RParen => {}
+            T::Ident(_) | T::ColonColon | T::Comma | T::LParen | T::RParen | T::Fn | T::Arrow => {}
             _ => return false,
         }
     }
@@ -258,7 +258,8 @@ fn need_space(p: &Prev, c: &Cur) -> bool {
         (T::LBrace, T::RBrace) => return false,
         (T::LBrace, _) | (_, T::RBrace) | (_, T::LBrace) => return true,
         (_, T::LParen) => {
-            let call = matches!(p.kind, T::Ident(_) | T::RParen | T::RBracket) || p.generic_close;
+            let call =
+                matches!(p.kind, T::Ident(_) | T::RParen | T::RBracket | T::Fn) || p.generic_close;
             return !call;
         }
         (_, T::LBracket) => {
@@ -364,6 +365,8 @@ pub fn format(source: &str) -> Result<String, FormatError> {
     let mut prev_end = 0;
     let mut prev_text = "";
     let mut generic_depth = 0usize;
+    // Inside the parameters of a closure: `|a, b|`.
+    let mut closure_params = false;
     // Block comment just written on this line: next token gets a space.
     let mut after_inline_comment = false;
 
@@ -440,7 +443,22 @@ pub fn format(source: &str) -> Result<String, FormatError> {
             generic_close = true;
             generic_depth -= 1;
         }
+        let mut pipe_opens = false;
+        let mut pipe_closes = false;
+        if *kind == TokenKind::Pipe {
+            if closure_params {
+                pipe_closes = true;
+                closure_params = false;
+            } else if prev
+                .as_ref()
+                .is_none_or(|p| !ends_value(&p.kind, p.generic_close))
+            {
+                pipe_opens = true;
+                closure_params = true;
+            }
+        }
         let unary = match kind {
+            TokenKind::Pipe => pipe_opens,
             TokenKind::Bang => true,
             TokenKind::Minus => prev
                 .as_ref()
@@ -470,7 +488,7 @@ pub fn format(source: &str) -> Result<String, FormatError> {
                             &Cur {
                                 kind,
                                 generic_open,
-                                generic_close,
+                                generic_close: generic_close || pipe_closes,
                             },
                         )
                         || would_glue(prev_text, &p.kind, text, kind)
@@ -552,6 +570,19 @@ mod tests {
     fn task_type_brackets_stay_tight() {
         let src = "let t: List<Task<Int>> = [];\nfn f(a: Task<List<Task<Unit>>>) {}\n";
         assert_eq!(format(src).unwrap(), src);
+    }
+
+    #[test]
+    fn closures_and_function_types() {
+        let src = "let f: fn(Int, List<fn() -> Int>) -> Bool = |a, b: Int| -a < b;\n\
+                   let g = || f(1)(2)[0](3);\nlet h = |x: Int| -> Int { return x; };\n\
+                   let i = |a: Int| |b: Int| a || b;\n";
+        assert_eq!(format(src).unwrap(), src);
+        assert_eq!(f("map( xs,| x |-x );\n"), "map(xs, |x| -x);\n");
+        assert_eq!(
+            f("let f:fn( Int )->Int=| |3;\n"),
+            "let f: fn(Int) -> Int = | | 3;\n"
+        );
     }
 
     #[test]

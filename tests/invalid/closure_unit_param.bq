@@ -1,0 +1,2 @@
+// error: a parameter cannot have type `Unit`
+fn f(g: fn(Unit) -> Int) {}

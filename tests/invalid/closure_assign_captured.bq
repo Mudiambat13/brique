@@ -1,0 +1,9 @@
+// error: cannot assign to immutable variable `n`
+fn f() {
+    var n = 1;
+    let g = || {
+        n = 2;
+    };
+    g();
+}
+f();

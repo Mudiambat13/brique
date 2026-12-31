@@ -1,0 +1,8 @@
+import tools;
+let add = tools::adder(10);
+print(add(1));
+print(map([1, 2], tools::double));
+print(tools::apply_all([tools::double, add, |n| n - 1], 5));
+let button = tools::Button { label: "ok", click: |s| "clicked {s}" };
+print((button.click)(button.label));
+print(tools::evens([1, 2, 3, 4]));

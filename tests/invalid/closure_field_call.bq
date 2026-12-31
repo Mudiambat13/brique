@@ -1,0 +1,2 @@
+// error: `P` has no method `f`
+struct P { f: fn(Int) -> Int } let p = P { f: |x| x }; print(p.f(1));

@@ -1,0 +1,2 @@
+// error: this closure may finish without returning a value
+let f = |x: Int| { if x > 0 { return 1; } };

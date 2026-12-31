@@ -18,7 +18,8 @@ use std::rc::Rc;
 use brique_bytecode::{Const, Function, Module, NumFn, Op, VerifiedModule};
 use brique_values::library;
 use brique_values::{
-    write_value, Bounds, Defs, EnumDef, EnumVal, Fault, Key, Stack, StructDef, StructVal, Value,
+    write_value, Bounds, ClosureVal, Defs, EnumDef, EnumVal, Fault, Key, Stack, StructDef,
+    StructVal, Value,
 };
 pub use brique_values::{RuntimeError, RuntimeErrorKind};
 
@@ -671,6 +672,33 @@ impl Frame<'_> {
                     self.stack.push(Value::Int(f as i64));
                 }
                 Op::Call(i) => return Ok(Exit::Call(i)),
+                Op::MakeClosure(func, n) => {
+                    let Some(split) = self.stack.len().checked_sub(n as usize) else {
+                        return Err(self.mismatch(at, "operand stack underflow"));
+                    };
+                    let captures = self.stack.split_off(split);
+                    self.stack.push(Value::Closure(Rc::new(ClosureVal {
+                        func,
+                        code: 0,
+                        captures,
+                    })));
+                }
+                Op::CallValue(n) => {
+                    let Some(split) = self.stack.len().checked_sub(n as usize + 1) else {
+                        return Err(self.mismatch(at, "operand stack underflow"));
+                    };
+                    // the closure is the last argument of its function
+                    self.stack[split..].rotate_left(1);
+                    let Some(Value::Closure(c)) = self.stack.last() else {
+                        return Err(self.mismatch(at, "expected a function"));
+                    };
+                    let func = c.func;
+                    // verified: the function exists
+                    if module.functions[func as usize].arity != u32::from(n) + 1 {
+                        return Err(self.mismatch(at, "wrong number of arguments"));
+                    }
+                    return Ok(Exit::Call(func));
+                }
                 Op::Spawn(i) => return Ok(Exit::Spawn(i)),
                 Op::Await => match self.pop(at)? {
                     Value::Task(id) => return Ok(Exit::Await(id)),
@@ -1140,6 +1168,46 @@ mod tests {
 
     fn binop(a: i64, b: i64, op: Op) -> Result<String, RuntimeError> {
         run_ops(&[Op::PushInt(a), Op::PushInt(b), op, Op::Print, Op::Halt])
+    }
+
+    /// The type checker rules these out; hand-made bytecode does not.
+    #[test]
+    fn calling_a_value_is_checked() {
+        let run_with = |ops: &[Op]| {
+            let mut b = CodeBuilder::new();
+            for op in ops {
+                b.emit(*op);
+            }
+            let mut m = module(&[Op::Halt], 0, vec![]).module().clone();
+            m.functions[0].code = b.finish();
+            let mut b = CodeBuilder::new();
+            b.emit(Op::LoadLocal(0));
+            b.emit(Op::Return);
+            m.functions.push(Function {
+                name: "first".into(),
+                arity: 2,
+                local_count: 2,
+                code: b.finish(),
+                lines: vec![],
+            });
+            let m = verify(m).expect("must verify");
+            let mut out = Vec::new();
+            let r = run(&m, &mut out, Limits::default());
+            r.map(|_| String::from_utf8(out).unwrap())
+                .map_err(|e| e.to_string())
+        };
+        let good = [
+            Op::MakeClosure(1, 0),
+            Op::PushInt(7),
+            Op::CallValue(1),
+            Op::Print,
+            Op::Halt,
+        ];
+        assert_eq!(run_with(&good), Ok("7\n".to_string()));
+        let few = [Op::MakeClosure(1, 0), Op::CallValue(0), Op::Pop, Op::Halt];
+        assert!(run_with(&few).unwrap_err().contains("arguments"));
+        let no_function = [Op::PushInt(1), Op::CallValue(0), Op::Pop, Op::Halt];
+        assert!(run_with(&no_function).unwrap_err().contains("function"));
     }
 
     #[test]

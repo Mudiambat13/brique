@@ -1,0 +1,2 @@
+// error: `id` is generic, so it cannot be used as a value
+fn id<T>(x: T) -> T { return x; } print(map([1], id));

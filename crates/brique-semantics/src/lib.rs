@@ -14,6 +14,7 @@
 //! * Errors are collected; an expression that failed to type-check is
 //!   "poisoned" and silently propagates so one mistake yields one diagnostic.
 
+mod closures;
 mod generic_types;
 mod generics;
 pub mod hir;
@@ -66,6 +67,11 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         public: HashSet::new(),
         consts: HashMap::new(),
         const_text: 0,
+        outer: Vec::new(),
+        captures: Vec::new(),
+        closure_span: Span::new(0, 0),
+        infer_ret: false,
+        function_values: HashMap::new(),
         methods: HashSet::new(),
         traits: HashMap::new(),
         trait_list: Vec::new(),
@@ -257,6 +263,16 @@ struct Checker {
     decl_sizes: Vec<usize>,
     /// Bytes of constant strings copied into their uses so far.
     const_text: usize,
+    /// The functions around the closure being checked, outermost first.
+    outer: Vec<closures::Enclosing>,
+    /// The variables that closure copies.
+    captures: Vec<closures::Capture>,
+    closure_span: Span,
+    /// The return type of that closure is not known yet: its first `return`
+    /// tells. `ret` is then `Some(None)`.
+    infer_ret: bool,
+    /// The closure made for each function used as a value, by table index.
+    function_values: HashMap<u32, u32>,
 }
 
 /// A trait used as a type is stored as a hidden enum with one variant per
@@ -1776,8 +1792,12 @@ impl Checker {
     }
 
     /// The first part of `e` that the compiler cannot compute.
-    fn not_constant(&self, e: &ast::Expr) -> Option<(Span, String)> {
+    fn not_constant(&mut self, e: &ast::Expr) -> Option<(Span, String)> {
         match &e.kind {
+            AE::Closure(_) | AE::CallValue { .. } => Some((
+                e.span,
+                "functions are not computed by the compiler".to_string(),
+            )),
             AE::Int(_)
             | AE::LargeInt(_)
             | AE::Float(_)
@@ -1877,7 +1897,7 @@ impl Checker {
                         );
                         if field {
                             problem = problem.with_note(format!(
-                                "`{}` is a field: read it without `()`",
+                                "`{}` is a field: read it without `()`, or call the function it holds with `(value.{0})(..)`",
                                 method.name
                             ));
                         }
@@ -2226,6 +2246,11 @@ impl Checker {
     fn unknown_variable(&mut self, name: &str, span: Span) {
         let note = if self.ret.is_some() && self.main_vars.contains_key(name) {
             "a module cannot use the top-level variables of the entry file; pass the value as a parameter"
+        } else if BUILTINS.contains(&name)
+            || closures::HIGHER_ORDER.contains(&name)
+            || closures::LIBRARY.contains(&name)
+        {
+            "a built-in function is not a value; call it in a closure: `|x| ..`"
         } else {
             "variables must be declared with `let` or `var` before use"
         };
@@ -2293,7 +2318,17 @@ impl Checker {
         self.diags.extend(early);
     }
 
-    fn error(&mut self, d: Diagnostic) {
+    fn error(&mut self, mut d: Diagnostic) {
+        // the usual advice does not apply to the copies a closure works on
+        let advice = |n: &String| n.starts_with("declare it with `var`");
+        if d.notes.iter().any(advice) {
+            let name = d.message.split('`').nth(1).unwrap_or_default().to_string();
+            if self.is_captured(&name) {
+                d.notes = vec![format!(
+                    "a closure works on its own copy of `{name}`, made when the closure is created; return the new value instead"
+                )];
+            }
+        }
         self.diags.push(d);
     }
 
@@ -2303,6 +2338,9 @@ impl Checker {
     fn lookup(&mut self, name: &str) -> Option<Var> {
         if let Some(v) = self.scopes.iter().rev().find_map(|s| s.get(name)) {
             return Some(v.clone());
+        }
+        if let Some(v) = self.capture(name) {
+            return Some(v);
         }
         if self.ret.is_some() && self.cur_mod.is_empty() {
             if let Some(v) = self.main_vars.get(name).filter(|v| v.value.is_none()) {
@@ -2331,8 +2369,9 @@ impl Checker {
     }
 
     /// Whether `name` currently stands for a constant.
-    fn is_constant(&self, name: &str) -> bool {
-        match self.scopes.iter().rev().find_map(|s| s.get(name)) {
+    fn is_constant(&mut self, name: &str) -> bool {
+        let found = self.scopes.iter().rev().find_map(|s| s.get(name)).cloned();
+        match found.or_else(|| self.capture(name)) {
             Some(v) => v.value.is_some(),
             None => self.const_key(name).is_some(),
         }
@@ -3018,6 +3057,11 @@ impl Checker {
         let problem = match &self.ret {
             None => Diagnostic::error("`?` can only be used inside a function", span)
                 .with_note("top-level code cannot return; use `match` or `unwrap` here"),
+            Some(None) if self.infer_ret => {
+                Diagnostic::error("`?` needs to know what this closure returns", span).with_note(
+                    "write it, with a block: `|x| -> Result<Int, String> { return ..; }`",
+                )
+            }
             Some(None) => return None, // bad signature, already reported
             Some(Some(Type::Result(_, e))) if *e == err => {
                 let slot = self.hidden_slot();
@@ -3055,6 +3099,11 @@ impl Checker {
         let problem = match &self.ret {
             None => Diagnostic::error("`?` can only be used inside a function", span)
                 .with_note("top-level code cannot return; use `match` or `unwrap` here"),
+            Some(None) if self.infer_ret => Diagnostic::error(
+                "`?` needs to know what this closure returns",
+                span,
+            )
+            .with_note("write it, with a block: `|x| -> Result<Int, String> { return ..; }`"),
             Some(None) => return None, // bad signature, already reported
             Some(Some(Type::Option(_))) => {
                 let slot = self.hidden_slot();
@@ -3740,6 +3789,27 @@ impl Checker {
     }
 
     fn resolve_type(&mut self, t: &ast::TypeRef) -> Option<Type> {
+        if t.is_fn {
+            let types: Vec<Option<Type>> = t.args.iter().map(|a| self.resolve_type(a)).collect();
+            let mut types = types.into_iter().collect::<Option<Vec<Type>>>()?;
+            let ret = types.pop()?;
+            if let Some(i) = types.iter().position(|p| !p.is_value()) {
+                self.error(Diagnostic::error(
+                    "a parameter cannot have type `Unit`",
+                    t.args[i].span,
+                ));
+                return None;
+            }
+            let task = |t: &Type| self.holds_task(t, &mut HashSet::new());
+            if types.iter().any(task) || task(&ret) {
+                self.error(Diagnostic::error(
+                    "a function type cannot mention task handles",
+                    t.span,
+                ));
+                return None;
+            }
+            return Some(Type::Fn(types, Box::new(ret)));
+        }
         if t.is_tuple {
             let mut members = Vec::new();
             let mut ok = true;
@@ -4088,6 +4158,15 @@ impl Checker {
                 // Check the value first so its own errors are always reported.
                 let expected = self.ret.clone().flatten();
                 let value = value.as_ref().map(|e| self.expr_with(e, expected.as_ref()));
+                if self.infer_ret {
+                    // the first `return` of a closure tells its type
+                    let ty = match &value {
+                        None => Type::Unit,
+                        Some(v) => v.as_ref()?.ty.clone(),
+                    };
+                    self.ret = Some(Some(ty));
+                    self.infer_ret = false;
+                }
                 let ret = match &self.ret {
                     None => {
                         self.error(
@@ -5559,10 +5638,33 @@ impl Checker {
                 }
                 Some(v) => (hir::ExprKind::Local(v.slot), v.ty?),
                 None => {
+                    if let Some(f) = self.function_value(name, span) {
+                        return f;
+                    }
                     self.unknown_variable(name, span);
                     return None;
                 }
             },
+            AE::Closure(c) => {
+                return match expected {
+                    Some(Type::Fn(params, ret)) => {
+                        let params: Vec<Option<Type>> = params.iter().cloned().map(Some).collect();
+                        self.closure(c, Some(&params), Some(ret), span)
+                    }
+                    _ => self.closure(c, None, None, span),
+                }
+            }
+            AE::CallValue { callee, args } => {
+                let Some(callee) = self.expr(callee) else {
+                    for a in args {
+                        if !matches!(a.kind, AE::Closure(_)) {
+                            self.expr(a);
+                        }
+                    }
+                    return None;
+                };
+                return self.call_value(callee, args, span);
+            }
             AE::List(items) => {
                 let want = match expected {
                     Some(Type::List(t)) => Some(&**t),
@@ -5927,7 +6029,11 @@ impl Checker {
                             ),
                             span,
                         )
-                        .with_note(binary_hint(*op)),
+                        .with_note(if l.ty == r.ty && matches!(l.ty, Type::Fn(..)) {
+                            "functions cannot be compared or combined; call them and use the results"
+                        } else {
+                            binary_hint(*op)
+                        }),
                     );
                     return None;
                 };
@@ -6712,9 +6818,26 @@ impl Checker {
         expected_ty: Option<&Type>,
         span: Span,
     ) -> Option<hir::Expr> {
+        // A variable that holds a function comes first.
+        let variable = self.variable_type(&callee.name);
+        if matches!(variable, Some(Some(Type::Fn(..)))) {
+            let var = self.lookup(&callee.name)?;
+            let f = hir::Expr {
+                kind: hir::ExprKind::Local(var.slot),
+                ty: var.ty?,
+                span: callee.span,
+            };
+            return self.call_value(f, args, span);
+        }
         // Parameter types give `[]` arguments something to infer from.
         let fkey = self.resolve_item(&callee.name, callee.span);
         let sig = self.fns.get(&fkey).cloned();
+        if sig.is_none() && matches!(variable, Some(None)) {
+            return None; // its declaration had an error
+        }
+        if sig.is_none() && closures::HIGHER_ORDER.contains(&callee.name.as_str()) {
+            return self.higher_order(&callee.name, args, expected_ty, span);
+        }
         if let Some(s) = sig.as_ref().filter(|s| s.generic.is_some()) {
             return self.generic_call(&callee.name, s, None, args, expected_ty, span);
         }
@@ -7117,7 +7240,7 @@ fn binary_type(op: BinaryOp, l: &Type, r: &Type) -> Option<Type> {
         Add if l == r && (number(l) || *l == Type::String) => Some(l.clone()),
         Sub | Mul | Div | Rem if l == r && number(l) => Some(l.clone()),
         Lt | Le | Gt | Ge if l == r && (number(l) || *l == Type::Char) => Some(Type::Bool),
-        Eq | Ne if l == r && l.is_value() => Some(Type::Bool),
+        Eq | Ne if l == r && l.is_value() && !matches!(l, Type::Fn(..)) => Some(Type::Bool),
         And | Or if *l == Type::Bool && *r == Type::Bool => Some(Type::Bool),
         _ => None,
     }

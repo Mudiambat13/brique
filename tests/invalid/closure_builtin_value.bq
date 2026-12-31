@@ -1,0 +1,2 @@
+// error: unknown variable `sqrt`
+print(map([1.0], sqrt));

@@ -1,0 +1,2 @@
+// error: `fn(Int) -> Int` cannot be used as a map key
+let m = { |x: Int| x: 1 };

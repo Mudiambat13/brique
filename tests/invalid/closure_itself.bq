@@ -1,0 +1,2 @@
+// error: unknown function `f`
+let f = |x: Int| f(x);

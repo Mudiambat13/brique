@@ -110,6 +110,7 @@ struct Helpers {
     print: FuncRef,
     concat: FuncRef,
     variant: FuncRef,
+    code: FuncRef,
     field: FuncRef,
     index: FuncRef,
     unwrap: FuncRef,
@@ -212,6 +213,7 @@ pub fn compile(program: &hir::Program, file: &SourceFile) -> Res<Compiled> {
         ("rt_print", runtime::rt_print as *const u8),
         ("rt_concat", runtime::rt_concat as *const u8),
         ("rt_variant", runtime::rt_variant as *const u8),
+        ("rt_code", runtime::rt_code as *const u8),
         ("rt_field", runtime::rt_field as *const u8),
         ("rt_index", runtime::rt_index as *const u8),
         ("rt_unwrap", runtime::rt_unwrap as *const u8),
@@ -477,6 +479,7 @@ fn declare_helpers(
         print: import("rt_print", &[p, i, i, i, i], None)?,
         concat: import("rt_concat", &[p, p, p, i, i], Some(p))?,
         variant: import("rt_variant", &[p], Some(i))?,
+        code: import("rt_code", &[p], Some(i))?,
         field: import("rt_field", &[p, i], Some(i))?,
         index: import("rt_index", &[p, p, i, i, i], Some(i))?,
         unwrap: import("rt_unwrap", &[p, p, i, i], Some(i))?,
@@ -1132,6 +1135,15 @@ impl Gen<'_, '_> {
                 return Ok(self.own(v));
             }
             ExprKind::Call { func, args } => return self.call(*func, args, k, line),
+            ExprKind::CallValue { callee, args } => return self.call_value(callee, args, k, line),
+            ExprKind::Closure { func, captures } => {
+                let function = self.function(*func);
+                let code = self.b.ins().func_addr(types::I64, function);
+                let mut args = vec![Operand::Number(code, Kind::Int)];
+                args.extend(self.exprs(captures)?);
+                let what = op::CLOSURE | i64::from(*func) << op::MEMBER_SHIFT;
+                return self.op(what, &args, &e.ty, line);
+            }
             ExprKind::Concat(parts) => {
                 let mut joined = Operand::Unit;
                 for (i, part) in parts.iter().enumerate() {
@@ -1439,7 +1451,8 @@ impl Gen<'_, '_> {
         Ok(Operand::Owned(joined))
     }
 
-    fn call(&mut self, func: u32, args: &[Expr], ret: Option<Kind>, line: usize) -> Res<Operand> {
+    /// The arguments of a call, given to the function, after the context.
+    fn arguments(&mut self, args: &[Expr]) -> Res<Vec<Value>> {
         let before = self.temporaries.len();
         let mut vals = vec![self.ctx];
         for a in args {
@@ -1454,6 +1467,11 @@ impl Gen<'_, '_> {
             }
         }
         self.temporaries.truncate(before);
+        Ok(vals)
+    }
+
+    /// Check and update the counters before a call; returns the call depth.
+    fn enter_call(&mut self, line: usize) -> Value {
         // Depth is checked at the call site so the error names the caller's line.
         let depth = self
             .b
@@ -1468,7 +1486,11 @@ impl Gen<'_, '_> {
         self.guard(too_deep, code::CALL_DEPTH, line);
         self.b.ins().store(self.mf, next, self.ctx, offset::DEPTH);
         self.burn_fuel(line);
-        let fref = match self.callees.get(&func) {
+        depth
+    }
+
+    fn function(&mut self, func: u32) -> FuncRef {
+        match self.callees.get(&func) {
             Some(r) => *r,
             None => {
                 let id = self.sh.func_ids[func as usize];
@@ -1476,17 +1498,65 @@ impl Gen<'_, '_> {
                 self.callees.insert(func, r);
                 r
             }
+        }
+    }
+
+    fn call(&mut self, func: u32, args: &[Expr], ret: Option<Kind>, line: usize) -> Res<Operand> {
+        let vals = self.arguments(args)?;
+        let depth = self.enter_call(line);
+        let function = self.function(func);
+        let inst = self.b.ins().call(function, &vals);
+        Ok(self.after_call(inst, depth, ret))
+    }
+
+    /// Call the closure that `callee` gives.
+    fn call_value(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+        ret: Option<Kind>,
+        line: usize,
+    ) -> Res<Operand> {
+        let closure = self.expr(callee)?;
+        let (Operand::Owned(closure) | Operand::Place(closure)) = self.own(closure) else {
+            return unsupported("this call", line);
         };
-        let inst = self.b.ins().call(fref, &vals);
+        self.temporaries.push(closure);
+        let mut vals = self.arguments(args)?;
+        self.temporaries.pop();
+        // the function takes the closure itself after its other parameters
+        vals.push(closure);
+        let mut sig = self.module.make_signature();
+        for v in &vals {
+            let ty = self.b.func.dfg.value_type(*v);
+            sig.params.push(AbiParam::new(ty));
+        }
+        if let Some(k) = ret {
+            sig.returns.push(AbiParam::new(k.ir()));
+        }
+        let sig = self.b.import_signature(sig);
+        let depth = self.enter_call(line);
+        let call = self.b.ins().call(self.h.code, &[closure]);
+        let code = self.b.inst_results(call)[0];
+        let inst = self.b.ins().call_indirect(sig, code, &vals);
+        Ok(self.after_call(inst, depth, ret))
+    }
+
+    fn after_call(
+        &mut self,
+        inst: cranelift_codegen::ir::Inst,
+        depth: Value,
+        ret: Option<Kind>,
+    ) -> Operand {
         let result = self.b.inst_results(inst).first().copied();
         // Restore the depth and propagate a failure recorded by the callee.
         self.b.ins().store(self.mf, depth, self.ctx, offset::DEPTH);
         self.propagate_error();
-        Ok(match (result, ret) {
+        match (result, ret) {
             (Some(v), Some(Kind::Boxed)) => Operand::Owned(v),
             (Some(v), Some(k)) => Operand::Number(v, k),
             _ => Operand::Unit,
-        })
+        }
     }
 
     fn binary(

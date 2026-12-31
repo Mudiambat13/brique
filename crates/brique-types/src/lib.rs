@@ -16,6 +16,8 @@ pub enum Type {
     /// 64-bit unsigned integer with checked arithmetic. Written `UInt` or
     /// `UInt64`.
     UInt,
+    /// `fn(A, B) -> R`: a closure, or a function used as a value.
+    Fn(Vec<Type>, Box<Type>),
     /// `Int8` to `Int32`, `UInt8` to `UInt32`. `Byte` is `UInt8`.
     Small(Small),
     /// IEEE 754 binary32 (`f32`).
@@ -117,6 +119,20 @@ impl fmt::Display for Type {
             Type::Task(t) => write!(f, "Task<{t}>"),
             Type::Result(t, e) => write!(f, "Result<{t}, {e}>"),
             Type::Option(t) => write!(f, "Option<{t}>"),
+            Type::Fn(params, ret) => {
+                f.write_str("fn(")?;
+                for (i, t) in params.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{t}")?;
+                }
+                f.write_str(")")?;
+                if **ret != Type::Unit {
+                    write!(f, " -> {ret}")?;
+                }
+                Ok(())
+            }
             Type::Tuple(ts) => {
                 f.write_str("(")?;
                 for (i, t) in ts.iter().enumerate() {

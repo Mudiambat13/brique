@@ -1,0 +1,2 @@
+// error: a closure cannot return a task handle
+async fn t() -> Int { return 1; } let f = || t();

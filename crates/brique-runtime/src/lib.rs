@@ -29,7 +29,7 @@ use std::rc::Rc;
 use brique_types::{IoFn, ListFn, MathFn, NumFn, StrFn};
 use brique_values::library::{self, Fault};
 pub use brique_values::{Bounds, Defs, EnumDef, RuntimeError, RuntimeErrorKind, StructDef};
-use brique_values::{EnumVal, Key, Stack, StructVal, Value};
+use brique_values::{ClosureVal, EnumVal, Key, Stack, StructVal, Value};
 
 /// Error codes passed from generated code to [`rt_fail`].
 pub mod code {
@@ -82,6 +82,8 @@ pub mod op {
     pub const EQUAL: i64 = 15;
     pub const SHOW: i64 = 16;
     pub const NUM: i64 = 17;
+    /// The member is the function; the first argument is its address.
+    pub const CLOSURE: i64 = 18;
 
     pub const MEMBER_SHIFT: u32 = 8;
     pub const VARIANT_SHIFT: u32 = 40;
@@ -354,6 +356,17 @@ pub unsafe extern "C" fn rt_concat(
     boxed(ctx.check(r, Value::Unit, line, func))
 }
 
+/// The address of the machine code of a closure.
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_code(v: *const Value) -> i64 {
+    match unsafe { &*v } {
+        Value::Closure(c) => c.code as i64,
+        _ => 0,
+    }
+}
+
 /// The variant of an enum value.
 /// # Safety
 /// See the crate documentation.
@@ -563,6 +576,17 @@ fn operation(ctx: &mut Ctx<'_>, what: i64, mut stack: Vec<Value>) -> Result<Valu
             stack.pop().ok_or_else(unknown)
         }
         op::TUPLE => Ok(Value::Tuple(Rc::from(stack))),
+        op::CLOSURE => {
+            let captures = stack.split_off(1.min(stack.len()));
+            let Some(Value::Int(code)) = stack.pop() else {
+                return Err(unknown());
+            };
+            Ok(Value::Closure(Rc::new(ClosureVal {
+                func: member as u32,
+                code: code as usize,
+                captures,
+            })))
+        }
         op::STRUCT => Ok(Value::Struct(Rc::new(StructVal {
             def: member as u32,
             fields: stack,

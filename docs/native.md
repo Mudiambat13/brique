@@ -17,7 +17,9 @@ stays the reference; the tests compare both. Differences:
 
 Numbers are computed in registers, so code that works on them is tens of times
 faster than on the VM. Lists, strings and structs are the same values as the
-VM's, reached through function calls: the gain there is smaller.
+VM's, reached through function calls: the gain there is smaller. Calling a
+closure is slower than calling a named function, as the closure is copied for
+each call.
 
 ## Executables
 

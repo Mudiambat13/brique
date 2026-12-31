@@ -1,0 +1,7 @@
+// error: cannot push to immutable variable `xs`
+fn f() {
+    var xs = [1];
+    let g = |x: Int| push(xs, x);
+    g(1);
+}
+f();

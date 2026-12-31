@@ -157,7 +157,7 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                 Some(_) => {}
                 None => return Err((Some(pc), format!("extern index {i} out of range"))),
             },
-            Op::Call(i) => match module.functions.get(i as usize) {
+            Op::Call(i) | Op::MakeClosure(i, _) => match module.functions.get(i as usize) {
                 None => return Err((Some(pc), format!("function index {i} out of range"))),
                 Some(_) if i == 0 => {
                     return Err((Some(pc), "the entry function cannot be called".into()));
@@ -567,6 +567,16 @@ mod tests {
             variants: vec![],
         }];
         assert!(err(with(&[Op::Halt], empty)).contains("between 1 and 255 variants"));
+    }
+
+    #[test]
+    fn checks_closures() {
+        let code = |ops: &[Op]| module_with(build(ops), 0, vec![]);
+        assert!(err(code(&[Op::MakeClosure(9, 0), Op::Pop, Op::Halt])).contains("9"));
+        let short = [Op::PushUnit, Op::CallValue(1), Op::Pop, Op::Halt];
+        assert!(err(code(&short)).contains("underflow"));
+        let short = [Op::MakeClosure(0, 1), Op::Pop, Op::Halt];
+        assert!(verify(code(&short)).is_err());
     }
 
     #[test]

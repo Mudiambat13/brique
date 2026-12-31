@@ -86,6 +86,8 @@ remaining input are rejected.
 | MATH | AD | u8 function | like STR for math: AbsInt 0, AbsFloat 1, Sqrt 2, Pow 3, Floor 4, Ceil 5, Round 6, MinInt 7, MaxInt 8, MinFloat 9, MaxFloat 10, Sin 11, Cos 12, Tan 13, Ln 14, Exp 15 |
 | NUM | B3 | u8 function | like STR for the other numeric types: 0–5 check that an `Int` fits `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32`; 6 Int→UInt, 7 UInt→Int, 8 UInt→Float, 9 Float→UInt, 10 Float→Float32, 11 Float32→Float, 12 Char→Int, 13 Int→Char, 14 negate Float32; 15–23 `+ - * / % < <= > >=` on UInt; 24–32 the same on Float32; 33–36 `< <= > >=` on Char |
 | PUSH_UINT | B4 | u64 (8 bytes LE) | → v |
+| MAKE_CLOSURE | B5 | u32 function index, u8 n | v₁ … vₙ → closure |
+| CALL_VALUE | B6 | u8 n | closure, a₀ … aₙ₋₁ → result |
 | LIST | AC | u8 function | like STR for lists: Sort 0, Reverse 1, SumInt 2, SumFloat 3, MinInt 4, MaxInt 5, MinFloat 6, MaxFloat 7, Range 8, Slice 9 |
 | STR | AB | u8 function | pops the function's arguments (first one deepest), pushes the result: Len 0, Contains 1, StartsWith 2, EndsWith 3, Find 4, Substr 5, ToUpper 6, ToLower 7, Trim 8, Replace 9, Split 10, Join 11, IntToStr 12, FloatToStr 13, BoolToStr 14, ParseInt 15 (pushes a `Result`), IsInt 16, chars 17, bytes 18, from_chars 19 |
 | ASSERT_FAIL | AA | u32 const | (raises the run-time error `AssertionFailed` with the string constant as message; emitted after `JUMP_IF_TRUE ok` by `assert`) |
@@ -158,6 +160,12 @@ are those arguments (argument 0 in slot 0; the remaining locals start as unit)
 and continues at the callee's first instruction. `RETURN` pops the result,
 discards the frame and pushes the result onto the caller's operand stack. Each
 frame has its own operand stack, so a callee cannot disturb its caller.
+
+A closure is a function index and the values it holds. `CALL_VALUE n` calls that
+function with the n arguments **followed by the closure itself**, so its arity
+must be n + 1; the VM checks this at run time, since the verifier does not know
+which closure will be there. The function reads the values with `TUPLE_GET`. A
+named function used as a value is called through a small generated one.
 
 Function 0 is the entry function: it ends with `HALT` and can never be a call
 target. Every other function ends with `RETURN` (functions returning `Unit`

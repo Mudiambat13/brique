@@ -219,7 +219,8 @@ pub enum ExprKind {
         then: Box<Expr>,
         otherwise: Box<Expr>,
     },
-    /// Runs `stmts` (only `Let`s and nothing that jumps), then evaluates `result`.
+    /// Runs `stmts`, which never leave the block (no `return`, `break` or
+    /// `continue` out of it), then evaluates `result`.
     Block {
         stmts: Vec<Stmt>,
         result: Box<Expr>,
@@ -257,6 +258,18 @@ pub enum ExprKind {
     },
     MathCall {
         f: brique_types::MathFn,
+        args: Vec<Expr>,
+    },
+    /// A closure: function `func`, and copies of the variables it uses. The
+    /// function takes the closure itself after its other parameters, and reads
+    /// the copies as its `TupleField`s.
+    Closure {
+        func: u32,
+        captures: Vec<Expr>,
+    },
+    /// Call of a closure; `callee` is evaluated first.
+    CallValue {
+        callee: Box<Expr>,
         args: Vec<Expr>,
     },
     /// An operation on the numeric types other than `Int` and `Float`.

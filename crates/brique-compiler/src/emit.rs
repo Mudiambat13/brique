@@ -710,6 +710,23 @@ impl Emitter<'_> {
                 self.mark(e.span);
                 self.op(Op::Yield);
             }
+            ExprKind::Closure { func, captures } => {
+                for c in captures {
+                    self.expr(c);
+                }
+                self.mark(e.span);
+                // the checker allows at most 255
+                let n = u8::try_from(captures.len()).unwrap_or(u8::MAX);
+                self.op(Op::MakeClosure(*func, n));
+            }
+            ExprKind::CallValue { callee, args } => {
+                self.expr(callee);
+                for a in args {
+                    self.expr(a);
+                }
+                self.mark(e.span);
+                self.op(Op::CallValue(u8::try_from(args.len()).unwrap_or(u8::MAX)));
+            }
             ExprKind::Call { func, args } => {
                 for a in args {
                     self.expr(a);

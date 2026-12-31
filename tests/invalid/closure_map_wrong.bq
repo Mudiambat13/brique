@@ -1,0 +1,2 @@
+// error: `map` needs a `fn(Int) -> ..`, found `fn(String) -> String`
+print(map([1], |s: String| s));

@@ -1,0 +1,2 @@
+// error: the function given to `map` returns nothing
+map([1], |x| print(x));

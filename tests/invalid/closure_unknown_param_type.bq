@@ -1,0 +1,2 @@
+// error: cannot tell the type of `x`
+let f = |x| x;

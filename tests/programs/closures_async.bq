@@ -1,0 +1,12 @@
+// Closures can wait for tasks, but not hold them.
+async fn slow(n: Int) -> Int {
+    return n * 2;
+}
+print(map([1, 2], |n| await slow(n)));
+let task = slow(21);
+let wait = || await task;
+print(wait());
+async fn sum_of(xs: List<Int>, f: fn(Int) -> Int) -> Int {
+    return fold(map(xs, f), 0, |a, b| a + b);
+}
+print(await sum_of([1, 2, 3], |x| x * x));

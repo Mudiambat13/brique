@@ -1,0 +1,2 @@
+// error: a value of type `Int` cannot be called
+let n = 3; print((n)(1));

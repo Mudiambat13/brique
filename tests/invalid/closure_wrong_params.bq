@@ -1,0 +1,2 @@
+// error: this closure takes 2 parameters, but 1 parameter is expected
+let f: fn(Int) -> Int = |x, y| x; print(f(1));

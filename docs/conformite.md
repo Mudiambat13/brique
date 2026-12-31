@@ -64,7 +64,8 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | `if`/`else if`, `for`, `while`, `loop`, `break`, `continue` | ✅ | |
 | Fonctions, retours, récursion | ✅ | |
 | Fonctions génériques | ✅ | types déduits, jamais écrits à l'appel |
-| Fermetures, surcharge | ❌ | surcharge facultative, fermetures prévues plus tard |
+| Fermetures | ✅ | copie des variables locales ; pas de récursion sans nom ; `map`, `filter`, `fold`, `any`, `all` |
+| Surcharge | ❌ | facultative dans le cahier des charges |
 | Structures : construction et champs | ✅ | |
 | Méthodes | ✅ | |
 | `impl` | ✅ | sur les structures et les enums |
@@ -183,5 +184,4 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Les fermetures.
-2. `async` et `extern fn` dans le backend natif.
+1. `async` et `extern fn` dans le backend natif.

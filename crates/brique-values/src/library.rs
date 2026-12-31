@@ -247,6 +247,7 @@ pub fn field(v: &Value, k: u8) -> Result<&Value, Fault> {
     let k = usize::from(k);
     match v {
         Value::Tuple(t) => t.get(k),
+        Value::Closure(c) => c.captures.get(k),
         Value::Struct(s) => s.fields.get(k),
         Value::Enum(e) => e.fields.get(k),
         _ => return Err(mismatch("expected a Tuple or struct operand")),

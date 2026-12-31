@@ -69,17 +69,23 @@ block          = "{" , { statement } , "}" ;
 
 type           = identifier , [ "::" , identifier ] ,
                  [ "<" , type , { "," , type } , ">" ]                     (* List<T>, Pair<A, B> *)
-               | "(" , type , { "," , type } , ")" ;                    (* tuple, 2+ *)
+               | "(" , type , { "," , type } , ")"                      (* tuple, 2+ *)
+               | "fn" , "(" , [ type , { "," , type } , [ "," ] ] , ")" , [ "->" , type ] ;
                                          (* names: Int Float Float64 Bool String Unit List Map Set Task Result Option *)
 
 expression     = binary ;                (* precedence table below *)
 binary         = unary , { binary_op , unary } ;
 unary          = ( "-" | "!" | "await" ) , unary | postfix ;
 postfix        = primary , { "[" , expression , "]" | "." , integer | "." , identifier
-                          | "." , identifier , arguments | "?" } ;
+                          | "." , identifier , arguments | "?"
+                          | arguments } ;       (* only after ")" or "]" *)
+closure        = ( "||" | "|" , [ closure_param , { "," , closure_param } , [ "," ] ] , "|" ) ,
+                 ( expression | [ "->" , type ] , block ) ;    (* "{" always starts a block *)
+closure_param  = identifier , [ ":" , type ] ;
 arguments      = "(" , [ expression , { "," , expression } , [ "," ] ] , ")" ;
                  (* the operand of `await` takes no "?": `await t?` is `(await t)?` *)
 primary        = integer | float | character | string | "true" | "false"
+               | closure
                | identifier
                | identifier , "(" , [ expression , { "," , expression } , [ "," ] ] , ")"
                | "(" , expression , ")"

@@ -97,6 +97,8 @@ pub mod opcode {
     pub const YIELD: u8 = 0xB2;
     pub const NUM: u8 = 0xB3;
     pub const PUSH_UINT: u8 = 0xB4;
+    pub const MAKE_CLOSURE: u8 = 0xB5;
+    pub const CALL_VALUE: u8 = 0xB6;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -166,6 +168,12 @@ pub enum Op {
     /// on top, so argument 0 ends up in local slot 0), runs it in a new frame
     /// and pushes its return value.
     Call(u32),
+    /// `MakeClosure(func, n)`: pops `n` values, pushes a closure that holds
+    /// them.
+    MakeClosure(u32, u8),
+    /// Call the closure under `n` arguments. Its function gets the arguments,
+    /// then the closure.
+    CallValue(u8),
     /// Pops the return value and returns to the caller (ends the program when
     /// executed by the entry function).
     Return,
@@ -359,13 +367,14 @@ impl Op {
             | Op::CallExtern(_)
             | Op::Spawn(_) => 5,
             Op::MakeTuple(_)
+            | Op::CallValue(_)
             | Op::TupleGet(_)
             | Op::Str(_)
             | Op::ListFn(_)
             | Op::Math(_)
             | Op::Num(_)
             | Op::Io(_) => 2,
-            Op::MakeStruct(..) | Op::FieldSet(..) => 6,
+            Op::MakeStruct(..) | Op::MakeClosure(..) | Op::FieldSet(..) => 6,
             Op::SwapGlobal(..) => 9,
             Op::MakeVariant(..) => 7,
             Op::IsVariant(_) => 2,
@@ -411,6 +420,14 @@ impl Op {
             Op::JumpIfFalse(t) => with_u32(out, JUMP_IF_FALSE, t),
             Op::JumpIfTrue(t) => with_u32(out, JUMP_IF_TRUE, t),
             Op::Call(i) => with_u32(out, CALL, i),
+            Op::MakeClosure(f, n) => {
+                with_u32(out, MAKE_CLOSURE, f);
+                out.push(n);
+            }
+            Op::CallValue(n) => {
+                out.push(CALL_VALUE);
+                out.push(n);
+            }
             Op::CallExtern(i) => with_u32(out, CALL_EXTERN, i),
             Op::Spawn(i) => with_u32(out, SPAWN, i),
             Op::Await => out.push(AWAIT),
@@ -565,6 +582,11 @@ impl Op {
             JUMP_IF_FALSE => Op::JumpIfFalse(u32_at(code, pc + 1)?),
             JUMP_IF_TRUE => Op::JumpIfTrue(u32_at(code, pc + 1)?),
             CALL => Op::Call(u32_at(code, pc + 1)?),
+            MAKE_CLOSURE => Op::MakeClosure(
+                u32_at(code, pc + 1)?,
+                *code.get(pc + 5).ok_or(DecodeOpError::Truncated)?,
+            ),
+            CALL_VALUE => Op::CallValue(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
             CALL_EXTERN => Op::CallExtern(u32_at(code, pc + 1)?),
             SPAWN => Op::Spawn(u32_at(code, pc + 1)?),
             AWAIT => Op::Await,
@@ -716,7 +738,8 @@ impl Op {
             Op::SetInsert | Op::MapGet | Op::Has => (2, 1),
             Op::Keys | Op::Values => (1, 1),
             Op::ListAppend | Op::ListGet => (2, 1),
-            Op::MakeTuple(n) | Op::MakeStruct(_, n) => (*n as u32, 1),
+            Op::MakeTuple(n) | Op::MakeStruct(_, n) | Op::MakeClosure(_, n) => (*n as u32, 1),
+            Op::CallValue(n) => (*n as u32 + 1, 1),
             Op::Str(f) => (f.arity(), 1),
             Op::ListFn(f) => (f.arity(), 1),
             Op::Math(f) => (f.arity(), 1),
@@ -833,6 +856,8 @@ mod tests {
             Op::PushString(7),
             Op::PushUnit,
             Op::Call(2),
+            Op::MakeClosure(3, 2),
+            Op::CallValue(1),
             Op::CallExtern(1),
             Op::Spawn(3),
             Op::Await,

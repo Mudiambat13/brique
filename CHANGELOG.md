@@ -10,6 +10,11 @@ The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
+- Closures: `|x| x * 2`, `|x: Int| -> Int { .. }`, and function types
+  `fn(Int) -> Int`. Local variables are copied into the closure; top-level ones
+  are shared. Named functions can be used as values, and any expression can be
+  called: `fs[0](x)`, `(p.f)(x)`. They work on the VM and in native code.
+- `map`, `filter`, `fold`, `any` and `all` on lists.
 - Numeric types `UInt`, `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32` and
   `Float32`, with checked arithmetic and conversions (`to_uint8(x)`, ..).
   `Int64`, `UInt64`, `Float64` and `Byte` are other names of `Int`, `UInt`,

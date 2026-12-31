@@ -1,0 +1,2 @@
+// error: `break` outside of a loop
+while true { let f = || { break; }; f(); }

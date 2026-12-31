@@ -1,0 +1,2 @@
+// error: operator `==` cannot be applied
+let f = |x: Int| x; print(f == f);

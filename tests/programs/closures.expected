@@ -1,0 +1,54 @@
+-4
+P { f: <fn>, name: "neg" }
+70
+4
+30
+<5>
+81
+aaaa
+[1, 2]
+[1, 120, 3628800]
+Ok(5)
+Err("cannot parse \"x\" as Int")
+5
+5
+0
+2
+4
+123
+[2, 4]
+[1.5, 1.5]
+["one", "many", "many"]
+true
+true
+1000
+6
+7
+[32, 34]
+-+
+None
+Some(7)
+function
+first
+second
+2
+any 1
+any 2
+true
+all 1
+all 2
+false
+42
+1
+square: 4.0
+disc: 12.0
+4950
+made
+[260, 13]
+[97, 98, 99]
+["a1", "b2"]
+1.5
+["hi ADA", "hi ALAN"]
+["alan"]
+["alan", "ada/"]
+[{1}, {1}, {2}]

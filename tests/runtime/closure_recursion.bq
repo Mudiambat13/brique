@@ -1,0 +1,4 @@
+// runtime-error: call stack too deep
+struct Loop { f: fn(Loop) -> Int }
+let l = Loop { f: |me| (me.f)(me) + 1 };
+print((l.f)(l));

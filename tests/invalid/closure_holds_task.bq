@@ -1,0 +1,2 @@
+// error: a closure cannot use `q`, which holds a task handle
+async fn t() -> Int { return 1; } fn k() { let q = t(); let f = || await q; }

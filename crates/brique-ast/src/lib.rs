@@ -249,6 +249,8 @@ pub struct TypeRef {
     pub args: Vec<TypeRef>,
     /// `true` for `(T1, T2, ...)`.
     pub is_tuple: bool,
+    /// `true` for `fn(T1, T2) -> R`; the last argument is then `R`.
+    pub is_fn: bool,
     pub span: Span,
 }
 
@@ -423,6 +425,32 @@ pub enum ExprKind {
         callee: Ident,
         args: Vec<Expr>,
     },
+    /// `(f)(args)`, `fs[0](args)`: the function is any expression.
+    CallValue {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+    },
+    Closure(Box<Closure>),
+}
+
+/// `|a, b: Int| a + b`, or with a block: `|a| -> Int { .. }`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Closure {
+    pub params: Vec<ClosureParam>,
+    pub ret: Option<TypeRef>,
+    pub body: ClosureBody,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosureParam {
+    pub name: Ident,
+    pub ty: Option<TypeRef>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClosureBody {
+    Expr(Box<Expr>),
+    Block(Block),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

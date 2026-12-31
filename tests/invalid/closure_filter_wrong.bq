@@ -1,0 +1,2 @@
+// error: expected `Bool`, found `Int`
+print(filter([1], |x| x));

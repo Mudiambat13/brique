@@ -1,0 +1,2 @@
+// error: `t` is an `async fn`
+async fn t(n: Int) -> Int { return n; } let f = t;

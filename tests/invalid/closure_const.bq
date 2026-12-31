@@ -1,0 +1,2 @@
+// error: functions are not computed by the compiler
+const F: fn(Int) -> Int = |x| x;

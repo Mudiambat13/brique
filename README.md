@@ -108,7 +108,8 @@ brique run examples/hello.bq
 | Native code and executables | 🟡 no `async`, no C calls, no cross-compilation |
 | Packages (Stone) | 🟡 local and git; no registry |
 | Language server | 🟡 diagnostics only |
-| Closures, parallelism | ❌ planned |
+| Closures and functions as values | ✅ `map`, `filter`, `fold`, `any`, `all` |
+| Parallelism | ❌ planned |
 
 ## Language tour
 
@@ -249,6 +250,28 @@ print(pair.swap());
 
 ```text
 Pair { first: "one", second: 1 }
+```
+
+### Closures
+
+A closure copies the local variables it uses. Functions are values too.
+
+```rust bq
+fn adder(n: Int) -> fn(Int) -> Int {
+    return |x| x + n;
+}
+
+let prices = [12, 40, 7];
+
+print(map(prices, adder(5)));
+print(filter(prices, |p| p > 10));
+print(fold(prices, 0, |total, p| total + p));
+```
+
+```text
+[17, 45, 12]
+[12, 40]
+59
 ```
 
 ### Errors as values
@@ -431,7 +454,7 @@ examples of this page are run by the tests.
 | 0.9.0 | Runtime and standard library | 🟡 no network, no parallelism |
 | 1.0.0 | Stable language | Planned |
 
-Next: closures, then `async` and C calls in native code.
+Next: `async` and C calls in native code.
 
 ## Documentation
 

@@ -1,0 +1,2 @@
+// error: a function type cannot mention task handles
+fn f(g: fn(Task<Int>) -> Int) {}

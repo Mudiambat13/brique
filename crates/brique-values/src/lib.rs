@@ -92,6 +92,7 @@ pub enum Value {
     /// Ordered map; copy-on-write like lists.
     Map(Rc<BTreeMap<Key, Value>>),
     Set(Rc<BTreeSet<Key>>),
+    Closure(Rc<ClosureVal>),
 }
 
 /// A map key or set element: a type whose values can be ordered and compared
@@ -154,6 +155,13 @@ fn values_equal(a: &Value, b: &Value) -> bool {
     while let Some((a, b)) = stack.pop() {
         match (a, b) {
             (Value::Unit, Value::Unit) => {}
+            // only inside other values: closures themselves are not compared
+            (Value::Closure(x), Value::Closure(y)) => {
+                if x.func != y.func || x.captures.len() != y.captures.len() {
+                    return false;
+                }
+                stack.extend(x.captures.iter().zip(&y.captures));
+            }
             (Value::Int(x), Value::Int(y)) => {
                 if x != y {
                     return false;
@@ -241,6 +249,22 @@ impl Drop for EnumVal {
     }
 }
 
+/// A function and the values it carries.
+#[derive(Debug, Clone)]
+pub struct ClosureVal {
+    /// Index in the function table.
+    pub func: u32,
+    /// Address of its machine code; 0 on the VM.
+    pub code: usize,
+    pub captures: Vec<Value>,
+}
+
+impl Drop for ClosureVal {
+    fn drop(&mut self) {
+        drop_fields(std::mem::take(&mut self.captures));
+    }
+}
+
 impl Drop for StructVal {
     fn drop(&mut self) {
         drop_fields(std::mem::take(&mut self.fields));
@@ -264,6 +288,11 @@ fn drop_fields(fields: Vec<Value>) {
             Value::Struct(rc) => {
                 if let Ok(mut inner) = Rc::try_unwrap(rc) {
                     stack.append(&mut inner.fields);
+                }
+            }
+            Value::Closure(rc) => {
+                if let Ok(mut inner) = Rc::try_unwrap(rc) {
+                    stack.append(&mut inner.captures);
                 }
             }
             Value::List(rc) => {
@@ -361,6 +390,7 @@ pub fn write_value<W: Write>(
         Value::Int(n) => write!(out, "{n}"),
         Value::Float(f) => write!(out, "{f:?}"),
         Value::UInt(n) => write!(out, "{n}"),
+        Value::Closure(_) => out.write_all(b"<fn>"),
         Value::Float32(f) => write!(out, "{f:?}"),
         Value::Char(c) if nested => write!(out, "{c:?}"),
         Value::Char(c) => write!(out, "{c}"),

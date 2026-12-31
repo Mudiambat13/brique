@@ -26,6 +26,7 @@ UTF-8. A leading byte-order mark is ignored. Line endings may be `\n` or
 | `Result<T, E>` | `Ok(T)` or `Err(E)`; see [Results](#results) |
 | `Option<T>` | `Some(T)` or `None`; see [Options](#options) |
 | `Name` | a struct declared with `struct Name { ... }` or an enum declared with `enum Name { ... }` |
+| `fn(A, B) -> R` | a function that can be stored and passed; see [Closures](#closures) |
 | trait name | a value of any type that implements the trait; see [Traits](#traits) |
 
 There are **no implicit conversions**, with one exception stated under
@@ -799,8 +800,8 @@ fn greet(name: String) {      // no `->`: returns Unit
 }
 ```
 
-* Functions are declared at the **top level** only (no nesting, no closures)
-  and can be called before their declaration, so mutual recursion works.
+* Named functions are declared at the **top level** only (a
+  [closure](#closures) can be written anywhere) and can be called before their declaration, so mutual recursion works.
 * Parameters need a type, are immutable, and live in the same scope as the
   function body's top-level names. At most 255 parameters. A parameter cannot
   have type `Unit`.
@@ -822,6 +823,69 @@ fn greet(name: String) {      // no `->`: returns Unit
   error ("call stack too deep"), configurable with `brique run --max-depth N`.
 * `return` at the top level is a compile error.
 
+### Closures
+
+```bq
+let double = |x: Int| x * 2;
+print(double(21));                      // 42
+
+fn adder(n: Int) -> fn(Int) -> Int {    // returns a function
+    return |x| x + n;
+}
+print(adder(5)(1));                     // 6
+
+let sign = |n: Int| -> String {
+    if n < 0 {
+        return "negative";
+    }
+    return "positive";
+};
+print(map([-1, 1], sign));              // ["negative", "positive"]
+```
+
+* `|a, b| expression` or `|a, b| { statements }`; `||` when there is no
+  parameter. A `{` right after the parameters is **always a block**, which gives
+  its result with `return`; a map or a set needs parentheses: `|n| ({n})`.
+* The type is `fn(A, B) -> R`; without `->` the function returns `Unit`. Types
+  must be equal: a `fn(Circle) -> Int` is not a `fn(Shape) -> Int`.
+* A parameter needs a type (`|x: Int|`) unless the context gives it: a variable,
+  parameter, field or element of a function type, or a call to a generic
+  function. Arguments that are closures are checked last, so
+  `twice(3, |x| x + 1)` works with `fn twice<T>(x: T, f: fn(T) -> T)`.
+* The return type comes from the expression, from the context, from
+  `-> Type` before a block, or from the first `return` of the block. `?` does
+  not tell it: a block that uses `?` before its first `return` needs `-> Type`.
+* **Local variables around a closure are copied** when it is created, only those
+  it uses. They are immutable inside it, and later changes outside do not reach
+  it. The [top-level variables](#top-level-variables) of the entry file are
+  shared instead, exactly as in named functions.
+* A closure has no name of its own, so it cannot call itself: use a named
+  function.
+* A **named function** can be used as a value: `map(xs, double)`,
+  `tools::double`. Generic functions, `async` functions and built-in functions
+  cannot; call them in a closure.
+* Any expression can be called: `f(x)`, `fs[0](x)`, `adder(1)(2)`. The function
+  held by a field needs parentheses, since `p.f(x)` is a method call:
+  `(p.f)(x)`. A variable of a function type wins over a function of the same
+  name.
+* `print` shows `<fn>`. Functions cannot be compared with `==`, nor be map keys
+  or constants. Inside other values, two of them are equal when they come from
+  the same place in the source and hold equal copies.
+* A closure may `await`, but cannot take, copy or return a task handle.
+* At most 254 parameters and 255 copied variables. In run-time errors the
+  function is called `closure`.
+
+| Call | Result |
+|---|---|
+| `map(xs, f)` | the list of `f(x)` for each element |
+| `filter(xs, f)` | the elements for which `f(x)` is `true` |
+| `fold(xs, start, f)` | `start` combined with each element in turn: `total = f(total, x)` |
+| `any(xs, f)` | is `f(x)` `true` for one element? stops at the first; `false` when empty |
+| `all(xs, f)` | is `f(x)` `true` for every element? stops at the first `false`; `true` when empty |
+
+They work on lists, and a function you define with one of these names takes
+precedence. There is no sort with a function yet.
+
 ## Expressions
 
 Operators and typing:
@@ -834,7 +898,7 @@ Operators and typing:
 | `- * / %` | `Int`,`Int` | `Int` |
 | `- * / %` | `Float`,`Float` | `Float` |
 | `< <= > >=` | `Int`,`Int` or `Float`,`Float` | `Bool` |
-| `== !=` | two equal types (any type except `Unit`) | `Bool` |
+| `== !=` | two equal types (any type except `Unit` and function types) | `Bool` |
 | `xs[i]` | `List<T>`, `Int` | `T` |
 | `t.N` | tuple | type of member `N` |
 | `p.name` | struct | type of the field |

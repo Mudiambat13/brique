@@ -60,7 +60,7 @@
     },
     "builtins": {
       "name": "support.function.builtin.brique",
-      "match": "\\b(print|assert|to_(float|int|uint|char|byte|string|u?int(8|16|32|64)|float(32|64))|len|push|contains|keys|values|insert|remove|Ok|Err|Some|is_some|is_none|is_ok|is_err|unwrap|unwrap_or)(?=\\s*\\()"
+      "match": "\\b(print|assert|to_(float|int|uint|char|byte|string|u?int(8|16|32|64)|float(32|64))|len|push|contains|keys|values|insert|remove|Ok|Err|Some|is_some|is_none|is_ok|is_err|unwrap|unwrap_or|map|filter|fold|any|all)(?=\\s*\\()"
     },
     "functions": {
       "patterns": [

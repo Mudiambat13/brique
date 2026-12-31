@@ -1110,6 +1110,7 @@ impl Parser {
             name: self.owner.clone().unwrap_or_default(),
             args: self.owner_args.clone(),
             is_tuple: false,
+            is_fn: false,
             span: name.span,
         })
     }
@@ -1212,6 +1213,88 @@ impl Parser {
         r
     }
 
+    /// `fn(Int, String) -> Bool`; without `->` it returns `Unit`.
+    fn fn_type(&mut self) -> PResult<TypeRef> {
+        let start = self.advance().span.start;
+        self.expect(TokenKind::LParen, " after `fn` in a function type")?;
+        let mut args = Vec::new();
+        while !self.at(&TokenKind::RParen) {
+            args.push(self.type_ref()?);
+            if !self.at(&TokenKind::Comma) {
+                break;
+            }
+            self.advance();
+        }
+        let close = self.expect(TokenKind::RParen, " to close the parameter types")?;
+        args.push(if self.at(&TokenKind::Arrow) {
+            self.advance();
+            self.type_ref()?
+        } else {
+            TypeRef {
+                name: "Unit".to_string(),
+                args: Vec::new(),
+                is_tuple: false,
+                is_fn: false,
+                span: close.span,
+            }
+        });
+        Ok(TypeRef {
+            name: "fn".to_string(),
+            args,
+            is_tuple: false,
+            is_fn: true,
+            span: Span::new(start, self.prev_end()),
+        })
+    }
+
+    /// `|a, b: Int| ..`, `|| ..`. The body reaches as far as it can.
+    #[inline(never)]
+    fn closure(&mut self) -> PResult<Expr> {
+        let open = self.advance();
+        let mut params = Vec::new();
+        if open.kind == TokenKind::Pipe {
+            while !self.at(&TokenKind::Pipe) {
+                let name = self.ident("as a parameter of the closure")?;
+                let ty = if self.at(&TokenKind::Colon) {
+                    self.advance();
+                    Some(self.type_ref()?)
+                } else {
+                    None
+                };
+                params.push(ClosureParam { name, ty });
+                if !self.at(&TokenKind::Comma) {
+                    break;
+                }
+                self.advance();
+            }
+            self.expect(TokenKind::Pipe, " to close the parameters of the closure")?;
+        }
+        let ret = if self.at(&TokenKind::Arrow) {
+            self.advance();
+            Some(self.type_ref()?)
+        } else {
+            None
+        };
+        let body = if ret.is_some() || self.at(&TokenKind::LBrace) {
+            let before = self.diags.len();
+            let block = self.block();
+            for d in &mut self.diags[before..] {
+                if d.message.starts_with("expected `;`") && d.message.ends_with("found `}`") {
+                    d.notes = vec![
+                        "`{` after the parameters of a closure starts a block, which gives its result with `return`; for a single value write no braces: `|x| x + 1`".to_string(),
+                    ];
+                }
+            }
+            ClosureBody::Block(block?)
+        } else {
+            ClosureBody::Expr(Box::new(self.expr()?))
+        };
+        Ok(Expr {
+            kind: ExprKind::Closure(Box::new(Closure { params, ret, body })),
+            span: Span::new(open.span.start, self.prev_end()),
+        })
+    }
+
     fn type_ref_inner(&mut self) -> PResult<TypeRef> {
         if self.at(&TokenKind::LParen) {
             let start = self.advance().span.start;
@@ -1234,8 +1317,12 @@ impl Parser {
                 name: String::new(),
                 args,
                 is_tuple: true,
+                is_fn: false,
                 span: Span::new(start, self.prev_end()),
             });
+        }
+        if self.at(&TokenKind::Fn) {
+            return self.fn_type();
         }
         let id = self.ident("as a type name")?;
         let (qname, qspan) = self.qualified_name(id.name, id.span);
@@ -1260,6 +1347,7 @@ impl Parser {
             name: id.name,
             args,
             is_tuple: false,
+            is_fn: false,
             span: Span::new(id.span.start, self.prev_end()),
         })
     }
@@ -1406,7 +1494,14 @@ impl Parser {
         loop {
             let kind = &self.cur().kind;
             let is_try = allow_try && *kind == TokenKind::Question;
-            if *kind != TokenKind::LBracket && *kind != TokenKind::Dot && !is_try {
+            // `f(x)` was read before; this is `(f)(x)`, `fs[0](x)` or `f(x)(y)`
+            let is_call = *kind == TokenKind::LParen
+                && self.pos > 0
+                && matches!(
+                    self.tokens[self.pos - 1].kind,
+                    TokenKind::RParen | TokenKind::RBracket
+                );
+            if *kind != TokenKind::LBracket && *kind != TokenKind::Dot && !is_try && !is_call {
                 return Ok(e);
             }
             chain += 1;
@@ -1417,7 +1512,16 @@ impl Parser {
                     span,
                 ));
             }
-            if is_try {
+            if is_call {
+                let (args, close) = self.call_args()?;
+                e = Expr {
+                    span: e.span.merge(close),
+                    kind: ExprKind::CallValue {
+                        callee: Box::new(e),
+                        args,
+                    },
+                };
+            } else if is_try {
                 let tok = self.advance();
                 let span = e.span.merge(tok.span);
                 e = Expr {
@@ -1578,6 +1682,7 @@ impl Parser {
             TokenKind::Ident(name) => self.ident_atom(name, tok.span),
             TokenKind::LParen => self.paren_atom(tok.span),
             TokenKind::LBracket => self.list_atom(tok.span),
+            TokenKind::Pipe | TokenKind::PipePipe => self.closure(),
             TokenKind::LBrace if !self.no_struct => self.brace_atom(tok.span),
             TokenKind::Match => self.match_expr(tok.span),
             TokenKind::Await => {
@@ -2272,6 +2377,7 @@ mod tests {
             ExprKind::Await(x) => format!("(await {})", sexp(x)),
             ExprKind::Try(x) => format!("(? {})", sexp(x)),
             ExprKind::Int(n) => n.to_string(),
+            ExprKind::CallValue { .. } | ExprKind::Closure(_) => "closure".to_string(),
             ExprKind::LargeInt(n) => n.to_string(),
             ExprKind::Char(c) => format!("{c:?}"),
             ExprKind::Float(n) => format!("{n:?}"),

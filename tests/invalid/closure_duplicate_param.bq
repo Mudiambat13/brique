@@ -1,0 +1,2 @@
+// error: parameter `a` is declared more than once
+let f = |a: Int, a: Int| a;

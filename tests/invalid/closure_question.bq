@@ -1,0 +1,2 @@
+// error: needs to know what this closure returns
+let f = |s: String| { let n = parse_int(s)?; return Ok(n); };

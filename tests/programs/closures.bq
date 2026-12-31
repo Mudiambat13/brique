@@ -1,0 +1,140 @@
+// Closures, functions as values, and the built-in functions that take one.
+struct P { f: fn(Int) -> Int, name: String }
+let p = P { f: |x| -x, name: "neg" };
+print((p.f)(4)); print(p);
+let fs = [|x: Int| x + 1, |x| x * 10];
+print(fs[1](7)); fs[0](1);
+for f in fs { print(f(3)); }
+fn compose<A, B, C>(f: fn(A) -> B, g: fn(B) -> C) -> fn(A) -> C { return |x| g(f(x)); }
+let h = compose(|x: Int| x + 1, |n| "<{n}>");
+print(h(4));
+fn twice<T>(x: T, f: fn(T) -> T) -> T { return f(f(x)); }
+print(twice(3, |x| x * x)); print(twice("a", |s| s + s));
+fn mymap<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> { return map(xs, f); }
+print(mymap(["a", "bb"], |s| len(s)));
+fn fact(n: Int) -> Int { if n < 2 { return 1; } return n * fact(n - 1); }
+print(map([1, 5, 10], fact));
+let safe = |s: String| -> Result<Int, String> { let n = parse_int(s)?; return Ok(n + 1); };
+print(safe("4")); print(safe("x"));
+let m: Map<String, fn(Int, Int) -> Int> = { "add": |a, b| a + b, "sub": |a, b| a - b };
+print(m["sub"](9, 4));
+let o: Option<fn() -> Int> = Some(|| 5);
+match o { Some(f) => { print(f()); } None => {} }
+for i in 0..3 { let g = || i * 2; print(g()); }
+let nest = |a: Int| |b: Int| |c: Int| a * 100 + b * 10 + c;
+print(nest(1)(2)(3));
+print(map(map([1, 2], |x| [x, x]), |ys| fold(ys, 0, |a, b| a + b)));
+let big: List<Float32> = map([1, 2], |x| 1.5);
+print(big);
+print(map([1, 2, 3], |x| match x { 1 => "one", _ => "many" }));
+print(any([4], |x: Int| x > 0)); print(all([1, 2], |x| x < 9));
+
+// a closure works on a copy of the variables around it
+fn counter_start(start: Int) -> fn(Int) -> Int {
+    var base = start;
+    let f = |n: Int| base + n;
+    base = 1000;
+    print(base);
+    return f;
+}
+print(counter_start(5)(1));
+
+// top-level variables are shared, as in functions
+var total = 0;
+let bump = |n: Int| {
+    total += n;
+};
+bump(3);
+bump(4);
+print(total);
+
+// closures in closures copy through each level
+fn deep(a: Int) -> List<Int> {
+    let words = ["x", "yy"];
+    return map([1, 2], |b| fold(map(words, |w| len(w) * a + b), 0, |s, n| s + n));
+}
+print(deep(10));
+
+// blocks: the first `return` gives the type
+let sign = |n: Int| {
+    if n < 0 {
+        return "-";
+    }
+    return "+";
+};
+print(join(map([-1, 1], sign), ""));
+let first = |xs: List<Int>| -> Option<Int> {
+    if len(xs) == 0 {
+        return None;
+    }
+    return Some(xs[0]);
+};
+print(first([]));
+print(first([7]));
+
+// the arguments are evaluated from left to right, the function first
+fn say(s: String, n: Int) -> Int {
+    print(s);
+    return n;
+}
+fn pick(s: String) -> fn(Int, Int) -> Int {
+    print(s);
+    return |a, b| a - b;
+}
+print(pick("function")(say("first", 5), say("second", 3)));
+
+// `any` and `all` stop as soon as the answer is known
+print(any([1, 2, 3], |n| say("any {n}", n) == 2));
+print(all([1, 2, 3], |n| say("all {n}", n) < 2));
+
+// a variable that holds a function wins over a function of the same name
+fn shadow(n: Int) -> Int {
+    return n;
+}
+fn uses(shadow: fn(Int) -> Int) -> Int {
+    return shadow(1);
+}
+print(uses(|n| n + 41));
+print(uses(shadow));
+
+// a field that holds a function
+struct Shape {
+    name: String,
+    area: fn(Float) -> Float,
+}
+let shapes = [
+    Shape { name: "square", area: |s| s * s },
+    Shape { name: "disc", area: |r| 3.0 * r * r },
+];
+for s in shapes {
+    print("{s.name}: {(s.area)(2.0)}");
+}
+
+// long chains of closures are freed without recursion
+fn chain(n: Int) -> fn(Int) -> Int {
+    var f: fn(Int) -> Int = |x| x;
+    for i in 0..n {
+        let g = f;
+        f = |x| g(x) + i;
+    }
+    return f;
+}
+print(chain(100)(0));
+let long = chain(200000);
+print("made");
+
+// other numeric types, characters and tuples
+print(map([to_uint8(250), to_uint8(3)], |b| to_int(b) + 10));
+print(map(chars("abc"), |c| to_int(c)));
+print(map([(1, "a"), (2, "b")], |t| "{t.1}{t.0}"));
+let half: fn(Float32) -> Float32 = |x| x / 2.0;
+print(half(3.0));
+
+// passing values that own memory
+let names = ["ada", "alan"];
+let greet = |hello: String| map(names, |n| "{hello} {to_upper(n)}");
+print(greet("hi"));
+print(filter(names, |n| len(n) > 3));
+print(fold(names, [""], |acc, n| [n, join(acc, "/")]));
+let sets = map([1, 1, 2], |n| ({ n }));
+print(sets);

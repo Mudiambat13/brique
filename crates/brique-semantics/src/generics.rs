@@ -63,28 +63,35 @@ fn type_size(ty: &Type, limit: usize) -> usize {
             Type::List(t) | Type::Set(t) | Type::Option(t) | Type::Task(t) => todo.push(t),
             Type::Map(k, v) | Type::Result(k, v) => todo.extend([&**k, &**v]),
             Type::Tuple(ts) => todo.extend(ts),
+            Type::Fn(ts, r) => {
+                todo.extend(ts);
+                todo.push(r);
+            }
             _ => {}
         }
     }
     size
 }
 
-/// Can the type of `e` only be told from what is expected of it?
-fn needs_context(e: &ast::Expr) -> bool {
-    match &e.kind {
+/// How much the type of `e` depends on what is expected of it: a value like
+/// `[]` says nothing by itself, and a closure needs its parameter types.
+fn needs_context(e: &ast::Expr) -> u8 {
+    let empty = match &e.kind {
         ast::ExprKind::List(items) | ast::ExprKind::SetLit(items) => items.is_empty(),
         ast::ExprKind::MapLit(entries) => entries.is_empty(),
         ast::ExprKind::Ident(name) => name == "None",
         ast::ExprKind::Variant { args, .. } => args.is_empty(),
         ast::ExprKind::Call { args, .. } => args.is_empty(),
+        ast::ExprKind::Closure(_) => return 2,
         _ => false,
-    }
+    };
+    u8::from(empty)
 }
 
 /// The order to check values in when their types teach each other: the ones
 /// that cannot be typed alone come last, so that `f([], [1])` works.
 pub(crate) fn inference_order<'a>(values: impl Iterator<Item = &'a ast::Expr>) -> Vec<usize> {
-    let mut order: Vec<(bool, usize)> = values
+    let mut order: Vec<(u8, usize)> = values
         .enumerate()
         .map(|(i, e)| (needs_context(e), i))
         .collect();
@@ -122,6 +129,7 @@ impl Checker {
                 self.mentions_param(k) || self.mentions_param(v)
             }
             Type::Tuple(ts) => ts.iter().any(|t| self.mentions_param(t)),
+            Type::Fn(ts, r) => ts.iter().any(|t| self.mentions_param(t)) || self.mentions_param(r),
             Type::Struct(n) | Type::Enum(n) => self
                 .types
                 .made
@@ -151,6 +159,12 @@ impl Checker {
             Type::Task(t) => Type::Task(one(self, t)?),
             Type::Map(k, v) => Type::Map(one(self, k)?, one(self, v)?),
             Type::Result(k, v) => Type::Result(one(self, k)?, one(self, v)?),
+            Type::Fn(ts, r) => Type::Fn(
+                ts.iter()
+                    .map(|t| self.substitute(t, types, span))
+                    .collect::<Option<_>>()?,
+                one(self, r)?,
+            ),
             Type::Tuple(ts) => Type::Tuple(
                 ts.iter()
                     .map(|t| self.substitute(t, types, span))
@@ -192,6 +206,9 @@ impl Checker {
             (Type::Map(k, v), Type::Map(l, w)) | (Type::Result(k, v), Type::Result(l, w)) => {
                 self.unify(k, l, types) && self.unify(v, w, types)
             }
+            (Type::Fn(a, r), Type::Fn(b, q)) if a.len() == b.len() => {
+                a.iter().zip(b).all(|(a, b)| self.unify(a, b, types)) && self.unify(r, q, types)
+            }
             (Type::Tuple(a), Type::Tuple(b)) if a.len() == b.len() => {
                 a.iter().zip(b).all(|(a, b)| self.unify(a, b, types))
             }
@@ -222,8 +239,21 @@ impl Checker {
     ) -> Option<(hir::Expr, bool)> {
         let mut guess = hint.clone();
         guess.extend(known.iter().map(|(k, v)| (k.clone(), v.clone())));
-        let want = self.substitute(pattern, &guess, e.span);
-        let value = self.expr_with(e, want.as_ref())?;
+        let value = match (&e.kind, pattern) {
+            // what is known of its type is enough to check a closure
+            (ast::ExprKind::Closure(c), Type::Fn(params, ret)) => {
+                let params: Vec<Option<Type>> = params
+                    .iter()
+                    .map(|p| self.substitute(p, &guess, e.span))
+                    .collect();
+                let ret = self.substitute(ret, &guess, e.span);
+                self.closure(c, Some(&params), ret.as_ref(), e.span)?
+            }
+            _ => {
+                let want = self.substitute(pattern, &guess, e.span);
+                self.expr_with(e, want.as_ref())?
+            }
+        };
         let fits = self.unify(pattern, &value.ty, known);
         Some((value, fits))
     }
@@ -353,6 +383,10 @@ impl Checker {
                 Type::List(t) | Type::Set(t) | Type::Option(t) | Type::Task(t) => todo.push(t),
                 Type::Map(k, v) | Type::Result(k, v) => todo.extend([&**k, &**v]),
                 Type::Tuple(ts) => todo.extend(ts),
+                Type::Fn(ts, r) => {
+                    todo.extend(ts);
+                    todo.push(r);
+                }
                 Type::Struct(n) | Type::Enum(n) => {
                     todo.extend(self.types.made.get(n).into_iter().flat_map(|m| &m.args));
                 }

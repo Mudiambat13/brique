@@ -1,0 +1,2 @@
+// error: expected `;` after expression, found `}`
+let f = |x: Int| { x * 2 };

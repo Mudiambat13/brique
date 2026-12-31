@@ -1,0 +1,20 @@
+pub struct Button {
+    label: String,
+    click: fn(String) -> String,
+}
+const STEP: Int = 2;
+pub fn adder(n: Int) -> fn(Int) -> Int {
+    return |x| x + n;
+}
+pub fn double(n: Int) -> Int {
+    return n * STEP;
+}
+pub fn apply_all(fs: List<fn(Int) -> Int>, n: Int) -> List<Int> {
+    return map(fs, |f| f(n));
+}
+pub fn evens(xs: List<Int>) -> List<Int> {
+    return filter(xs, |x| is_even(x));
+}
+fn is_even(n: Int) -> Bool {
+    return n % STEP == 0;
+}
