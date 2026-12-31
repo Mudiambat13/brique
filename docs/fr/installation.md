@@ -39,7 +39,7 @@ et mettez `brique` et `stone` dans un dossier du `PATH`.
 | Mac Intel | `brique-x86_64-macos.tar.gz` |
 | Windows, Intel ou AMD | `brique-x86_64-windows.zip` |
 
-Il faut Linux avec glibc 2.31 (Debian 11, Ubuntu 20.04) ou plus récent, ou macOS 11
+Il faut Linux avec glibc 2.28 (Debian 10, Ubuntu 20.04) ou plus récent, ou macOS 11
 ou plus récent. `SHA256SUMS` donne l'empreinte de chaque fichier ; l'installateur la
 vérifie.
 
