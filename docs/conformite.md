@@ -95,7 +95,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | Exigence | État | Remarque |
 |---|---|---|
 | Cranelift, appels de fonctions, fonctions du runtime | 🟡 | tout le langage sauf `async` et `extern fn` |
-| Fichiers objets, édition de liens, exécutables | ✅ | testés en les lançant, sous Linux x86-64 ; il faut `cc` ; Windows refusé, macOS pas essayé |
+| Fichiers objets, édition de liens, exécutables | ✅ | testés en les lançant, sous Linux et macOS ; il faut `cc` ; Windows refusé |
 | `brique build`, `--release` | ✅ | `--allow-fs` donne accès aux fichiers |
 | `--target` | 🟡 | seulement le système où tourne `brique` |
 | Niveaux d'optimisation | ✅ | deux : sans, et `--release` |
@@ -146,9 +146,9 @@ cahier, marchent aussi.
 | Exigence | État | Remarque |
 |---|---|---|
 | Unitaires, intégration, VM, natif, différentiels, régression | ✅ | |
-| `fmt`, `clippy -D warnings`, `cargo test` | ✅ | sous Linux |
+| `fmt`, `clippy -D warnings`, `cargo test` | ✅ | |
 | Tests de propriétés, benchmarks | ❌ | |
-| CI Windows, Linux, macOS | 🟡 | écrite, **pas encore vérifiée** (ce dépôt n'a pas de distant) |
+| CI Windows, Linux, macOS | ✅ | les trois passent depuis le 31 décembre |
 | Sources et bytecode malformés | ✅ | essai du 31 décembre : 16 000 sources mutées, aucun plantage |
 | Limites de ressources | 🟡 | mémoire totale non plafonnée |
 | Accès aux fichiers contrôlé | ✅ | `--allow-fs`, tout ou rien |

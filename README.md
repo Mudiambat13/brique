@@ -264,7 +264,7 @@ brique build --release
 
 The executable runs without BRIQUE. Programs with `async` tasks or C calls are
 refused; the VM runs them. Linking needs a C compiler (`gcc` or `clang`). Tested
-on Linux; Windows is not supported yet. More in [docs/native.md](docs/native.md).
+on Linux and macOS; Windows is not supported yet. More in [docs/native.md](docs/native.md).
 
 ## Command-line interface
 

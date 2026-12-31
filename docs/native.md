@@ -35,7 +35,7 @@ Cranelift writes an object file, which is linked with a small runtime that
 * It cannot read or write files unless it was built with `--allow-fs`.
 * `--target` accepts only the system `brique` itself was built for: there is no
   cross-compilation. There is no debug information either.
-* Windows is refused.
+* Tested on Linux and macOS. Windows is refused.
 
 ## Building brique without it
 
