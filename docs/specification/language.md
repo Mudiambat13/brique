@@ -116,7 +116,7 @@ match quarter(6) {
 
 A user function with one of these names (or `Ok`, `Err`) takes precedence;
 `Result::Ok` always constructs. `Result` cannot be used as the name of a struct
-or enum. The native backend does not support results.
+or enum.
 
 ### Options
 
@@ -161,7 +161,7 @@ match first_even([1, 3, 4]) {
 
 A user function with one of these names (or `Some`) takes precedence;
 `Option::Some` always constructs. `Option` cannot be used as the name of a
-struct or enum. The native backend does not support options.
+struct or enum.
 
 ### List library
 
@@ -509,7 +509,6 @@ print(total([Square { side: 1 }, Square { side: 2 }]));   // 5
 * A trait declares at most 255 methods, at most 255 types may implement it, and
   a program has at most 10000 methods across all its trait implementations. A
   call through a trait tests the implementing types one after another.
-* `--native` does not support traits.
 
 ### Generic functions
 
@@ -706,7 +705,6 @@ print(total);   // 2
 * Functions of an imported module cannot see it.
 * In an assignment through several levels, such as `grid[0][0] = f();`, `f` runs
   before `grid[0]` is copied, so changes `f` makes to `grid` are kept.
-* The native backend does not support them yet; `--native` says so.
 
 ### Constants
 
@@ -847,7 +845,6 @@ print("{{n}} is {n}");                       // {n} is 2
 * An empty `{}`, a lone `}` or an unclosed `{` is a compile error. A `Unit`
   value cannot be interpolated.
 * `match` patterns and the message of `assert` must be plain strings.
-* The native backend interpolates `Int`, `Float`, `Bool` and `String` only.
 
 ### String library
 

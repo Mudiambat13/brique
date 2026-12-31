@@ -416,6 +416,7 @@ impl Frame<'_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // one call site, in the hot loop
     fn exec<W: Write>(
         &mut self,
         module: &Module,

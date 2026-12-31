@@ -1,51 +1,35 @@
-//! What a compiled BRIQUE program calls while it runs: printing, strings,
+//! What a compiled BRIQUE program calls while it runs: values, printing,
 //! errors. The JIT uses it as an ordinary crate. Executables are linked with a
-//! copy of it that also has `main` (see `build.rs`), so this file depends on
-//! nothing but the standard library.
+//! copy of it that also has `main` (see `build.rs`), so it depends only on
+//! crates that depend on nothing else.
 //!
-//! Soundness argument: `Ctx` is created by the caller of the compiled entry
-//! function, on its own stack, lives until that function returns, and is only
-//! ever reached through the pointer passed to the compiled code. Compiled code
-//! never stores the pointer. Helpers are called only by code `brique-native`
-//! generated, which passes that pointer first. That code comes from the
-//! type-checked HIR, never from unverified bytecode.
+//! # How values are represented
+//!
+//! `Int`, `Float` and `Bool` are plain machine values. Everything else is a
+//! `*mut Value`: a box that belongs to exactly one variable or temporary of the
+//! compiled program. Passing such a value on means either giving the box away
+//! or making another with [`rt_clone`], which only copies a reference count.
+//! Where a value of any type goes through one parameter, it is a pair: 64 bits
+//! and one of the codes of [`kind`].
+//!
+//! # Safety of the functions
+//!
+//! `Ctx` is created by [`start`], lives until the program's entry function
+//! returns, and is only reached through the pointer passed to compiled code,
+//! which never stores it. The functions are called only by code that
+//! `brique-native` generated from type-checked HIR, never from unverified
+//! bytecode. That code passes this context, boxes it owns (or borrows from a
+//! variable nothing changes meanwhile), and never uses a box it gave away.
 #![allow(unsafe_code)]
 
-use std::fmt;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
+use std::rc::Rc;
 
-/// The kinds of error a compiled program can stop with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailureKind {
-    IntegerOverflow,
-    DivisionByZero,
-    StepLimitExceeded,
-    StringTooLong,
-    CallDepthExceeded,
-    InvalidConversion,
-    Trap,
-    AssertionFailed,
-    Io,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Failure {
-    pub kind: FailureKind,
-    pub message: String,
-    pub function: String,
-    pub line: Option<u32>,
-}
-
-/// The same text as the VM's errors.
-impl fmt::Display for Failure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "runtime error: {}", self.message)?;
-        match self.line {
-            Some(l) => write!(f, " (in `{}`, line {l})", self.function),
-            None => write!(f, " (in `{}`)", self.function),
-        }
-    }
-}
+use brique_types::{IoFn, ListFn, MathFn, StrFn};
+use brique_values::library::{self, Fault};
+pub use brique_values::{Bounds, Defs, EnumDef, RuntimeError, RuntimeErrorKind, StructDef};
+use brique_values::{EnumVal, Key, Stack, StructVal, Value};
 
 /// Error codes passed from generated code to [`rt_fail`].
 pub mod code {
@@ -62,41 +46,169 @@ pub mod code {
     pub const NO_RETURN: i64 = 11;
 }
 
-/// Layout shared with generated code: the first three fields are read and
-/// written by compiled code at fixed offsets (0, 8, 16).
+/// What the 64 bits of a value of any type are.
+pub mod kind {
+    pub const INT: i64 = 0;
+    pub const FLOAT: i64 = 1;
+    pub const BOOL: i64 = 2;
+    /// A box given to the callee.
+    pub const OWNED: i64 = 3;
+    /// A box, or a place inside one, that the callee may only read.
+    pub const BORROWED: i64 = 4;
+    pub const UNIT: i64 = 5;
+}
+
+/// Operations of [`rt_op`]: a family, and in the bits above it which member.
+pub mod op {
+    pub const STRING: i64 = 0;
+    pub const LIST: i64 = 1;
+    pub const MATH: i64 = 2;
+    pub const IO: i64 = 3;
+    pub const TUPLE: i64 = 4;
+    pub const STRUCT: i64 = 5;
+    /// The member is the definition, and above 40 bits the variant.
+    pub const ENUM: i64 = 6;
+    pub const NEW_LIST: i64 = 7;
+    pub const NEW_MAP: i64 = 8;
+    pub const NEW_SET: i64 = 9;
+    pub const MAP_GET: i64 = 10;
+    pub const HAS: i64 = 11;
+    pub const KEYS: i64 = 12;
+    pub const VALUES: i64 = 13;
+    pub const LEN: i64 = 14;
+    pub const EQUAL: i64 = 15;
+    pub const SHOW: i64 = 16;
+
+    pub const MEMBER_SHIFT: u32 = 8;
+    pub const VARIANT_SHIFT: u32 = 40;
+}
+
+/// Layout shared with generated code: the first fields are read and written by
+/// compiled code at the offsets of [`offset`].
 #[repr(C)]
 pub struct Ctx<'a> {
     /// Remaining budget; each loop iteration and each call costs 1.
-    pub fuel: i64,
+    fuel: i64,
     /// Active call frames, including the entry function.
-    pub depth: i64,
+    depth: i64,
     /// Non-zero once a run-time error was recorded.
-    pub error: i64,
-    /// Depth limit, read by compiled code at `MAX_DEPTH_OFFSET`.
-    pub max_depth_i64: i64,
-    pub max_steps: u64,
-    pub max_depth: usize,
-    pub max_string_len: usize,
-    /// Bytes held by `strings` (strings are never freed during a run).
-    pub string_bytes: usize,
-    /// String arena: literals first, then every string built at run time.
-    /// A string value in compiled code is an index into this vector.
-    pub strings: Vec<String>,
-    pub func_names: Vec<String>,
-    pub out: &'a mut (dyn Write + Send),
-    pub failure: Option<Failure>,
+    error: i64,
+    max_depth: i64,
+    /// Two cells for each global: numbers in the first, boxes in the second.
+    globals: *mut u64,
+    /// The string literals, as places to borrow.
+    literals: *const *const Value,
+    max_steps: u64,
+    bounds: Bounds,
+    texts: Vec<String>,
+    func_names: Vec<String>,
+    defs: Defs,
+    out: &'a mut (dyn Write + Send),
+    failure: Option<RuntimeError>,
 }
 
-/// Byte offset of `Ctx::max_depth_i64` (the fourth `i64`), for compiled code.
-pub const MAX_DEPTH_OFFSET: usize = 24;
+/// Byte offsets of the fields of [`Ctx`] that compiled code uses.
+pub mod offset {
+    pub const FUEL: i32 = 0;
+    pub const DEPTH: i32 = 8;
+    pub const ERROR: i32 = 16;
+    pub const MAX_DEPTH: i32 = 24;
+    pub const GLOBALS: i32 = 32;
+    pub const LITERALS: i32 = 40;
+}
+
+/// The part of a compiled program that is not code.
+#[derive(Debug, Clone, Default)]
+pub struct Program {
+    pub func_names: Vec<String>,
+    /// String literals and messages.
+    pub texts: Vec<String>,
+    pub defs: Defs,
+    pub globals: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub max_steps: u64,
+    pub max_depth: usize,
+    pub bounds: Bounds,
+}
+
+/// The entry function of a compiled program.
+pub type Entry = unsafe extern "C" fn(*mut Ctx<'static>);
+
+/// Stack for running compiled code: room for 10,000 frames of 50 KB, that is of
+/// functions with thousands of variables. Only the part that is used takes
+/// memory.
+const STACK_SIZE: usize = 512 * 1024 * 1024;
+
+/// Run a compiled program. The outer error is that it could not start.
+///
+/// # Safety
+/// `entry` must be the entry function `brique-native` made for `program`.
+pub unsafe fn start(
+    entry: Entry,
+    program: Program,
+    limits: Limits,
+    out: &mut (dyn Write + Send),
+) -> std::io::Result<Result<(), RuntimeError>> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new()
+            .stack_size(STACK_SIZE)
+            .spawn_scoped(scope, move || run(entry, program, limits, out))?;
+        thread
+            .join()
+            .map_err(|_| std::io::Error::other("the runtime failed"))
+    })
+}
+
+fn run(
+    entry: Entry,
+    program: Program,
+    limits: Limits,
+    out: &mut (dyn Write + Send),
+) -> Result<(), RuntimeError> {
+    let literals: Vec<Value> = program
+        .texts
+        .iter()
+        .map(|t| Value::Str(Rc::from(t.as_str())))
+        .collect();
+    let places: Vec<*const Value> = literals.iter().map(std::ptr::from_ref).collect();
+    let mut globals = vec![0u64; program.globals * 2];
+    let mut ctx = Ctx {
+        fuel: i64::try_from(limits.max_steps).unwrap_or(i64::MAX),
+        depth: 1,
+        error: 0,
+        max_depth: i64::try_from(limits.max_depth).unwrap_or(i64::MAX),
+        globals: globals.as_mut_ptr(),
+        literals: places.as_ptr(),
+        max_steps: limits.max_steps,
+        bounds: limits.bounds,
+        texts: program.texts,
+        func_names: program.func_names,
+        defs: program.defs,
+        out,
+        failure: None,
+    };
+    // SAFETY: `start`'s caller vouches for `entry`; the context and what it
+    // points to live until it returns, and the lifetime is erased only for
+    // that long.
+    unsafe { entry(std::ptr::from_mut(&mut ctx).cast::<Ctx<'static>>()) };
+    let failure = ctx.failure.take();
+    for cell in globals.iter().skip(1).step_by(2) {
+        // SAFETY: the second cell of a global is null or a box it owns.
+        unsafe { rt_drop(*cell as *mut Value) };
+    }
+    failure.map_or(Ok(()), Err)
+}
 
 impl Ctx<'_> {
-    fn record(&mut self, kind: FailureKind, message: String, line: i64, func: i64) {
+    fn record(&mut self, kind: RuntimeErrorKind, message: String, line: i64, func: i64) {
         if self.failure.is_some() {
             return;
         }
         self.error = 1;
-        self.failure = Some(Failure {
+        self.failure = Some(RuntimeError {
             kind,
             message,
             function: self
@@ -108,166 +220,363 @@ impl Ctx<'_> {
         });
     }
 
-    fn write(&mut self, text: &str) {
-        if self.error != 0 {
-            return;
-        }
-        let r = self
-            .out
-            .write_all(text.as_bytes())
-            .and_then(|()| self.out.write_all(b"\n"));
-        if let Err(e) = r {
-            self.record(FailureKind::Io, format!("cannot write output: {e}"), 0, 0);
-        }
+    /// The result, or a neutral one after recording the error.
+    fn check<T>(&mut self, r: Result<T, Fault>, or: T, line: i64, func: i64) -> T {
+        r.unwrap_or_else(|(kind, message)| {
+            self.record(kind, message, line, func);
+            or
+        })
+    }
+}
+
+fn boxed(v: Value) -> *mut Value {
+    Box::into_raw(Box::new(v))
+}
+
+/// The value given as `bits` of kind `k`.
+///
+/// # Safety
+/// A box must be what the kind says.
+unsafe fn take(bits: u64, k: i64) -> Value {
+    match k {
+        kind::INT => Value::Int(bits as i64),
+        kind::FLOAT => Value::Float(f64::from_bits(bits)),
+        kind::BOOL => Value::Bool(bits & 0xff != 0),
+        // SAFETY: the caller gave this box away.
+        kind::OWNED => *unsafe { Box::from_raw(bits as *mut Value) },
+        // SAFETY: the caller lent it.
+        kind::BORROWED => unsafe { (*(bits as *const Value)).clone() },
+        _ => Value::Unit,
+    }
+}
+
+/// A result for compiled code, which knows its type.
+fn give(v: Value) -> u64 {
+    match v {
+        Value::Int(n) => n as u64,
+        Value::Float(x) => x.to_bits(),
+        Value::Bool(b) => u64::from(b),
+        Value::Unit => 0,
+        v => boxed(v) as u64,
+    }
+}
+
+/// The same for a value that stays where it is.
+fn read(v: &Value) -> u64 {
+    match v {
+        Value::Int(n) => *n as u64,
+        Value::Float(x) => x.to_bits(),
+        Value::Bool(b) => u64::from(*b),
+        Value::Unit => 0,
+        v => std::ptr::from_ref(v) as u64,
+    }
+}
+
+/// Keys come from the type checker, so there is always one.
+fn key(v: &Value) -> Result<Key, Fault> {
+    Key::from_value(v).ok_or_else(|| library::mismatch("expected an Int, String or Bool key"))
+}
+
+// Every function below: see "Safety of the functions" above.
+
+/// Another box with the same value.
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_clone(v: *const Value) -> *mut Value {
+    boxed(unsafe { (*v).clone() })
+}
+
+/// Free a box; null is ignored.
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_drop(v: *mut Value) {
+    if !v.is_null() {
+        drop(unsafe { Box::from_raw(v) });
     }
 }
 
 /// # Safety
-/// `ctx` must be the context the compiled program was started with.
+/// See the crate documentation.
 #[no_mangle]
-pub unsafe extern "C" fn rt_print_int(ctx: *mut Ctx<'static>, v: i64) {
-    // SAFETY: see the module comment.
+pub unsafe extern "C" fn rt_print(ctx: *mut Ctx<'static>, bits: u64, k: i64, line: i64, func: i64) {
     let ctx = unsafe { &mut *ctx };
-    ctx.write(&v.to_string());
+    let owned;
+    let v = if k == kind::BORROWED {
+        unsafe { &*(bits as *const Value) }
+    } else {
+        owned = unsafe { take(bits, k) };
+        &owned
+    };
+    let r = brique_values::write_value(&mut ctx.out, &ctx.defs, v, false, 0)
+        .and_then(|()| ctx.out.write_all(b"\n"));
+    if let Err(e) = r {
+        ctx.record(
+            RuntimeErrorKind::Io,
+            format!("write failed: {e}"),
+            line,
+            func,
+        );
+    }
 }
 
+/// `a + b` on strings, both only read.
 /// # Safety
-/// `ctx` must be the context the compiled program was started with.
-#[no_mangle]
-pub unsafe extern "C" fn rt_print_float(ctx: *mut Ctx<'static>, v: f64) {
-    // SAFETY: see the module comment.
-    let ctx = unsafe { &mut *ctx };
-    ctx.write(&format!("{v:?}"));
-}
-
-/// # Safety
-/// `ctx` must be the context the compiled program was started with.
-#[no_mangle]
-pub unsafe extern "C" fn rt_print_bool(ctx: *mut Ctx<'static>, v: i64) {
-    // SAFETY: see the module comment.
-    let ctx = unsafe { &mut *ctx };
-    ctx.write(if v != 0 { "true" } else { "false" });
-}
-
-/// # Safety
-/// `ctx` must be the context the compiled program was started with.
-#[no_mangle]
-pub unsafe extern "C" fn rt_print_str(ctx: *mut Ctx<'static>, index: i64) {
-    // SAFETY: see the module comment.
-    let ctx = unsafe { &mut *ctx };
-    let s = usize::try_from(index)
-        .ok()
-        .and_then(|i| ctx.strings.get(i))
-        .cloned()
-        .unwrap_or_default();
-    ctx.write(&s);
-}
-
-/// Most bytes of string data a native run may create in total.
-pub const MAX_STRING_ARENA: usize = 256 * 1024 * 1024;
-
-/// # Safety
-/// `ctx` must be the context the compiled program was started with.
+/// See the crate documentation.
 #[no_mangle]
 pub unsafe extern "C" fn rt_concat(
     ctx: *mut Ctx<'static>,
-    a: i64,
-    b: i64,
+    a: *const Value,
+    b: *const Value,
     line: i64,
     func: i64,
-) -> i64 {
-    // SAFETY: see the module comment.
+) -> *mut Value {
     let ctx = unsafe { &mut *ctx };
-    let (Some(x), Some(y)) = (arena_get(ctx, a), arena_get(ctx, b)) else {
-        return 0;
+    let r = match unsafe { (&*a, &*b) } {
+        (Value::Str(a), Value::Str(b)) => library::concat(a, b, &ctx.bounds),
+        _ => Err(library::mismatch("expected a String operand")),
     };
-    if x.len().saturating_add(y.len()) > ctx.max_string_len {
-        // report before allocating the oversized string
-        let m = format!("string exceeds the limit of {} bytes", ctx.max_string_len);
-        ctx.record(FailureKind::StringTooLong, m, line, func);
-        return 0;
-    }
-    let s = [x.as_str(), y.as_str()].concat();
-    arena_push(ctx, s, line, func)
+    boxed(ctx.check(r, Value::Unit, line, func))
 }
 
-/// Adds `s` to the string arena and returns its index.
-fn arena_push(ctx: &mut Ctx<'_>, s: String, line: i64, func: i64) -> i64 {
-    if s.len() > ctx.max_string_len {
-        let m = format!("string exceeds the limit of {} bytes", ctx.max_string_len);
-        ctx.record(FailureKind::StringTooLong, m, line, func);
-        return 0;
-    }
-    if ctx.string_bytes.saturating_add(s.len()) > MAX_STRING_ARENA {
-        let m = format!("native string memory limit of {MAX_STRING_ARENA} bytes exceeded");
-        ctx.record(FailureKind::StringTooLong, m, line, func);
-        return 0;
-    }
-    ctx.string_bytes += s.len();
-    ctx.strings.push(s);
-    i64::try_from(ctx.strings.len() - 1).unwrap_or(0)
-}
-
+/// The variant of an enum value.
 /// # Safety
-/// `ctx` must be the context the compiled program was started with.
+/// See the crate documentation.
 #[no_mangle]
-pub unsafe extern "C" fn rt_int_to_str(
+pub unsafe extern "C" fn rt_variant(v: *const Value) -> i64 {
+    match unsafe { &*v } {
+        Value::Enum(e) => i64::from(e.variant),
+        _ => -1,
+    }
+}
+
+/// Member `k` of a tuple, struct or enum: a number, or a place inside it.
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_field(v: *const Value, k: i64) -> u64 {
+    library::field(unsafe { &*v }, k as u8).map_or(0, read)
+}
+
+/// `list[i]`: a number, or a place inside the list.
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_index(
     ctx: *mut Ctx<'static>,
-    v: i64,
+    list: *const Value,
+    i: i64,
     line: i64,
     func: i64,
-) -> i64 {
-    // SAFETY: see the module comment.
-    let ctx = unsafe { &mut *ctx };
-    arena_push(ctx, v.to_string(), line, func)
+) -> u64 {
+    match library::list_get(unsafe { &*list }, i) {
+        Ok(v) => read(v),
+        Err(e) => unsafe { &mut *ctx }.check(Err(e), 0, line, func),
+    }
 }
 
+/// The value in an `Ok` or a `Some`, as a new one.
 /// # Safety
-/// `ctx` must be the context the compiled program was started with.
+/// See the crate documentation.
 #[no_mangle]
-pub unsafe extern "C" fn rt_float_to_str(
+pub unsafe extern "C" fn rt_unwrap(
     ctx: *mut Ctx<'static>,
-    v: f64,
+    v: *const Value,
     line: i64,
     func: i64,
-) -> i64 {
-    // SAFETY: see the module comment.
+) -> u64 {
     let ctx = unsafe { &mut *ctx };
-    arena_push(ctx, format!("{v:?}"), line, func)
+    let r = library::unwrap(unsafe { &*v }, &ctx.defs);
+    give(ctx.check(r, Value::Unit, line, func))
 }
 
+/// `s.k = value`
 /// # Safety
-/// `ctx` must be the context the compiled program was started with.
+/// See the crate documentation.
 #[no_mangle]
-pub unsafe extern "C" fn rt_bool_to_str(
+pub unsafe extern "C" fn rt_set_field(
     ctx: *mut Ctx<'static>,
-    v: i64,
+    s: *mut Value,
+    k: i64,
+    bits: u64,
+    value_kind: i64,
     line: i64,
     func: i64,
-) -> i64 {
-    // SAFETY: see the module comment.
-    let ctx = unsafe { &mut *ctx };
-    arena_push(ctx, (v != 0).to_string(), line, func)
+) {
+    let v = unsafe { take(bits, value_kind) };
+    let r = library::set_field(unsafe { &mut *s }, k as u8, v);
+    unsafe { &mut *ctx }.check(r, (), line, func);
 }
 
-fn arena_get<'c>(ctx: &'c Ctx<'_>, i: i64) -> Option<&'c String> {
-    usize::try_from(i).ok().and_then(|i| ctx.strings.get(i))
-}
-
+/// `list[i] = value`
 /// # Safety
-/// `ctx` must be the context the compiled program was started with.
+/// See the crate documentation.
 #[no_mangle]
-pub unsafe extern "C" fn rt_str_eq(ctx: *mut Ctx<'static>, a: i64, b: i64) -> i64 {
-    // SAFETY: see the module comment.
-    let ctx = unsafe { &mut *ctx };
-    i64::from(arena_get(ctx, a) == arena_get(ctx, b))
+pub unsafe extern "C" fn rt_set_index(
+    ctx: *mut Ctx<'static>,
+    list: *mut Value,
+    i: i64,
+    bits: u64,
+    value_kind: i64,
+    line: i64,
+    func: i64,
+) {
+    let v = unsafe { take(bits, value_kind) };
+    let r = library::list_set(unsafe { &mut *list }, i, v);
+    unsafe { &mut *ctx }.check(r, (), line, func);
 }
 
 /// # Safety
-/// `ctx` must be the context the compiled program was started with.
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_push(
+    ctx: *mut Ctx<'static>,
+    list: *mut Value,
+    bits: u64,
+    value_kind: i64,
+    line: i64,
+    func: i64,
+) {
+    let ctx = unsafe { &mut *ctx };
+    let v = unsafe { take(bits, value_kind) };
+    let r = library::list_push(unsafe { &mut *list }, v, &ctx.bounds);
+    ctx.check(r, (), line, func);
+}
+
+/// `map[key] = value`
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_map_set(
+    ctx: *mut Ctx<'static>,
+    map: *mut Value,
+    key_bits: u64,
+    key_kind: i64,
+    bits: u64,
+    value_kind: i64,
+    line: i64,
+    func: i64,
+) {
+    let ctx = unsafe { &mut *ctx };
+    let (k, v) = unsafe { (take(key_bits, key_kind), take(bits, value_kind)) };
+    let r = key(&k).and_then(|k| library::map_set(unsafe { &mut *map }, k, v, &ctx.bounds));
+    ctx.check(r, (), line, func);
+}
+
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_set_add(
+    ctx: *mut Ctx<'static>,
+    set: *mut Value,
+    bits: u64,
+    value_kind: i64,
+    line: i64,
+    func: i64,
+) {
+    let ctx = unsafe { &mut *ctx };
+    let k = unsafe { take(bits, value_kind) };
+    let r = key(&k).and_then(|k| library::set_add(unsafe { &mut *set }, k, &ctx.bounds));
+    ctx.check(r, (), line, func);
+}
+
+/// Remove a key from a map or a set.
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_remove(
+    ctx: *mut Ctx<'static>,
+    c: *mut Value,
+    bits: u64,
+    value_kind: i64,
+    line: i64,
+    func: i64,
+) {
+    let k = unsafe { take(bits, value_kind) };
+    let r = key(&k).and_then(|k| library::remove(unsafe { &mut *c }, &k));
+    unsafe { &mut *ctx }.check(r, (), line, func);
+}
+
+/// One argument of [`rt_op`].
+#[repr(C)]
+pub struct Arg {
+    bits: u64,
+    kind: i64,
+}
+
+/// The operations that need no speed: `what` is a code of [`op`], `args`
+/// points to `n` arguments.
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_op(
+    ctx: *mut Ctx<'static>,
+    what: i64,
+    args: *const Arg,
+    n: i64,
+    line: i64,
+    func: i64,
+) -> u64 {
+    let ctx = unsafe { &mut *ctx };
+    let mut stack = Vec::with_capacity(n as usize);
+    for i in 0..n as usize {
+        let a = unsafe { &*args.add(i) };
+        stack.push(unsafe { take(a.bits, a.kind) });
+    }
+    let r = operation(ctx, what, stack);
+    give(ctx.check(r, Value::Unit, line, func))
+}
+
+fn operation(ctx: &mut Ctx<'_>, what: i64, mut stack: Vec<Value>) -> Result<Value, Fault> {
+    let family = what & ((1 << op::MEMBER_SHIFT) - 1);
+    let member = what >> op::MEMBER_SHIFT;
+    let code = member as u8;
+    let unknown = || library::mismatch("unknown operation");
+    match family {
+        op::STRING | op::LIST | op::MATH | op::IO => {
+            let mut s = Stack {
+                stack: &mut stack,
+                bounds: ctx.bounds,
+            };
+            match family {
+                op::STRING => s.str_call(StrFn::from_code(code).ok_or_else(unknown)?)?,
+                op::LIST => s.list_call(ListFn::from_code(code).ok_or_else(unknown)?)?,
+                op::MATH => s.math_call(MathFn::from_code(code).ok_or_else(unknown)?)?,
+                _ => s.io_call(IoFn::from_code(code).ok_or_else(unknown)?, &mut ctx.out)?,
+            }
+            stack.pop().ok_or_else(unknown)
+        }
+        op::TUPLE => Ok(Value::Tuple(Rc::from(stack))),
+        op::STRUCT => Ok(Value::Struct(Rc::new(StructVal {
+            def: member as u32,
+            fields: stack,
+        }))),
+        op::ENUM => Ok(Value::Enum(Rc::new(EnumVal {
+            def: member as u32,
+            variant: (what >> op::VARIANT_SHIFT) as u8,
+            fields: stack,
+        }))),
+        op::NEW_LIST => Ok(Value::List(Rc::new(Vec::new()))),
+        op::NEW_MAP => Ok(Value::Map(Rc::new(BTreeMap::new()))),
+        op::NEW_SET => Ok(Value::Set(Rc::new(BTreeSet::new()))),
+        _ => match (family, stack.as_slice()) {
+            (op::MAP_GET, [m, k]) => library::map_get(m, &key(k)?),
+            (op::HAS, [c, k]) => library::has(c, &key(k)?).map(Value::Bool),
+            (op::KEYS, [c]) => library::keys(c),
+            (op::VALUES, [m]) => library::values(m),
+            (op::LEN, [c]) => library::len(c).map(Value::Int),
+            (op::EQUAL, [a, b]) => Ok(Value::Bool(a == b)),
+            (op::SHOW, [v]) => library::show(v, &ctx.defs, &ctx.bounds),
+            _ => Err(unknown()),
+        },
+    }
+}
+
+/// # Safety
+/// See the crate documentation.
 #[no_mangle]
 pub unsafe extern "C" fn rt_fail(ctx: *mut Ctx<'static>, code: i64, line: i64, func: i64) {
-    // SAFETY: see the module comment.
     let ctx = unsafe { &mut *ctx };
     let (kind, message) = match code {
         code::ADD => overflow("addition"),
@@ -276,57 +585,55 @@ pub unsafe extern "C" fn rt_fail(ctx: *mut Ctx<'static>, code: i64, line: i64, f
         code::NEG => overflow("negation"),
         code::DIV_OVERFLOW => overflow("division"),
         code::REM_OVERFLOW => overflow("remainder"),
-        code::DIV_ZERO => (FailureKind::DivisionByZero, "division by zero".to_string()),
-        code::REM_ZERO => (FailureKind::DivisionByZero, "remainder by zero".to_string()),
+        code::DIV_ZERO => (
+            RuntimeErrorKind::DivisionByZero,
+            "division by zero".to_string(),
+        ),
+        code::REM_ZERO => (
+            RuntimeErrorKind::DivisionByZero,
+            "remainder by zero".to_string(),
+        ),
         code::CALL_DEPTH => (
-            FailureKind::CallDepthExceeded,
+            RuntimeErrorKind::CallDepthExceeded,
             format!(
                 "call stack too deep (limit is {} nested calls)",
                 ctx.max_depth
             ),
         ),
         code::STEPS => (
-            FailureKind::StepLimitExceeded,
+            RuntimeErrorKind::StepLimitExceeded,
             format!("instruction limit of {} exceeded", ctx.max_steps),
         ),
         _ => (
-            FailureKind::Trap,
+            RuntimeErrorKind::Trap,
             "reached the end of a function without returning a value".to_string(),
         ),
     };
     ctx.record(kind, message, line, func);
 }
 
-fn overflow(what: &str) -> (FailureKind, String) {
+fn overflow(what: &str) -> (RuntimeErrorKind, String) {
     (
-        FailureKind::IntegerOverflow,
+        RuntimeErrorKind::IntegerOverflow,
         format!("integer overflow in {what}"),
     )
 }
 
 /// # Safety
-/// `ctx` must be the context the compiled program was started with.
+/// See the crate documentation.
 #[no_mangle]
-pub unsafe extern "C" fn rt_fail_assert(
-    ctx: *mut Ctx<'static>,
-    message: i64,
-    line: i64,
-    func: i64,
-) {
-    // SAFETY: see the module comment.
+pub unsafe extern "C" fn rt_fail_assert(ctx: *mut Ctx<'static>, text: i64, line: i64, func: i64) {
     let ctx = unsafe { &mut *ctx };
-    let m = arena_get(ctx, message).cloned().unwrap_or_default();
-    ctx.record(FailureKind::AssertionFailed, m, line, func);
+    let m = ctx.texts.get(text as usize).cloned().unwrap_or_default();
+    ctx.record(RuntimeErrorKind::AssertionFailed, m, line, func);
 }
 
 /// # Safety
-/// `ctx` must be the context the compiled program was started with.
+/// See the crate documentation.
 #[no_mangle]
 pub unsafe extern "C" fn rt_fail_conv(ctx: *mut Ctx<'static>, v: f64, line: i64, func: i64) {
-    // SAFETY: see the module comment.
-    let ctx = unsafe { &mut *ctx };
-    ctx.record(
-        FailureKind::InvalidConversion,
+    unsafe { &mut *ctx }.record(
+        RuntimeErrorKind::InvalidConversion,
         format!("cannot convert {v:?} to Int: not a finite value in range"),
         line,
         func,
@@ -348,44 +655,79 @@ pub mod archive {
     pub const TARGET: &str = env!("BRIQUE_RUNTIME_TARGET");
 }
 
-/// Stack for running compiled code: room for 10,000 frames of 50 KB, that is of
-/// functions with thousands of variables. Only the part that is used takes
-/// memory.
-pub const STACK_SIZE: usize = 512 * 1024 * 1024;
-
-/// The texts an executable carries: function names, then string literals. Each
-/// list is its length, then for each text its length and its bytes; lengths are
-/// little-endian `u64`.
-pub fn encode_texts(names: &[String], strings: &[String]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for list in [names, strings] {
-        out.extend((list.len() as u64).to_le_bytes());
-        for text in list {
-            out.extend((text.len() as u64).to_le_bytes());
-            out.extend(text.as_bytes());
+/// `program`, and whether it may use files, as the bytes an executable carries:
+/// numbers are little-endian `u64`, a text is its length and its bytes, a list
+/// is its length and its items.
+pub fn encode(program: &Program, allow_fs: bool) -> Vec<u8> {
+    fn number(out: &mut Vec<u8>, n: usize) {
+        out.extend((n as u64).to_le_bytes());
+    }
+    fn text(out: &mut Vec<u8>, t: &str) {
+        number(out, t.len());
+        out.extend(t.as_bytes());
+    }
+    fn texts(out: &mut Vec<u8>, list: &[String]) {
+        number(out, list.len());
+        for t in list {
+            text(out, t);
         }
+    }
+    let mut out = Vec::new();
+    number(&mut out, usize::from(allow_fs));
+    number(&mut out, program.globals);
+    texts(&mut out, &program.func_names);
+    texts(&mut out, &program.texts);
+    number(&mut out, program.defs.structs.len());
+    for d in &program.defs.structs {
+        text(&mut out, &d.name);
+        texts(&mut out, &d.fields);
+    }
+    number(&mut out, program.defs.enums.len());
+    for d in &program.defs.enums {
+        text(&mut out, &d.name);
+        texts(&mut out, &d.variants);
     }
     out
 }
 
-/// The inverse of [`encode_texts`]; `None` if the data is damaged.
-pub fn decode_texts(mut data: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
-    fn length(data: &mut &[u8]) -> Option<usize> {
+/// The inverse of [`encode`]; `None` if the data is damaged.
+pub fn decode(mut data: &[u8]) -> Option<(Program, bool)> {
+    fn number(data: &mut &[u8]) -> Option<usize> {
         let (n, rest) = data.split_first_chunk::<8>()?;
         *data = rest;
         usize::try_from(u64::from_le_bytes(*n)).ok()
     }
-    let mut list = || {
-        let mut texts = Vec::new();
-        for _ in 0..length(&mut data)? {
-            let n = length(&mut data)?;
-            let text = data.get(..n)?;
-            data = &data[n..];
-            texts.push(std::str::from_utf8(text).ok()?.to_string());
-        }
-        Some(texts)
+    fn text(data: &mut &[u8]) -> Option<String> {
+        let n = number(data)?;
+        let (t, rest) = data.split_at_checked(n)?;
+        *data = rest;
+        Some(std::str::from_utf8(t).ok()?.to_string())
+    }
+    fn list<T>(data: &mut &[u8], item: fn(&mut &[u8]) -> Option<T>) -> Option<Vec<T>> {
+        (0..number(data)?).map(|_| item(data)).collect()
+    }
+    let d = &mut data;
+    let allow_fs = number(d)? != 0;
+    let program = Program {
+        globals: number(d)?,
+        func_names: list(d, text)?,
+        texts: list(d, text)?,
+        defs: Defs {
+            structs: list(d, |d| {
+                Some(StructDef {
+                    name: text(d)?,
+                    fields: list(d, text)?,
+                })
+            })?,
+            enums: list(d, |d| {
+                Some(EnumDef {
+                    name: text(d)?,
+                    variants: list(d, text)?,
+                })
+            })?,
+        },
     };
-    Some((list()?, list()?))
+    Some((program, allow_fs))
 }
 
 /// The start of an executable made by `brique build`.
@@ -396,12 +738,9 @@ mod standalone {
     extern "C" {
         // defined by the object file of the program
         fn brique_entry(ctx: *mut Ctx<'static>);
-        static brique_texts: u8;
-        static brique_texts_length: u64;
+        static brique_program: u8;
+        static brique_program_length: u64;
     }
-
-    const MAX_DEPTH: usize = 10_000;
-    const MAX_STRING_LEN: usize = 16 * 1024 * 1024;
 
     /// Exit codes, as those of `brique run`.
     const RUNTIME_ERROR: i32 = 3;
@@ -409,59 +748,38 @@ mod standalone {
 
     #[no_mangle]
     pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
-        let thread = std::thread::Builder::new()
-            .stack_size(STACK_SIZE)
-            .spawn(program);
-        match thread.map(|t| t.join()) {
-            Ok(Ok(code)) => code,
-            _ => {
-                let _ = writeln!(std::io::stderr(), "error: cannot start the program");
-                IO_ERROR
-            }
-        }
-    }
-
-    fn program() -> i32 {
         // SAFETY: `brique build` defines both symbols, the second being the
         // size of the first, in memory that is never written.
         let data = unsafe {
-            std::slice::from_raw_parts(&raw const brique_texts, brique_texts_length as usize)
+            std::slice::from_raw_parts(&raw const brique_program, brique_program_length as usize)
         };
-        let Some((func_names, strings)) = decode_texts(data) else {
+        let Some((program, allow_fs)) = decode(data) else {
             return IO_ERROR;
         };
-        let mut out = std::io::BufWriter::new(std::io::stdout());
-        let mut ctx = Ctx {
+        let limits = Limits {
             // an executable has no instruction limit: 2^63 is out of reach
-            fuel: i64::MAX,
-            depth: 1,
-            error: 0,
-            max_depth_i64: MAX_DEPTH as i64,
             max_steps: u64::MAX,
-            max_depth: MAX_DEPTH,
-            max_string_len: MAX_STRING_LEN,
-            string_bytes: 0,
-            strings,
-            func_names,
-            out: &mut out,
-            failure: None,
+            max_depth: 10_000,
+            bounds: Bounds {
+                max_string_len: 16 * 1024 * 1024,
+                max_collection_len: 10_000_000,
+                allow_fs,
+            },
         };
-        // SAFETY: see the module comment; the lifetime is erased only for the
-        // duration of this call.
-        unsafe { brique_entry(std::ptr::from_mut(&mut ctx).cast::<Ctx<'static>>()) };
-        let failure = ctx.failure.take();
+        let mut out = std::io::BufWriter::new(std::io::stdout());
+        // SAFETY: `brique build` put this entry function and `data` together.
+        let result = unsafe { start(brique_entry, program, limits, &mut out) };
         let flushed = out.flush();
-        if let Some(e) = failure {
-            let _ = writeln!(std::io::stderr(), "{e}");
-            return RUNTIME_ERROR;
-        }
-        if let Err(e) = flushed {
-            if e.kind() != std::io::ErrorKind::BrokenPipe {
-                let _ = writeln!(std::io::stderr(), "error: cannot write output: {e}");
-                return IO_ERROR;
+        let (code, message) = match (result, flushed) {
+            (Ok(Err(e)), _) => (RUNTIME_ERROR, e.to_string()),
+            (Err(e), _) => (IO_ERROR, format!("error: cannot start the program: {e}")),
+            (_, Err(e)) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                (IO_ERROR, format!("error: cannot write output: {e}"))
             }
-        }
-        0
+            _ => return 0,
+        };
+        let _ = writeln!(std::io::stderr(), "{message}");
+        code
     }
 }
 
@@ -471,23 +789,49 @@ mod tests {
 
     #[test]
     fn layout_matches_what_generated_code_assumes() {
-        assert_eq!(std::mem::offset_of!(Ctx<'static>, fuel), 0);
-        assert_eq!(std::mem::offset_of!(Ctx<'static>, depth), 8);
-        assert_eq!(std::mem::offset_of!(Ctx<'static>, error), 16);
-        assert_eq!(
-            std::mem::offset_of!(Ctx<'static>, max_depth_i64),
-            MAX_DEPTH_OFFSET
-        );
+        for (real, used) in [
+            (std::mem::offset_of!(Ctx<'static>, fuel), offset::FUEL),
+            (std::mem::offset_of!(Ctx<'static>, depth), offset::DEPTH),
+            (std::mem::offset_of!(Ctx<'static>, error), offset::ERROR),
+            (
+                std::mem::offset_of!(Ctx<'static>, max_depth),
+                offset::MAX_DEPTH,
+            ),
+            (std::mem::offset_of!(Ctx<'static>, globals), offset::GLOBALS),
+            (
+                std::mem::offset_of!(Ctx<'static>, literals),
+                offset::LITERALS,
+            ),
+        ] {
+            assert_eq!(real, used as usize);
+        }
+        assert_eq!(std::mem::size_of::<Arg>(), 16);
     }
 
     #[test]
-    fn texts_are_read_back() {
+    fn a_program_is_read_back() {
         let list = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let (names, strings) = (list(&["main", "f"]), list(&["", "é\n\0", "x"]));
-        let data = encode_texts(&names, &strings);
-        assert_eq!(decode_texts(&data), Some((names, strings)));
+        let p = Program {
+            func_names: list(&["main", "f"]),
+            texts: list(&["", "é\n\0", "x"]),
+            defs: Defs {
+                structs: vec![StructDef {
+                    name: "P".into(),
+                    fields: list(&["x", "y"]),
+                }],
+                enums: vec![EnumDef {
+                    name: "E".into(),
+                    variants: list(&["A"]),
+                }],
+            },
+            globals: 3,
+        };
+        let data = encode(&p, true);
+        let (q, allow_fs) = decode(&data).unwrap();
+        assert!(allow_fs);
+        assert_eq!(format!("{p:?}"), format!("{q:?}"));
         for n in 0..data.len() {
-            assert_eq!(decode_texts(&data[..n]), None, "{n}");
+            assert!(decode(&data[..n]).is_none(), "{n}");
         }
     }
 }

@@ -39,9 +39,9 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 |---|---|---|
 | Rust, Cargo, monorepo, `.bq`, `.bbc`, CLI `brique` | ✅ | |
 | Typage statique avec inférence, VM, UTF-8 | ✅ | |
-| Cranelift | 🟡 | JIT et exécutables, pour une partie du langage |
+| Cranelift | 🟡 | JIT et exécutables ; ni `async` ni `extern fn` |
 | BRIQUE IR | ❌ | HIR typé → bytecode directement ; l'optimiseur travaille sur le bytecode |
-| Crates demandées | 🟡 | manquent `ir`, `codegen` (remplacé par `native`), `runtime`, `stdlib`, `project`, `package`, `test` ; en plus : `native`, `ffi`, `doc`, `lsp` |
+| Crates demandées | 🟡 | manquent `ir`, `codegen` (remplacé par `native`), `stdlib` (dans `values`), `project` et `package` (dans `stone`), `test` ; en plus : `native`, `values`, `ffi`, `doc`, `lsp` |
 | Dossiers `compiler/`, `stdlib/`, `benchmarks/`, `tools/` | ❌ | |
 | `docs/` : compiler, standard-library, package-manager, tutorials, syntax | ❌ | |
 | `LICENSE-APACHE` | ❌ | licence MIT seule, à votre demande |
@@ -54,7 +54,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | Exigence | État | Remarque |
 |---|---|---|
 | `let`, `var`, inférence, initialisation obligatoire | ✅ | |
-| Variables globales | 🟡 | lisibles depuis le fichier principal, pas depuis les modules ni avec `--native` |
+| Variables globales | 🟡 | lisibles depuis le fichier principal, pas depuis les modules |
 | `const` | ✅ | `Int`, `Float`, `Bool`, `String`, calculées à la compilation |
 | `Int`, `Float64`, `Bool`, `String`, `Unit` | ✅ | dépassement d'entier = erreur |
 | `UInt`, `Int8` à `Int64`, `UInt8` à `UInt64`, `Float32`, `Char`, `Byte` | ❌ | |
@@ -94,9 +94,9 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 
 | Exigence | État | Remarque |
 |---|---|---|
-| Cranelift, appels de fonctions, fonctions du runtime | 🟡 | `Int`, `Float`, `Bool`, `String` ; ni listes, ni structures, ni enums |
+| Cranelift, appels de fonctions, fonctions du runtime | 🟡 | tout le langage sauf `async` et `extern fn` |
 | Fichiers objets, édition de liens, exécutables | ✅ | testés en les lançant, sous Linux x86-64 ; il faut `cc` ; Windows refusé, macOS pas essayé |
-| `brique build`, `--release` | ✅ | |
+| `brique build`, `--release` | ✅ | `--allow-fs` donne accès aux fichiers |
 | `--target` | 🟡 | seulement le système où tourne `brique` |
 | Niveaux d'optimisation | ✅ | deux : sans, et `--release` |
 | Informations de débogage | ❌ | les erreurs donnent quand même la fonction et la ligne |
@@ -172,7 +172,7 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 | 0.1.0 à 0.4.0 | ✅ | les tags v0.1.0 à v0.3.0 |
 | 0.5.0 Modules | ✅ | |
 | 0.6.0 IR typée | 🟡 | BRIQUE IR, analyse du code mort |
-| 0.7.0 Natif | 🟡 | autres cibles, listes et structures |
+| 0.7.0 Natif | 🟡 | autres cibles, `async`, `extern fn` |
 | 0.8.0 Outils | 🟡 | LSP complet |
 | 0.9.0 Runtime | 🟡 | réseau, parallélisme |
 | 1.0.0 Stable | ❌ | spécification figée, binaires, politique de compatibilité |
@@ -182,5 +182,5 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Les listes, structures et enums dans le backend natif.
-2. Les autres types numériques, puis les fermetures.
+1. Les autres types numériques, puis les fermetures.
+2. `async` et `extern fn` dans le backend natif.

@@ -11,10 +11,13 @@ recompiled.
 
 ### Added
 - `brique build` makes executables: object files from Cranelift, linked by the
-  system's C compiler with a runtime `brique` carries. Same programs as
-  `run --native` (`Int`, `Float`, `Bool`, `String`, functions); `--release`
-  optimizes. Only for the system `brique` runs on, and not on Windows.
-  `brique clean` deletes the project's executable.
+  system's C compiler with a runtime `brique` carries. `--release` optimizes;
+  `--allow-fs` lets the program use files. Only for the system `brique` runs on,
+  and not on Windows. `brique clean` deletes the project's executable.
+- The native backend (`run --native` and `build`) supports lists, tuples,
+  structs, enums, `match`, traits, `Result`, `Option`, maps, sets, global
+  variables and the standard library. Only `async` tasks and `extern fn` are
+  still refused. Strings are freed when they are no longer used.
 - Stone, the package manager: `[dependencies]` in `brique.toml` accepts local
   directories (`path`) and git repositories (`git`, with `tag`, `branch` or
   `rev`), each with an optional version constraint. `brique.lock` records the
