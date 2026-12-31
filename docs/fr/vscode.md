@@ -26,13 +26,11 @@ Elle apporte :
 | trouver une fonction du fichier | `Ctrl+Maj+O` |
 
 Elle ne sait pas encore renommer, ni trouver tous les usages d'un nom. Elle n'est
-pas dans la boutique de VS Code : on la construit à
-partir du dépôt, en trois commandes.
+pas dans la boutique de VS Code : on l'installe à partir d'un fichier.
 
 ## Ce qu'il faut
 
 * **VS Code** 1.80 ou plus récent ;
-* **Node.js** 20 ou plus récent, avec `npm` ([nodejs.org](https://nodejs.org)) ;
 * **la commande `brique`**, qui trouve les erreurs : voir
   [Installer BRIQUE](installation.md).
 
@@ -40,27 +38,18 @@ Vérifiez dans un terminal :
 
 ```sh
 brique --version
-node --version
 ```
 
-## 1. Construire l'extension
+## 1. La télécharger
 
-Dans le dossier du dépôt `brique` :
-
-```sh
-cd editors/vscode
-npm install
-npm run package
-```
-
-Vous obtenez le fichier `brique-0.9.0.vsix`.
+[brique-vscode.vsix](https://github.com/Mudiambat13/brique/releases/latest/download/brique-vscode.vsix)
 
 ## 2. L'installer
 
-Avec le terminal :
+Avec le terminal, dans le dossier du téléchargement :
 
 ```sh
-code --install-extension brique-0.9.0.vsix
+code --install-extension brique-vscode.vsix
 ```
 
 Ou avec la souris :
@@ -68,7 +57,7 @@ Ou avec la souris :
 1. ouvrez VS Code et la vue **Extensions** (`Ctrl+Maj+X`, sur Mac `Cmd+Maj+X`) ;
 2. cliquez sur **`···`** en haut de cette vue ;
 3. choisissez **Installer à partir de VSIX…** ;
-4. sélectionnez `brique-0.9.0.vsix`.
+4. sélectionnez `brique-vscode.vsix`.
 
 ## 3. Vérifier
 
@@ -111,7 +100,6 @@ Sous Windows, doublez les barres :
 | Des couleurs, mais jamais d'erreur ; message `cannot start brique lsp` | VS Code ne trouve pas `brique`. Fermez-le complètement et rouvrez-le ; sinon, donnez le chemin complet dans `brique.serverPath`. `which brique` (Windows : `where brique`) l'indique. |
 | Aucune couleur | Le fichier doit finir par `.bq`. Sinon, cliquez sur le nom du langage en bas à droite et choisissez **BRIQUE**. |
 | `code: command not found` | Dans VS Code, `Ctrl+Maj+P`, puis *Shell Command: Install 'code' command in PATH* (macOS). Ou installez avec la souris. |
-| `npm: command not found` | Node.js n'est pas installé. |
 | Des erreurs qui ne correspondent pas à `brique run` | Deux versions de `brique` coexistent : vérifiez `brique.serverPath`. |
 
 Les messages du serveur sont dans **Affichage → Sortie**, en choisissant
@@ -122,8 +110,8 @@ Les messages du serveur sont dans **Affichage → Sortie**, en choisissant
 La complétion, le survol et les définitions viennent de `brique` : si vous aviez
 une version plus ancienne, c'est elle qu'il faut réinstaller.
 
-Pour mettre à jour, faites `git pull`, réinstallez `brique`, puis reprenez les
-étapes 1 et 2.
+Pour mettre à jour l'extension, téléchargez le nouveau fichier et installez-le de la
+même façon. Pour l'enlever :
 
 ```sh
 code --uninstall-extension brique.brique
@@ -131,5 +119,7 @@ code --uninstall-extension brique.brique
 
 ## Pour modifier l'extension
 
-Ouvrez le dossier `editors/vscode` dans VS Code et appuyez sur `F5` : une
-seconde fenêtre s'ouvre avec votre version.
+Il faut [Node.js](https://nodejs.org) 20 ou plus récent. Dans le dossier
+`editors/vscode` du dépôt, lancez `npm install`, ouvrez ce dossier dans VS Code et
+appuyez sur `F5` : une seconde fenêtre s'ouvre avec votre version.
+`npm run package` construit le fichier `.vsix`.

@@ -11,9 +11,9 @@ exécution prévisible et d'un bytecode vérifié. Il a son propre analyseur, so
 vérificateur de types, son bytecode, sa machine virtuelle, un générateur de code
 natif fondé sur Cranelift, et son gestionnaire de paquets, Stone.
 
-> **État :** 0.9.0, avant la première version stable. Jusqu'à la 1.0.0, chaque
-> version peut changer le langage. La branche `main` est en avance sur la 0.9.0 :
-> voir le [journal des versions](CHANGELOG.md) (en anglais).
+> **État :** 0.10.0, avant la première version stable. Jusqu'à la 1.0.0, chaque
+> version peut changer le langage : voir le [journal des versions](CHANGELOG.md)
+> (en anglais).
 
 ```rust bq
 // Tout type qui a une aire est une forme.
@@ -63,14 +63,24 @@ Aire totale : 15.70795
 
 ## Démarrer
 
-Il faut [Rust](https://rustup.rs) 1.97 ou plus récent.
+Linux et macOS :
 
 ```sh
-git clone https://github.com/Mudiambat13/brique
-cd brique
+curl -fsSL https://github.com/Mudiambat13/brique/releases/latest/download/install.sh | sh
+```
 
-cargo install --path crates/brique-cli   # installe brique et stone
-brique run examples/hello.bq
+Windows, dans PowerShell :
+
+```powershell
+irm https://github.com/Mudiambat13/brique/releases/latest/download/install.ps1 | iex
+```
+
+Puis, dans un nouveau terminal :
+
+```sh
+stone new bonjour
+cd bonjour
+brique run
 ```
 
 Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installation.md).

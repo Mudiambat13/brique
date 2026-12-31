@@ -168,7 +168,7 @@ complets (`examples/` ne contient que `hello.bq`).
 ## Sections 19 et 20 : jalons et Git
 
 Le cahier ne considère un jalon terminé que lorsque ses tests d'acceptation
-passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
+passent. Les tags 0.5.0 à 0.10.0 couvrent des périmètres réduits.
 
 | Jalon | État | Manque |
 |---|---|---|
@@ -178,11 +178,12 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 | 0.7.0 Natif | 🟡 | autres cibles |
 | 0.8.0 Outils | 🟡 | LSP : renommage, références |
 | 0.9.0 Runtime | 🟡 | réseau, parallélisme |
-| 1.0.0 Stable | ❌ | spécification figée, binaires, politique de compatibilité |
+| 1.0.0 Stable | ❌ | spécification figée, politique de compatibilité |
 
 - ✅ Commits conventionnels, aucun artefact de build versionné.
 - ⚠️ Branche principale `main` ; pas de branche `develop`.
 
 ## Ordre proposé
 
-1. Des binaires prêts à télécharger pour Linux, macOS et Windows.
+1. `brique build` sous Windows.
+2. Renommage et références dans le serveur de langage.

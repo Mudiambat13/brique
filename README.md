@@ -11,9 +11,8 @@ predictable execution and a verified bytecode architecture. It has its own
 lexer, parser, type checker, bytecode format, verifier and virtual machine, a
 native backend powered by Cranelift, and its own package manager, Stone.
 
-> **Status:** 0.9.0, before the first stable release. Until 1.0.0, any version
-> may change the language. The main branch is ahead of 0.9.0: see the
-> [changelog](CHANGELOG.md).
+> **Status:** 0.10.0, before the first stable release. Until 1.0.0, any version
+> may change the language: see the [changelog](CHANGELOG.md).
 
 ```rust bq
 // Any type that has an area is a shape.
@@ -67,14 +66,33 @@ Total area: 15.70795
 
 ## Getting started
 
-You need [Rust](https://rustup.rs) 1.97 or later.
+Linux and macOS:
+
+```sh
+curl -fsSL https://github.com/Mudiambat13/brique/releases/latest/download/install.sh | sh
+```
+
+Windows, in PowerShell:
+
+```powershell
+irm https://github.com/Mudiambat13/brique/releases/latest/download/install.ps1 | iex
+```
+
+Then, in a new terminal:
+
+```sh
+stone new hello
+cd hello
+brique run
+```
+
+You can also [download an archive](https://github.com/Mudiambat13/brique/releases/latest),
+or build it with [Rust](https://rustup.rs) 1.97 or newer:
 
 ```sh
 git clone https://github.com/Mudiambat13/brique
 cd brique
-
-cargo install --path crates/brique-cli   # installs brique and stone
-brique run examples/hello.bq
+cargo install --path crates/brique-cli
 ```
 
 `brique` compiles and runs programs; `stone` manages packages.
@@ -464,9 +482,10 @@ examples of this page are run by the tests.
 | 0.7.0 | Native code | 🟡 |
 | 0.8.0 | Developer tools | 🟡 language server without renaming or references |
 | 0.9.0 | Runtime and standard library | 🟡 no network, no parallelism |
+| 0.10.0 | Generics, closures, packages, ready-made programs | ✅ |
 | 1.0.0 | Stable language | Planned |
 
-Next: ready-made `brique` binaries for Linux, macOS and Windows.
+Next: executables on Windows, renaming and references in the language server.
 
 ## Documentation
 

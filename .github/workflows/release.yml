@@ -1,0 +1,174 @@
+# A tag `vX.Y.Z` builds `brique` and `stone` for each system, tries them, and
+# publishes them. Run by hand, it does everything but publish.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    # An old system, so that the programs run on that one and newer ones.
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x86_64-linux, os: ubuntu-latest, container: "debian:bullseye" }
+          - { name: aarch64-linux, os: ubuntu-24.04-arm, container: "debian:bullseye" }
+          - { name: x86_64-macos, os: macos-15-intel }
+          - { name: aarch64-macos, os: macos-latest }
+          - { name: x86_64-windows, os: windows-latest }
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # no Visual C++ files to install; other systems ignore it
+      RUSTFLAGS: ${{ matrix.os == 'windows-latest' && '-C target-feature=+crt-static' || '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Tools of the container
+        if: matrix.container
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends gcc libc6-dev git curl ca-certificates
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked -p brique-cli
+      - name: Try the programs
+        run: scripts/smoke.sh target/release
+      - name: Pack
+        run: |
+          dir=brique-${{ matrix.name }}
+          mkdir $dir
+          cp LICENSE-MIT README.md README.fr.md CHANGELOG.md $dir
+          cp -r examples $dir/examples
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/brique.exe target/release/stone.exe $dir
+            7z a $dir.zip $dir
+          else
+            cp target/release/brique target/release/stone $dir
+            tar czf $dir.tar.gz $dir
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brique-${{ matrix.name }}
+          path: brique-${{ matrix.name }}.*
+          if-no-files-found: error
+
+  extension:
+    name: VS Code extension
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install && npx vsce package --out brique-vscode.vsix
+        working-directory: editors/vscode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brique-vscode
+          path: editors/vscode/brique-vscode.vsix
+          if-no-files-found: error
+
+  gather:
+    name: Checksums and installers
+    needs: [build, extension]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release notes and checksums
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "the tag is $GITHUB_REF_NAME, but Cargo.toml says $version"
+            exit 1
+          fi
+          scripts/notes.sh "$version" > notes.md
+          cp scripts/install.sh scripts/install.ps1 dist
+          (cd dist && sha256sum * > ../SHA256SUMS)
+          mv SHA256SUMS dist
+          cat dist/SHA256SUMS notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            dist
+            notes.md
+
+  # The installers, with the files as they will be published.
+  install:
+    name: Install (${{ matrix.os }})
+    needs: gather
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - name: Serve the files
+        shell: bash
+        run: |
+          python=$(command -v python3 || command -v python)
+          (cd dist && nohup "$python" -m http.server 8765 --bind 127.0.0.1 > /dev/null 2>&1 &)
+          for i in $(seq 30); do curl -sf http://127.0.0.1:8765/SHA256SUMS > /dev/null && exit 0; sleep 1; done
+          exit 1
+      - name: Install
+        if: runner.os != 'Windows'
+        env:
+          BRIQUE_DOWNLOAD: http://127.0.0.1:8765
+        run: |
+          sh dist/install.sh
+          scripts/smoke.sh "$HOME/.brique/bin"
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          BRIQUE_DOWNLOAD: http://127.0.0.1:8765
+        run: |
+          Get-Content -Raw dist/install.ps1 | Invoke-Expression
+          $path = [Environment]::GetEnvironmentVariable("Path", "User")
+          if ($path -notlike "*\.brique\bin*") { throw "not in the PATH: $path" }
+      - name: Try the programs (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: scripts/smoke.sh "$(cygpath "$USERPROFILE")/.brique/bin"
+
+  publish:
+    name: Publish
+    if: github.ref_type == 'tag'
+    needs: install
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+            --title "BRIQUE ${GITHUB_REF_NAME#v}" --notes-file notes.md

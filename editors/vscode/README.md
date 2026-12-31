@@ -8,13 +8,13 @@ BRIQUE language server (`brique lsp`).
 
 ## Install
 
-You need VS Code 1.80, Node.js 20, and the `brique` command
-(`cargo install --path crates/brique-cli` in the repository). In this folder:
+You need VS Code 1.80 and the
+[`brique` command](https://github.com/Mudiambat13/brique#getting-started). Download
+[brique-vscode.vsix](https://github.com/Mudiambat13/brique/releases/latest/download/brique-vscode.vsix),
+then:
 
 ```sh
-npm install
-npm run package
-code --install-extension brique-0.9.0.vsix
+code --install-extension brique-vscode.vsix
 ```
 
 Without the `code` command: in the Extensions view, open the `...` menu and choose
@@ -33,4 +33,5 @@ The grammar is checked against the lexer by the repository's tests. The extensio
 itself was tried by hand in code-server (VS Code in a browser) on Linux; it is not
 run in CI.
 
-To work on it, open this folder in VS Code and press F5.
+To work on it, open this folder in VS Code, run `npm install` and press F5.
+`npm run package` makes the `.vsix`.

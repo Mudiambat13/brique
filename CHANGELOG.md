@@ -6,10 +6,17 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-31
+
+Ready-made programs for Linux, macOS and Windows, a language server that completes
+names, and a much larger language.
+
 The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
+- `brique` and `stone` ready to download for Linux and macOS (x86-64 and ARM) and
+  Windows (x86-64), with installers, checksums and the VS Code extension.
 - Language server: completion, hover, go to definition, outline and formatting. A
   module opened from a subfolder finds the imports of its program.
 - Documentation in French (`README.fr.md`, `docs/fr`), and a logo for Stone.
@@ -71,7 +78,7 @@ recompiled.
   `const` is no longer a reserved word.
 - Functions can use the variables declared at the top level of the entry file
   (`var` ones can be changed). Calling a function before a variable it needs is
-  initialized is a compile error. Not yet supported by `--native`.
+  initialized is a compile error.
 - `brique.toml` accepts `edition = "2027"` and an empty `[dependencies]`
   section, and `brique init` writes both.
 - `Result<T, E>` with `Ok(..)` / `Err(..)`, `match` patterns, the `?` operator
