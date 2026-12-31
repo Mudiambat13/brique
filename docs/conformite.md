@@ -27,7 +27,7 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | `Option` | `Some(1)`, `None`, `?`, `match` |
 | Traits | `impl Shape for Circle { .. }`, `List<Shape>` |
 | Génériques | `struct Pair<A, B>`, `fn f<T: Shape>(..)` |
-| Paquets (Stone) | `brique add geo --path ../geo` |
+| Paquets (Stone) | `stone add geo --path ../geo` |
 
 Incompatibilité : `Option` ne peut plus nommer un type à vous. `const`, `impl`
 et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
@@ -100,7 +100,9 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 
 ## Sections 12 et 13 : CLI et Stone
 
-Le gestionnaire de paquets, appelé BPM dans le cahier, s'appelle **Stone**.
+Le gestionnaire de paquets, appelé BPM dans le cahier, s'appelle **Stone**, avec
+sa propre commande `stone`. `brique add` et `brique remove`, prévues par le
+cahier, marchent aussi.
 
 | Exigence | État | Remarque |
 |---|---|---|

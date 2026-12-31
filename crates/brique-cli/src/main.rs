@@ -9,18 +9,8 @@
 //! * 5 invalid bytecode file
 //! * 6 program outside what the native backend supports (`run --native`)
 
-/// Like `print!` and friends, but a closed pipe (`brique help | head -1`) is
-/// ignored instead of panicking.
-macro_rules! out {
-    ($($a:tt)*) => {{ let _ = write!(std::io::stdout(), $($a)*); }};
-}
-macro_rules! outln {
-    ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }};
-}
-macro_rules! errln {
-    ($($a:tt)*) => {{ let _ = writeln!(std::io::stderr(), $($a)*); }};
-}
-
+#[macro_use]
+mod output;
 mod packages;
 mod repl;
 mod testrun;
@@ -34,6 +24,9 @@ use brique_compiler::{check, compile, compile_verified, warnings};
 use brique_diagnostics::{Diagnostic, SourceFile};
 use brique_stone::manifest;
 use brique_vm::{run, Limits};
+
+/// The name of this executable, for messages.
+const PROGRAM: &str = "brique";
 
 const EXIT_OK: u8 = 0;
 const EXIT_COMPILE: u8 = 1;
@@ -74,12 +67,8 @@ COMMANDS:
     repl                           Interactive session (statements, declarations, expressions)
     new [--lib] <dir>              Create a project in a new directory
     init [--lib] [dir]             Create brique.toml and src/main.bq (--lib: src/lib.bq)
-    add <name> --path DIR | --git URL [--tag T | --branch B | --rev R] [--version REQ]
-                                   Add a dependency to brique.toml and install it
-    remove <name>                  Remove a dependency
-    install                        Fetch the dependencies and write brique.lock; packages
-                                   already locked keep their commit
-    update [name]                  Like install, with the newest commits
+    add, remove, install, update   Manage the dependencies: the same as `stone add`, etc.
+                                   (see `stone help`)
     compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
                                    Without a file, `run`, `check` and `compile` use the
                                    `entry` of ./brique.toml
@@ -107,6 +96,9 @@ fn dispatch(args: &[String]) -> u8 {
         return EXIT_USAGE;
     };
     let rest = &args[1..];
+    if let Some(code) = packages::dispatch(cmd, rest) {
+        return code;
+    }
     match cmd.as_str() {
         "run" => parse_run_args(rest),
         "check" => match rest {
@@ -117,11 +109,6 @@ fn dispatch(args: &[String]) -> u8 {
             },
             _ => usage_error("`brique check` takes at most one file"),
         },
-        "init" | "new" => packages::create(cmd == "new", rest),
-        "add" => packages::add(rest),
-        "remove" => packages::remove(rest),
-        "install" => packages::install(rest),
-        "update" => packages::update(rest),
         "compile" => cmd_compile(rest),
         "fmt" => cmd_fmt(rest),
         "test" => cmd_test(rest),

@@ -2,6 +2,7 @@
 name = "brique-cli"
 description = "The `brique` command-line tool"
 version.workspace = true
+default-run = "brique"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -12,6 +13,10 @@ workspace = true
 [[bin]]
 name = "brique"
 path = "src/main.rs"
+
+[[bin]]
+name = "stone"
+path = "src/stone.rs"
 
 [features]
 # The native backend needs Rust 1.97+ (Cranelift). Build with

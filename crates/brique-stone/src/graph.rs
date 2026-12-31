@@ -62,7 +62,7 @@ struct Resolver<'a> {
     chain: Vec<String>,
 }
 
-const OUTDATED: &str = "`brique.lock` does not match the manifests; run `brique install`";
+const OUTDATED: &str = "`brique.lock` does not match the manifests; run `stone install`";
 
 pub fn resolve(root: &Path, m: &Manifest, lock: &[Locked], mode: &Mode) -> Result<Graph, String> {
     let mut r = Resolver {
@@ -221,9 +221,9 @@ impl Resolver<'_> {
         }
         if offline {
             return Err(if present {
-                format!("the files of `{name}` were changed since it was installed; run `brique install` to restore them")
+                format!("the files of `{name}` were changed since it was installed; run `stone install` to restore them")
             } else {
-                format!("`{name}` is not installed; run `brique install`")
+                format!("`{name}` is not installed; run `stone install`")
             });
         }
         (_, dir) = git::fetch(&packages, name, url, &Wanted::Rev(commit.clone()))?;

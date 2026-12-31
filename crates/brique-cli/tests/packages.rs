@@ -46,9 +46,16 @@ impl Area {
         self.write("app/src/main.bq", code);
     }
 
-    /// Run `brique` in `app`: whether it succeeded, and all it printed.
+    /// Run `stone` or `brique`, whichever has the command, in `app`: whether it
+    /// succeeded, and all it printed.
     fn brique(&self, args: &[&str]) -> (bool, String) {
-        let o = Command::new(env!("CARGO_BIN_EXE_brique"))
+        let stone = ["new", "init", "add", "remove", "install", "update"];
+        let program = if stone.contains(&args[0]) {
+            env!("CARGO_BIN_EXE_stone")
+        } else {
+            env!("CARGO_BIN_EXE_brique")
+        };
+        let o = Command::new(program)
             .args(args)
             .current_dir(self.0.join("app"))
             .output()
@@ -212,7 +219,7 @@ fn git_packages_are_locked_to_a_commit() {
     a.ok(&["install"]);
     assert_eq!(a.read("app/brique.lock"), lock);
     fs::remove_dir_all(a.0.join("app/.brique")).unwrap();
-    a.fails(&["run"], "`num` is not installed; run `brique install`");
+    a.fails(&["run"], "`num` is not installed; run `stone install`");
     a.ok(&["install"]);
     assert_eq!(a.read("app/brique.lock"), lock);
     assert_eq!(a.ok(&["run"]), "1\n");
@@ -284,7 +291,7 @@ fn changed_packages_are_refused() {
     a.write("app/brique.lock", "nonsense\n");
     a.fails(&["run"], "brique.lock:1: not a line");
     fs::remove_file(a.0.join("app/brique.lock")).unwrap();
-    a.fails(&["run"], "run `brique install`");
+    a.fails(&["run"], "run `stone install`");
     a.ok(&["install"]);
     assert_eq!(a.read("app/brique.lock"), lock);
 }
@@ -405,4 +412,41 @@ fn new_projects_and_bad_commands() {
         "import tools;\nprint(tools::double(4));\n",
     );
     assert_eq!(a.ok(&["run"]), "8\n");
+}
+
+#[test]
+fn stone_and_brique_share_the_package_commands() {
+    let a = Area::new("both");
+    a.library("util", "1.0.0", "", &number(5));
+    a.app(
+        "util = { path = \"../util\" }\n",
+        "import util;\nprint(util::number());\n",
+    );
+    let run = |program: &str, args: &[&str]| {
+        let o = Command::new(program)
+            .args(args)
+            .current_dir(a.0.join("app"))
+            .output()
+            .unwrap();
+        let text = String::from_utf8([o.stdout, o.stderr].concat()).unwrap();
+        (o.status.code().unwrap(), text)
+    };
+    let (stone, brique) = (env!("CARGO_BIN_EXE_stone"), env!("CARGO_BIN_EXE_brique"));
+    let first = run(stone, &["install"]);
+    assert_eq!(first.0, 0, "{}", first.1);
+    assert_eq!(run(brique, &["install"]), first);
+    assert_eq!(run(brique, &["run"]), (0, "5\n".to_string()));
+    assert!(run(stone, &["help"])
+        .1
+        .starts_with("Stone, the BRIQUE package manager"));
+    assert!(run(stone, &["version"]).1.starts_with("stone "));
+    for (program, name) in [(stone, "stone"), (brique, "brique")] {
+        let (code, text) = run(program, &["remove"]);
+        assert_eq!(code, 2);
+        assert!(text.contains(&format!("`{name} remove` takes")), "{text}");
+        assert!(text.contains(&format!("Run `{name} help`")), "{text}");
+    }
+    let (code, text) = run(stone, &["run"]);
+    assert_eq!(code, 2);
+    assert!(text.contains("unknown command `run`"), "{text}");
 }

@@ -7,7 +7,7 @@ use crate::version::Version;
 use std::path::Path;
 
 pub const FILE_NAME: &str = "brique.lock";
-const HEADER: &str = "# Written by `brique install`. Commit it; do not edit it.\nversion = 1\n";
+const HEADER: &str = "# Written by `stone install`. Commit it; do not edit it.\nversion = 1\n";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Locked {
@@ -41,7 +41,7 @@ pub fn parse(text: &str) -> Result<Vec<Locked>, String> {
     while let Some((i, line)) = lines.next() {
         let bad = |i: usize| {
             format!(
-                "{FILE_NAME}:{}: not a line `brique install` writes; delete the file and run it again",
+                "{FILE_NAME}:{}: not a line `stone install` writes; delete the file and run it again",
                 i + 1
             )
         };

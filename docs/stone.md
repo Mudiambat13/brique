@@ -37,15 +37,18 @@ Constraints, separated by commas when there are several:
 
 | Command | Effect |
 |---|---|
-| `brique new [--lib] DIR` | create a project |
-| `brique add NAME --path DIR` or `--git URL` | add or replace a dependency, install it |
-| `brique remove NAME` | remove it |
-| `brique install` | fetch what is missing, write `brique.lock` |
-| `brique update [NAME]` | the same, but with the newest commits |
+| `stone new [--lib] DIR` | create a project |
+| `stone add NAME --path DIR` or `--git URL` | add or replace a dependency, install it |
+| `stone remove NAME` | remove it |
+| `stone install` | fetch what is missing, write `brique.lock` |
+| `stone update [NAME]` | the same, but with the newest commits |
 
 `add` and `remove` change nothing if the result cannot be resolved. `run`,
 `check`, `test` and `compile` never download or write packages: they ask for
-`brique install` when something is missing.
+`stone install` when something is missing.
+
+`brique add`, `remove`, `install`, `update`, `new` and `init` do the same as the
+`stone` commands. The programs are run by `brique` (`brique run`).
 
 ## A library
 
@@ -70,7 +73,7 @@ lockfile give the same sources on every machine.
 
 * Downloaded packages are in `.brique/packages` (not to be committed). Their
   checksum is verified **every time** the project is compiled: a changed file
-  is refused, and `brique install` restores it.
+  is refused, and `stone install` restores it.
 * A package downloaded again has to match the checksum too.
 * Local packages (`path`) have no checksum: they are meant to be edited.
 

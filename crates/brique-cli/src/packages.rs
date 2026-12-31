@@ -1,11 +1,24 @@
-//! The commands of Stone, the package manager. The work is done by `brique-stone`.
+//! The commands of Stone, the package manager, for `stone` and `brique`. The
+//! work is done by `brique-stone`.
 
-use crate::{usage_error, EXIT_IO, EXIT_OK};
+use crate::{usage_error, EXIT_IO, EXIT_OK, PROGRAM};
 use brique_stone::{manifest, Dependency, Graph};
 use std::io::Write;
 use std::path::Path;
 
 const HERE: &str = ".";
+
+/// Run `command` if it belongs to the package manager.
+pub fn dispatch(command: &str, args: &[String]) -> Option<u8> {
+    Some(match command {
+        "new" | "init" => create(command == "new", args),
+        "add" => add(args),
+        "remove" => remove(args),
+        "install" => install(args),
+        "update" => update(args),
+        _ => return None,
+    })
+}
 
 fn finish(result: Result<Graph, String>) -> u8 {
     match result {
@@ -30,7 +43,7 @@ fn finish(result: Result<Graph, String>) -> u8 {
 }
 
 /// `brique new` and `brique init`.
-pub fn create(new: bool, args: &[String]) -> u8 {
+fn create(new: bool, args: &[String]) -> u8 {
     let command = if new { "new" } else { "init" };
     let (mut library, mut dir) = (false, None);
     for a in args {
@@ -39,19 +52,19 @@ pub fn create(new: bool, args: &[String]) -> u8 {
             s if s.starts_with('-') => return usage_error(&format!("unknown option `{s}`")),
             s => {
                 if dir.replace(s).is_some() {
-                    return usage_error(&format!("`brique {command}` takes one directory"));
+                    return usage_error(&format!("`{PROGRAM} {command}` takes one directory"));
                 }
             }
         }
     }
     let dir = match dir {
         Some(d) => Path::new(d),
-        None if new => return usage_error("`brique new` needs a directory"),
+        None if new => return usage_error(&format!("`{PROGRAM} new` needs a directory")),
         None => Path::new(HERE),
     };
     if new && dir.exists() {
         errln!(
-            "error: `{}` already exists; use `brique init` there",
+            "error: `{}` already exists; use `{PROGRAM} init` there",
             dir.display()
         );
         return EXIT_IO;
@@ -68,7 +81,7 @@ pub fn create(new: bool, args: &[String]) -> u8 {
     }
 }
 
-pub fn add(args: &[String]) -> u8 {
+fn add(args: &[String]) -> u8 {
     let mut name: Option<&str> = None;
     let mut keys: Vec<(String, String)> = Vec::new();
     let mut it = args.iter();
@@ -81,13 +94,13 @@ pub fn add(args: &[String]) -> u8 {
             s if s.starts_with('-') => return usage_error(&format!("unknown option `{s}`")),
             s => {
                 if name.replace(s).is_some() {
-                    return usage_error("`brique add` takes one package name");
+                    return usage_error(&format!("`{PROGRAM} add` takes one package name"));
                 }
             }
         }
     }
     let Some(name) = name else {
-        return usage_error("`brique add` needs a package name");
+        return usage_error(&format!("`{PROGRAM} add` needs a package name"));
     };
     match Dependency::from_keys(name, &keys) {
         Ok(d) => finish(brique_stone::add(Path::new(HERE), name, &d)),
@@ -95,24 +108,28 @@ pub fn add(args: &[String]) -> u8 {
     }
 }
 
-pub fn remove(args: &[String]) -> u8 {
+fn remove(args: &[String]) -> u8 {
     match args {
         [name] => finish(brique_stone::remove(Path::new(HERE), name)),
-        _ => usage_error("`brique remove` takes one package name"),
+        _ => usage_error(&format!("`{PROGRAM} remove` takes one package name")),
     }
 }
 
-pub fn install(args: &[String]) -> u8 {
+fn install(args: &[String]) -> u8 {
     match args {
         [] => finish(brique_stone::install(Path::new(HERE))),
-        _ => usage_error("`brique install` takes no arguments; to add a package, use `brique add`"),
+        _ => usage_error(&format!(
+            "`{PROGRAM} install` takes no arguments; to add a package, use `{PROGRAM} add`"
+        )),
     }
 }
 
-pub fn update(args: &[String]) -> u8 {
+fn update(args: &[String]) -> u8 {
     match args {
         [] => finish(brique_stone::update(Path::new(HERE), None)),
         [name] => finish(brique_stone::update(Path::new(HERE), Some(name))),
-        _ => usage_error("`brique update` takes at most one package name"),
+        _ => usage_error(&format!(
+            "`{PROGRAM} update` takes at most one package name"
+        )),
     }
 }

@@ -44,7 +44,7 @@ warnings. Only what is listed below exists; the rest of the
 * Calls into C: `extern "lib" fn` with `Int`, `Int32`, `Float` and `Unit` only,
   refused unless run with `--allow-ffi` (tested on Linux only)
 * Stone, the package manager: local and git dependencies, version constraints, `brique.lock` with
-  verified checksums (`brique add`, `install`, `update`, `remove`)
+  verified checksums (`stone add`, `install`, `update`, `remove`)
 * Pipeline: lexer → Pratt parser → AST → type checker → typed HIR → bytecode →
   verifier → VM
 * Compile-time diagnostics with line, column and source excerpt; parser error
@@ -68,10 +68,10 @@ Dependencies are handled by Stone, the package manager. They come from a local
 directory or a git repository:
 
 ```sh
-brique new --lib geometry
-brique new my-app && cd my-app
-brique add geometry --path ../geometry
-brique add colors --git https://example.org/colors.git --tag v1.0.0 --version "^1.0"
+stone new --lib geometry
+stone new my-app && cd my-app
+stone add geometry --path ../geometry
+stone add colors --git https://example.org/colors.git --tag v1.0.0 --version "^1.0"
 ```
 
 `import geometry;` then gives access to its `src/lib.bq`. `brique.lock` pins
@@ -84,6 +84,9 @@ exact commits and checksums; `run` and `check` never use the network. Details:
 cargo build --release
 ./target/release/brique run examples/hello.bq
 ```
+
+`cargo install --path crates/brique-cli` installs the two commands, `brique`
+and `stone`.
 
 ```bq
 let name: String = "BRIQUE";

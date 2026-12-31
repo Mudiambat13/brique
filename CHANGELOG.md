@@ -16,7 +16,8 @@ recompiled.
   exact commits and SHA-256 checksums, and a package that differs is refused.
   Commands: `add`, `remove`, `install`, `update`. There is no registry and no
   publishing.
-- `brique new`, and `--lib` for `new` and `init`. New projects get a
+- The `stone` command, for all of the above; `brique add`, etc. do the same.
+- `stone new`, and `--lib` for `new` and `init`. New projects get a
   `.gitignore`.
 - A test outside the source directory can import the project by its name.
 - Generic functions: `fn largest<T: Shape>(items: List<T>) -> Option<T>`.
