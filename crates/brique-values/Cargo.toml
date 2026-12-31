@@ -1,0 +1,15 @@
+[package]
+name = "brique-values"
+description = "Run-time values of BRIQUE and the built-in functions on them, shared by the VM and compiled programs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# `brique-runtime` also compiles this crate by itself for executables, so its
+# only dependency must stay `brique-types`, which has none.
+[dependencies]
+brique-types.workspace = true

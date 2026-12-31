@@ -10,6 +10,7 @@ members = [
     "crates/brique-bytecode",
     "crates/brique-vm",
     "crates/brique-compiler",
+    "crates/brique-values",
     "crates/brique-runtime",
     "crates/brique-native",
     "crates/brique-ffi",
@@ -40,6 +41,7 @@ brique-semantics = { path = "crates/brique-semantics" }
 brique-bytecode = { path = "crates/brique-bytecode" }
 brique-vm = { path = "crates/brique-vm" }
 brique-compiler = { path = "crates/brique-compiler" }
+brique-values = { path = "crates/brique-values" }
 brique-runtime = { path = "crates/brique-runtime" }
 brique-native = { path = "crates/brique-native" }
 brique-ffi = { path = "crates/brique-ffi" }

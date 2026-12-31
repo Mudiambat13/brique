@@ -12,13 +12,15 @@
 //!   [`Limits::max_string_len`].
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
 
-use brique_bytecode::{
-    Const, EnumDef, Function, IoFn, ListFn, MathFn, Module, Op, StrFn, StructDef, VerifiedModule,
+use brique_bytecode::{Const, Function, Module, Op, VerifiedModule};
+use brique_values::library;
+use brique_values::{
+    write_value, Bounds, Defs, EnumDef, EnumVal, Fault, Key, Stack, StructDef, StructVal, Value,
 };
+pub use brique_values::{RuntimeError, RuntimeErrorKind};
 
 /// Resource limits applied to every run.
 #[derive(Debug, Clone, Copy)]
@@ -60,410 +62,6 @@ impl Default for Limits {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RuntimeErrorKind {
-    IntegerOverflow,
-    DivisionByZero,
-    StepLimitExceeded,
-    StringTooLong,
-    CallDepthExceeded,
-    /// A list index outside `0..len`.
-    IndexOutOfBounds,
-    /// `map[key]` on a key that is not present.
-    KeyNotFound,
-    /// A list grew past [`Limits::max_collection_len`].
-    CollectionTooLarge,
-    /// `to_int` applied to NaN or a value outside the `Int` range.
-    InvalidConversion,
-    /// Execution reached code the compiler marked unreachable.
-    Trap,
-    /// `assert(..)` was given `false`.
-    AssertionFailed,
-    /// Operand of the wrong type. Unreachable for programs produced by the
-    /// compiler; possible for hand-crafted bytecode.
-    TypeMismatch,
-    Io,
-    /// `unwrap` was applied to an `Err`.
-    Unwrap,
-    /// A foreign function call was refused or could not be bound.
-    Ffi,
-    /// Too many tasks were created.
-    TooManyTasks,
-    /// Every task is waiting for another task.
-    Deadlock,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RuntimeError {
-    pub kind: RuntimeErrorKind,
-    pub message: String,
-    pub function: String,
-    /// Source line, when the bytecode carries a line table.
-    pub line: Option<u32>,
-}
-
-impl fmt::Display for RuntimeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "runtime error: {}", self.message)?;
-        match self.line {
-            Some(l) => write!(f, " (in `{}`, line {l})", self.function),
-            None => write!(f, " (in `{}`)", self.function),
-        }
-    }
-}
-
-impl std::error::Error for RuntimeError {}
-
-/// Not `Eq`: `Float` follows IEEE 754 (`NaN != NaN`).
-#[derive(Debug, Clone)]
-enum Value {
-    Unit,
-    /// Handle of an `async fn` call: index into the scheduler's task table.
-    Task(usize),
-    Int(i64),
-    Float(f64),
-    Bool(bool),
-    Str(Rc<str>),
-    /// Lists have value semantics: the `Rc` is shared until a write, which
-    /// copies first (`Rc::make_mut`).
-    List(Rc<Vec<Value>>),
-    Tuple(Rc<[Value]>),
-    /// A user struct: definition index and field values in declaration order.
-    /// Copy-on-write like lists, so structs behave as values.
-    Struct(Rc<StructVal>),
-    /// An enum value: definition, variant index and payload.
-    Enum(Rc<EnumVal>),
-    /// Ordered map; copy-on-write like lists.
-    Map(Rc<BTreeMap<Key, Value>>),
-    Set(Rc<BTreeSet<Key>>),
-}
-
-/// A map key or set element: only `Int`, `String` and `Bool` can be ordered
-/// and compared exactly.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Key {
-    Bool(bool),
-    Int(i64),
-    Str(Rc<str>),
-}
-
-impl Key {
-    fn from_value(v: &Value) -> Option<Key> {
-        match v {
-            Value::Bool(b) => Some(Key::Bool(*b)),
-            Value::Int(n) => Some(Key::Int(*n)),
-            Value::Str(s) => Some(Key::Str(s.clone())),
-            _ => None,
-        }
-    }
-
-    fn to_value(&self) -> Value {
-        match self {
-            Key::Bool(b) => Value::Bool(*b),
-            Key::Int(n) => Value::Int(*n),
-            Key::Str(s) => Value::Str(s.clone()),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct EnumVal {
-    def: u32,
-    variant: u8,
-    fields: Vec<Value>,
-}
-
-#[derive(Debug, Clone)]
-pub struct StructVal {
-    def: u32,
-    fields: Vec<Value>,
-}
-
-impl PartialEq for Value {
-    fn eq(&self, other: &Value) -> bool {
-        values_equal(self, other)
-    }
-}
-
-/// Structural equality with an explicit work stack: recursive types allow
-/// values nested far deeper than the host stack could recurse.
-fn values_equal(a: &Value, b: &Value) -> bool {
-    let mut stack: Vec<(&Value, &Value)> = vec![(a, b)];
-    while let Some((a, b)) = stack.pop() {
-        match (a, b) {
-            (Value::Unit, Value::Unit) => {}
-            (Value::Int(x), Value::Int(y)) => {
-                if x != y {
-                    return false;
-                }
-            }
-            (Value::Float(x), Value::Float(y)) => {
-                if x != y {
-                    return false;
-                }
-            }
-            (Value::Bool(x), Value::Bool(y)) => {
-                if x != y {
-                    return false;
-                }
-            }
-            (Value::Str(x), Value::Str(y)) => {
-                if x != y {
-                    return false;
-                }
-            }
-            (Value::List(x), Value::List(y)) => {
-                if x.len() != y.len() {
-                    return false;
-                }
-                stack.extend(x.iter().zip(y.iter()));
-            }
-            (Value::Tuple(x), Value::Tuple(y)) => {
-                if x.len() != y.len() {
-                    return false;
-                }
-                stack.extend(x.iter().zip(y.iter()));
-            }
-            (Value::Struct(x), Value::Struct(y)) => {
-                if x.def != y.def || x.fields.len() != y.fields.len() {
-                    return false;
-                }
-                stack.extend(x.fields.iter().zip(y.fields.iter()));
-            }
-            (Value::Enum(x), Value::Enum(y)) => {
-                if x.def != y.def || x.variant != y.variant || x.fields.len() != y.fields.len() {
-                    return false;
-                }
-                stack.extend(x.fields.iter().zip(y.fields.iter()));
-            }
-            (Value::Map(x), Value::Map(y)) => {
-                if x.len() != y.len() {
-                    return false;
-                }
-                for ((k1, v1), (k2, v2)) in x.iter().zip(y.iter()) {
-                    if k1 != k2 {
-                        return false;
-                    }
-                    stack.push((v1, v2));
-                }
-            }
-            (Value::Set(x), Value::Set(y)) => {
-                if x != y {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-    }
-    true
-}
-
-impl Drop for EnumVal {
-    fn drop(&mut self) {
-        drop_fields(std::mem::take(&mut self.fields));
-    }
-}
-
-impl Drop for StructVal {
-    fn drop(&mut self) {
-        drop_fields(std::mem::take(&mut self.fields));
-    }
-}
-
-/// Free a (possibly very deep) value without recursion: children that nobody
-/// else holds are moved onto a work stack instead of being dropped in place.
-fn drop_fields(fields: Vec<Value>) {
-    if fields.is_empty() {
-        return;
-    }
-    let mut stack = fields;
-    while let Some(v) = stack.pop() {
-        match v {
-            Value::Enum(rc) => {
-                if let Ok(mut inner) = Rc::try_unwrap(rc) {
-                    stack.append(&mut inner.fields);
-                }
-            }
-            Value::Struct(rc) => {
-                if let Ok(mut inner) = Rc::try_unwrap(rc) {
-                    stack.append(&mut inner.fields);
-                }
-            }
-            Value::List(rc) => {
-                if let Ok(items) = Rc::try_unwrap(rc) {
-                    stack.extend(items);
-                }
-            }
-            Value::Tuple(rc) => {
-                if Rc::strong_count(&rc) == 1 {
-                    stack.extend(rc.iter().cloned());
-                }
-            }
-            Value::Map(rc) => {
-                if let Ok(m) = Rc::try_unwrap(rc) {
-                    stack.extend(m.into_values());
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Printing stops descending below this many levels and writes `...`.
-const MAX_PRINT_DEPTH: usize = 200;
-
-/// The module's type tables, needed to print values.
-struct Defs<'a> {
-    structs: &'a [StructDef],
-    enums: &'a [EnumDef],
-}
-
-/// Longest error text quoted in the message of a failed `unwrap`.
-const MAX_UNWRAP_MESSAGE: usize = 300;
-
-/// Keeps only the first `.1` bytes written to it, so that formatting a huge
-/// value stays cheap.
-struct BoundedText<'a>(&'a mut Vec<u8>, usize);
-
-impl Write for BoundedText<'_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let room = self.1.saturating_sub(self.0.len());
-        if room == 0 {
-            // stops the walk over a large value early
-            return Err(std::io::Error::other("the text is long enough"));
-        }
-        self.0.extend_from_slice(&buf[..buf.len().min(room)]);
-        Ok(buf.len().min(room))
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// Write `v` the way `print` shows it. Top-level strings are raw; strings
-/// inside lists and tuples are quoted. Values nested deeper than
-/// `MAX_PRINT_DEPTH` (possible with recursive types) print as `...`.
-fn write_value<W: Write>(
-    out: &mut W,
-    defs: &Defs,
-    v: &Value,
-    nested: bool,
-    depth: usize,
-) -> std::io::Result<()> {
-    if depth > MAX_PRINT_DEPTH
-        && !matches!(
-            v,
-            Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_) | Value::Unit
-        )
-    {
-        return out.write_all(b"...");
-    }
-    match v {
-        Value::Int(n) => write!(out, "{n}"),
-        Value::Float(f) => write!(out, "{f:?}"),
-        Value::Bool(b) => write!(out, "{b}"),
-        Value::Str(s) if nested => write!(out, "{:?}", &**s),
-        Value::Str(s) => write!(out, "{s}"),
-        Value::Unit => write!(out, "()"),
-        Value::Task(_) => write!(out, "<task>"),
-        Value::List(items) => {
-            out.write_all(b"[")?;
-            for (i, x) in items.iter().enumerate() {
-                if i > 0 {
-                    out.write_all(b", ")?;
-                }
-                write_value(out, defs, x, true, depth + 1)?;
-            }
-            out.write_all(b"]")
-        }
-        Value::Map(m) => {
-            out.write_all(b"{")?;
-            for (i, (k, x)) in m.iter().enumerate() {
-                if i > 0 {
-                    out.write_all(b", ")?;
-                }
-                write_value(out, defs, &k.to_value(), true, depth + 1)?;
-                out.write_all(b": ")?;
-                write_value(out, defs, x, true, depth + 1)?;
-            }
-            out.write_all(b"}")
-        }
-        Value::Set(m) => {
-            out.write_all(b"{")?;
-            for (i, k) in m.iter().enumerate() {
-                if i > 0 {
-                    out.write_all(b", ")?;
-                }
-                write_value(out, defs, &k.to_value(), true, depth + 1)?;
-            }
-            out.write_all(b"}")
-        }
-        Value::Enum(ev) => {
-            let def = defs.enums.get(ev.def as usize);
-            let name = def.map_or("?", |d| d.name.as_str());
-            let variant = def
-                .and_then(|d| d.variants.get(ev.variant as usize))
-                .map_or("?", |v| v.name.as_str());
-            // A value seen through a trait is written as itself. No user type
-            // has a space in its name.
-            if name.starts_with("dyn ") {
-                if let [inner] = ev.fields.as_slice() {
-                    return write_value(out, defs, inner, nested, depth + 1);
-                }
-            }
-            // The built-in enums are written the way they are usually typed:
-            // `Ok(..)`, `Some(..)`, `None`.
-            if name == "Result" || name == "Option" {
-                write!(out, "{variant}")?;
-                if let [Value::Unit] = ev.fields.as_slice() {
-                    return out.write_all(b"()");
-                }
-            } else {
-                write!(out, "{name}::{variant}")?;
-            }
-            if !ev.fields.is_empty() {
-                out.write_all(b"(")?;
-                for (i, x) in ev.fields.iter().enumerate() {
-                    if i > 0 {
-                        out.write_all(b", ")?;
-                    }
-                    write_value(out, defs, x, true, depth + 1)?;
-                }
-                out.write_all(b")")?;
-            }
-            Ok(())
-        }
-        Value::Struct(sv) => {
-            // `defs[sv.def]` exists: the verifier checks every MAKE_STRUCT.
-            let def = defs.structs.get(sv.def as usize);
-            write!(out, "{}", def.map_or("?", |d| d.name.as_str()))?;
-            out.write_all(b" { ")?;
-            for (i, x) in sv.fields.iter().enumerate() {
-                if i > 0 {
-                    out.write_all(b", ")?;
-                }
-                let name = def
-                    .and_then(|d| d.fields.get(i))
-                    .map_or("?", |f| f.as_str());
-                write!(out, "{name}: ")?;
-                write_value(out, defs, x, true, depth + 1)?;
-            }
-            out.write_all(b" }")
-        }
-        Value::Tuple(items) => {
-            out.write_all(b"(")?;
-            for (i, x) in items.iter().enumerate() {
-                if i > 0 {
-                    out.write_all(b", ")?;
-                }
-                write_value(out, defs, x, true, depth + 1)?;
-            }
-            out.write_all(b")")
-        }
-    }
-}
-
 /// Run the entry function of `module`, writing program output to `out`.
 pub fn run<W: Write>(
     module: &VerifiedModule,
@@ -480,6 +78,24 @@ pub fn run<W: Write>(
         locals: vec![Value::Unit; entry.local_count as usize],
         pc: 0,
     }];
+    let defs = Defs {
+        structs: m
+            .structs
+            .iter()
+            .map(|d| StructDef {
+                name: d.name.clone(),
+                fields: d.fields.clone(),
+            })
+            .collect(),
+        enums: m
+            .enums
+            .iter()
+            .map(|d| EnumDef {
+                name: d.name.clone(),
+                variants: d.variants.iter().map(|v| v.name.clone()).collect(),
+            })
+            .collect(),
+    };
     let mut steps: u64 = 0;
     let mut ffi = Ffi::new(m.externs.len());
     // Vectors from finished frames, reused so calls do not hit the allocator.
@@ -492,7 +108,7 @@ pub fn run<W: Write>(
     loop {
         let depth = frames.len();
         let top = frames.last_mut().expect("frames is never empty here");
-        match top.exec(m, &mut globals, out, limits, &mut steps, &mut ffi)? {
+        match top.exec(m, &mut globals, out, limits, &mut steps, &mut ffi, &defs)? {
             Exit::Halt => return Ok(()),
             Exit::Call(index) => {
                 let at = top.pc - 1; // instruction index
@@ -808,7 +424,13 @@ impl Frame<'_> {
         limits: Limits,
         steps: &mut u64,
         ffi: &mut Ffi,
+        defs: &Defs,
     ) -> Result<Exit, RuntimeError> {
+        let bounds = &Bounds {
+            max_string_len: limits.max_string_len,
+            max_collection_len: limits.max_collection_len,
+            allow_fs: limits.allow_fs,
+        };
         loop {
             let pc = self.pc;
             let at = pc; // instruction index; `fail` maps it to a source line
@@ -937,50 +559,13 @@ impl Frame<'_> {
                 Op::Concat => {
                     let b = self.pop_str(at)?;
                     let a = self.pop_str(at)?;
-                    if a.len().saturating_add(b.len()) > limits.max_string_len {
-                        return Err(self.fail(
-                            at,
-                            RuntimeErrorKind::StringTooLong,
-                            format!(
-                                "string exceeds the limit of {} bytes",
-                                limits.max_string_len
-                            ),
-                        ));
-                    }
-                    let mut s = String::with_capacity(a.len() + b.len());
-                    s.push_str(&a);
-                    s.push_str(&b);
-                    self.stack.push(Value::Str(Rc::from(s)));
+                    let v = library::concat(&a, &b, bounds).map_err(|e| self.fault(at, e))?;
+                    self.stack.push(v);
                 }
                 Op::Show => {
                     let v = self.pop(at)?;
-                    let mut text = Vec::new();
-                    // one byte over the limit tells "too long" from "exactly full"
-                    let room = limits.max_string_len.saturating_add(1);
-                    // the only possible error is the bound, checked just below
-                    let _ = write_value(
-                        &mut BoundedText(&mut text, room),
-                        &Defs {
-                            structs: &module.structs,
-                            enums: &module.enums,
-                        },
-                        &v,
-                        false,
-                        0,
-                    );
-                    if text.len() > limits.max_string_len {
-                        return Err(self.fail(
-                            at,
-                            RuntimeErrorKind::StringTooLong,
-                            format!(
-                                "string exceeds the limit of {} bytes",
-                                limits.max_string_len
-                            ),
-                        ));
-                    }
-                    // `write_value` only emits whole `&str` pieces
-                    let text = String::from_utf8_lossy(&text);
-                    self.stack.push(Value::Str(Rc::from(&*text)));
+                    let v = library::show(&v, defs, bounds).map_err(|e| self.fault(at, e))?;
+                    self.stack.push(v);
                 }
                 Op::Eq | Op::Ne => {
                     let b = self.pop(at)?;
@@ -1027,17 +612,8 @@ impl Frame<'_> {
                 }
                 Op::Print => {
                     let v = self.pop(at)?;
-                    let res = write_value(
-                        out,
-                        &Defs {
-                            structs: &module.structs,
-                            enums: &module.enums,
-                        },
-                        &v,
-                        false,
-                        0,
-                    )
-                    .and_then(|()| out.write_all(b"\n"));
+                    let res =
+                        write_value(out, defs, &v, false, 0).and_then(|()| out.write_all(b"\n"));
                     if let Err(e) = res {
                         return Err(self.fail(
                             at,
@@ -1103,11 +679,11 @@ impl Frame<'_> {
                     let v = self.pop(at)?;
                     return Ok(Exit::Return(v));
                 }
-                Op::Str(f) => self.str_call(f, at, limits)?,
-                Op::ListFn(f) => self.list_call(f, at, limits)?,
-                Op::Math(f) => self.math_call(f, at)?,
+                Op::Str(f) => self.library(at, bounds, |s| s.str_call(f))?,
+                Op::ListFn(f) => self.library(at, bounds, |s| s.list_call(f))?,
+                Op::Math(f) => self.library(at, bounds, |s| s.math_call(f))?,
                 Op::CallExtern(i) => self.extern_call(module, i, at, limits, ffi)?,
-                Op::Io(f) => self.io_call(f, at, limits, out)?,
+                Op::Io(f) => self.library(at, bounds, |s| s.io_call(f, out))?,
                 Op::AssertFail(i) => {
                     let msg = match module.constants.get(i as usize) {
                         Some(Const::Str(s)) => s.clone(),
@@ -1125,13 +701,11 @@ impl Frame<'_> {
                 Op::NewList => self.stack.push(Value::List(Rc::new(Vec::new()))),
                 Op::ListAppend => {
                     let v = self.pop(at)?;
-                    let Some(Value::List(list)) = self.stack.last_mut() else {
-                        return Err(self.mismatch(at, "expected a List operand"));
+                    let done = match self.stack.last_mut() {
+                        Some(list) => library::list_push(list, v, bounds),
+                        None => Err(library::mismatch("expected a List operand")),
                     };
-                    if list.len() >= limits.max_collection_len {
-                        return Err(self.too_large(at, limits));
-                    }
-                    Rc::make_mut(list).push(v);
+                    done.map_err(|e| self.fault(at, e))?;
                 }
                 Op::MakeTuple(n) => {
                     let n = n as usize;
@@ -1143,24 +717,15 @@ impl Frame<'_> {
                 }
                 Op::ListGet => {
                     let i = self.pop_int(at)?;
-                    let list = self.pop_list(at)?;
-                    let Some(v) = usize::try_from(i).ok().and_then(|i| list.get(i)) else {
-                        return Err(self.out_of_bounds(at, i, list.len()));
-                    };
+                    let list = self.pop(at)?;
+                    let v = library::list_get(&list, i).map_err(|e| self.fault(at, e))?;
                     self.stack.push(v.clone());
                 }
                 Op::TupleGet(k) => {
                     // also reads struct fields, which are numbered the same way
-                    let v = match self.pop(at)? {
-                        Value::Tuple(t) => t.get(k as usize).cloned(),
-                        Value::Struct(s) => s.fields.get(k as usize).cloned(),
-                        Value::Enum(e) => e.fields.get(k as usize).cloned(),
-                        _ => return Err(self.mismatch(at, "expected a Tuple or struct operand")),
-                    };
-                    let Some(v) = v else {
-                        return Err(self.mismatch(at, "field index out of range"));
-                    };
-                    self.stack.push(v);
+                    let base = self.pop(at)?;
+                    let v = library::field(&base, k).map_err(|e| self.fault(at, e))?;
+                    self.stack.push(v.clone());
                 }
                 Op::MakeStruct(def, n) => {
                     let n = n as usize;
@@ -1184,30 +749,9 @@ impl Frame<'_> {
                     })));
                 }
                 Op::Unwrap => {
-                    let Value::Enum(e) = self.pop(at)? else {
-                        return Err(self.mismatch(at, "expected a Result operand"));
-                    };
-                    let Some(v) = e.fields.first() else {
-                        // only `None` has a variant without a value
-                        let none = e.variant != 0
-                            && module
-                                .enums
-                                .get(e.def as usize)
-                                .is_some_and(|d| d.name == "Option");
-                        return Err(if none {
-                            self.fail(at, RuntimeErrorKind::Unwrap, "called `unwrap` on `None`")
-                        } else {
-                            self.mismatch(at, "expected a Result operand")
-                        });
-                    };
-                    if e.variant != 0 {
-                        let defs = Defs {
-                            structs: &module.structs,
-                            enums: &module.enums,
-                        };
-                        return Err(self.unwrap_failed(at, &defs, v));
-                    }
-                    self.stack.push(v.clone());
+                    let v = self.pop(at)?;
+                    let v = library::unwrap(&v, defs).map_err(|e| self.fault(at, e))?;
+                    self.stack.push(v);
                 }
                 Op::IsVariant(variant) => {
                     let Value::Enum(e) = self.pop(at)? else {
@@ -1217,139 +761,81 @@ impl Frame<'_> {
                 }
                 Op::FieldSet(slot, k) => {
                     let v = self.pop(at)?;
-                    let Value::Struct(s) = &mut self.locals[slot as usize] else {
-                        return Err(self.mismatch(at, "expected a struct local"));
-                    };
-                    let Some(field) = Rc::make_mut(s).fields.get_mut(k as usize) else {
-                        return Err(self.mismatch(at, "field index out of range"));
-                    };
-                    *field = v;
+                    library::set_field(&mut self.locals[slot as usize], k, v)
+                        .map_err(|e| self.fault(at, e))?;
                 }
                 Op::ListLen => {
-                    // `len` of a list, map or set
-                    let n = match self.pop(at)? {
-                        Value::List(l) => l.len(),
-                        Value::Map(m) => m.len(),
-                        Value::Set(m) => m.len(),
-                        _ => return Err(self.mismatch(at, "expected a List, Map or Set operand")),
-                    };
-                    self.stack.push(Value::Int(n as i64));
+                    let v = self.pop(at)?;
+                    let n = library::len(&v).map_err(|e| self.fault(at, e))?;
+                    self.stack.push(Value::Int(n));
                 }
                 Op::NewMap => self.stack.push(Value::Map(Rc::new(BTreeMap::new()))),
                 Op::NewSet => self.stack.push(Value::Set(Rc::new(BTreeSet::new()))),
                 Op::MapInsert => {
                     let v = self.pop(at)?;
                     let k = self.pop_key(at)?;
-                    let Some(Value::Map(m)) = self.stack.last_mut() else {
-                        return Err(self.mismatch(at, "expected a Map operand"));
+                    let done = match self.stack.last_mut() {
+                        Some(m) => library::map_set(m, k, v, bounds),
+                        None => Err(library::mismatch("expected a Map operand")),
                     };
-                    if m.len() >= limits.max_collection_len && !m.contains_key(&k) {
-                        return Err(self.too_large(at, limits));
-                    }
-                    Rc::make_mut(m).insert(k, v);
+                    done.map_err(|e| self.fault(at, e))?;
                 }
                 Op::SetInsert => {
                     let k = self.pop_key(at)?;
-                    let Some(Value::Set(m)) = self.stack.last_mut() else {
-                        return Err(self.mismatch(at, "expected a Set operand"));
+                    let done = match self.stack.last_mut() {
+                        Some(s) => library::set_add(s, k, bounds),
+                        None => Err(library::mismatch("expected a Set operand")),
                     };
-                    if m.len() >= limits.max_collection_len && !m.contains(&k) {
-                        return Err(self.too_large(at, limits));
-                    }
-                    Rc::make_mut(m).insert(k);
+                    done.map_err(|e| self.fault(at, e))?;
                 }
                 Op::MapGet => {
                     let k = self.pop_key(at)?;
-                    let Value::Map(m) = self.pop(at)? else {
-                        return Err(self.mismatch(at, "expected a Map operand"));
-                    };
-                    let Some(v) = m.get(&k) else {
-                        return Err(self.fail(
-                            at,
-                            RuntimeErrorKind::KeyNotFound,
-                            format!("key {} is not in the map", self.show_key(&k)),
-                        ));
-                    };
-                    self.stack.push(v.clone());
+                    let m = self.pop(at)?;
+                    let v = library::map_get(&m, &k).map_err(|e| self.fault(at, e))?;
+                    self.stack.push(v);
                 }
                 Op::Has => {
                     let k = self.pop_key(at)?;
-                    let found = match self.pop(at)? {
-                        Value::Map(m) => m.contains_key(&k),
-                        Value::Set(m) => m.contains(&k),
-                        _ => return Err(self.mismatch(at, "expected a Map or Set operand")),
-                    };
+                    let c = self.pop(at)?;
+                    let found = library::has(&c, &k).map_err(|e| self.fault(at, e))?;
                     self.stack.push(Value::Bool(found));
                 }
                 Op::Keys => {
-                    let keys: Vec<Value> = match self.pop(at)? {
-                        Value::Map(m) => m.keys().map(Key::to_value).collect(),
-                        Value::Set(m) => m.iter().map(Key::to_value).collect(),
-                        _ => return Err(self.mismatch(at, "expected a Map or Set operand")),
-                    };
-                    self.stack.push(Value::List(Rc::new(keys)));
+                    let c = self.pop(at)?;
+                    let v = library::keys(&c).map_err(|e| self.fault(at, e))?;
+                    self.stack.push(v);
                 }
                 Op::Values => {
-                    let Value::Map(m) = self.pop(at)? else {
-                        return Err(self.mismatch(at, "expected a Map operand"));
-                    };
-                    self.stack
-                        .push(Value::List(Rc::new(m.values().cloned().collect())));
+                    let c = self.pop(at)?;
+                    let v = library::values(&c).map_err(|e| self.fault(at, e))?;
+                    self.stack.push(v);
                 }
                 Op::MapSet(slot) => {
                     let v = self.pop(at)?;
                     let k = self.pop_key(at)?;
-                    let Value::Map(m) = &mut self.locals[slot as usize] else {
-                        return Err(self.mismatch(at, "expected a Map local"));
-                    };
-                    if m.len() >= limits.max_collection_len && !m.contains_key(&k) {
-                        return Err(self.too_large(at, limits));
-                    }
-                    Rc::make_mut(m).insert(k, v);
+                    library::map_set(&mut self.locals[slot as usize], k, v, bounds)
+                        .map_err(|e| self.fault(at, e))?;
                 }
                 Op::SetAdd(slot) => {
                     let k = self.pop_key(at)?;
-                    let Value::Set(m) = &mut self.locals[slot as usize] else {
-                        return Err(self.mismatch(at, "expected a Set local"));
-                    };
-                    if m.len() >= limits.max_collection_len && !m.contains(&k) {
-                        return Err(self.too_large(at, limits));
-                    }
-                    Rc::make_mut(m).insert(k);
+                    library::set_add(&mut self.locals[slot as usize], k, bounds)
+                        .map_err(|e| self.fault(at, e))?;
                 }
                 Op::Remove(slot) => {
                     let k = self.pop_key(at)?;
-                    match &mut self.locals[slot as usize] {
-                        Value::Map(m) => {
-                            Rc::make_mut(m).remove(&k);
-                        }
-                        Value::Set(m) => {
-                            Rc::make_mut(m).remove(&k);
-                        }
-                        _ => return Err(self.mismatch(at, "expected a Map or Set local")),
-                    }
+                    library::remove(&mut self.locals[slot as usize], &k)
+                        .map_err(|e| self.fault(at, e))?;
                 }
                 Op::ListPush(slot) => {
                     let v = self.pop(at)?;
-                    let Value::List(list) = &mut self.locals[slot as usize] else {
-                        return Err(self.mismatch(at, "expected a List local"));
-                    };
-                    if list.len() >= limits.max_collection_len {
-                        return Err(self.too_large(at, limits));
-                    }
-                    Rc::make_mut(list).push(v);
+                    library::list_push(&mut self.locals[slot as usize], v, bounds)
+                        .map_err(|e| self.fault(at, e))?;
                 }
                 Op::ListSet(slot) => {
                     let v = self.pop(at)?;
                     let i = self.pop_int(at)?;
-                    let Value::List(list) = &mut self.locals[slot as usize] else {
-                        return Err(self.mismatch(at, "expected a List local"));
-                    };
-                    let len = list.len();
-                    let Some(i) = usize::try_from(i).ok().filter(|&i| i < len) else {
-                        return Err(self.out_of_bounds(at, i, len));
-                    };
-                    Rc::make_mut(list)[i] = v;
+                    library::list_set(&mut self.locals[slot as usize], i, v)
+                        .map_err(|e| self.fault(at, e))?;
                 }
                 Op::Halt => return Ok(Exit::Halt),
             }
@@ -1492,33 +978,6 @@ impl Frame<'_> {
         )
     }
 
-    fn string_too_long(&self, at: usize, limits: Limits) -> RuntimeError {
-        self.fail(
-            at,
-            RuntimeErrorKind::StringTooLong,
-            format!(
-                "string exceeds the limit of {} bytes",
-                limits.max_string_len
-            ),
-        )
-    }
-
-    /// Push a string result, enforcing the string length limit.
-    fn push_string(&mut self, s: String, at: usize, limits: Limits) -> Result<(), RuntimeError> {
-        if s.len() > limits.max_string_len {
-            return Err(self.string_too_long(at, limits));
-        }
-        self.stack.push(Value::Str(Rc::from(s)));
-        Ok(())
-    }
-
-    fn pop_list_owned(&mut self, at: usize) -> Result<Vec<Value>, RuntimeError> {
-        match self.pop(at)? {
-            Value::List(rc) => Ok(Rc::try_unwrap(rc).unwrap_or_else(|rc| (*rc).clone())),
-            _ => Err(self.mismatch(at, "expected a List operand")),
-        }
-    }
-
     /// `CALL_EXTERN`: call a C function declared with `extern fn`.
     fn extern_call(
         &mut self,
@@ -1568,475 +1027,22 @@ impl Frame<'_> {
         Ok(())
     }
 
-    fn unwrap_failed(&self, at: usize, defs: &Defs, error: &Value) -> RuntimeError {
-        let mut text = Vec::new();
-        // writing to a `Vec` cannot fail
-        let mut bounded = BoundedText(&mut text, MAX_UNWRAP_MESSAGE);
-        let _ = write_value(&mut bounded, defs, error, false, 0);
-        let mut text = String::from_utf8_lossy(&text).into_owned();
-        if text.len() >= MAX_UNWRAP_MESSAGE {
-            text.push_str("...");
-        }
-        self.fail(
-            at,
-            RuntimeErrorKind::Unwrap,
-            format!("called `unwrap` on an `Err`: {text}"),
-        )
+    fn fault(&self, at: usize, (kind, message): Fault) -> RuntimeError {
+        self.fail(at, kind, message)
     }
 
-    /// Push `Ok(value)` or `Err(message)`; enum 0 is `Result`.
-    fn push_result(&mut self, result: Result<Value, String>) {
-        let (variant, value) = match result {
-            Ok(v) => (0, v),
-            Err(message) => (1, Value::Str(Rc::from(message))),
-        };
-        self.stack.push(Value::Enum(Rc::new(EnumVal {
-            def: 0,
-            variant,
-            fields: vec![value],
-        })));
-    }
-
-    /// The input/output functions (`IO` instruction).
-    fn io_call<W: Write>(
+    /// Run a built-in function on this frame's stack.
+    fn library(
         &mut self,
-        f: IoFn,
         at: usize,
-        limits: Limits,
-        out: &mut W,
+        bounds: &Bounds,
+        call: impl FnOnce(&mut Stack<'_>) -> Result<(), Fault>,
     ) -> Result<(), RuntimeError> {
-        use std::io::{BufRead, Write as _};
-        let file_function = match f {
-            IoFn::ReadLine => None,
-            IoFn::ReadFile => Some("read_file"),
-            IoFn::WriteFile => Some("write_file"),
-            IoFn::AppendFile => Some("append_file"),
-            IoFn::FileExists => Some("file_exists"),
+        let mut s = Stack {
+            stack: &mut self.stack,
+            bounds: *bounds,
         };
-        if let Some(name) = file_function.filter(|_| !limits.allow_fs) {
-            return Err(self.fail(
-                at,
-                RuntimeErrorKind::Io,
-                format!(
-                    "`{name}` refused: file access is disabled (`brique run` and `brique test` allow it with --allow-fs)"
-                ),
-            ));
-        }
-        match f {
-            IoFn::ReadLine => {
-                // Prompts printed with `print` must be visible before we block.
-                if let Err(e) = out.flush() {
-                    return Err(self.fail(at, RuntimeErrorKind::Io, format!("write failed: {e}")));
-                }
-                let mut line = String::new();
-                let result = match std::io::stdin().lock().read_line(&mut line) {
-                    Ok(0) => Err("end of input".to_string()),
-                    Ok(_) => {
-                        while line.ends_with('\n') || line.ends_with('\r') {
-                            line.pop();
-                        }
-                        if line.len() > limits.max_string_len {
-                            return Err(self.string_too_long(at, limits));
-                        }
-                        Ok(Value::Str(Rc::from(line)))
-                    }
-                    Err(e) => Err(format!("cannot read standard input: {e}")),
-                };
-                self.push_result(result);
-            }
-            IoFn::ReadFile => {
-                let path = self.pop_str(at)?;
-                let too_big =
-                    std::fs::metadata(&*path).is_ok_and(|m| m.len() > limits.max_string_len as u64);
-                if too_big {
-                    return Err(self.fail(
-                        at,
-                        RuntimeErrorKind::StringTooLong,
-                        format!("file `{path}` is larger than the string limit"),
-                    ));
-                }
-                let result = match std::fs::read_to_string(&*path) {
-                    Ok(text) if text.len() > limits.max_string_len => {
-                        return Err(self.string_too_long(at, limits));
-                    }
-                    Ok(text) => Ok(Value::Str(Rc::from(text))),
-                    Err(e) => Err(format!("cannot read `{path}`: {e}")),
-                };
-                self.push_result(result);
-            }
-            IoFn::WriteFile | IoFn::AppendFile => {
-                let text = self.pop_str(at)?;
-                let path = self.pop_str(at)?;
-                let res = if f == IoFn::WriteFile {
-                    std::fs::write(&*path, text.as_bytes())
-                } else {
-                    std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&*path)
-                        .and_then(|mut file| file.write_all(text.as_bytes()))
-                };
-                self.push_result(match res {
-                    Ok(()) => Ok(Value::Unit),
-                    Err(e) => Err(format!("cannot write `{path}`: {e}")),
-                });
-            }
-            IoFn::FileExists => {
-                let path = self.pop_str(at)?;
-                self.stack
-                    .push(Value::Bool(std::path::Path::new(&*path).exists()));
-            }
-        }
-        Ok(())
-    }
-
-    /// The math functions (`MATH` instruction).
-    fn math_call(&mut self, f: MathFn, at: usize) -> Result<(), RuntimeError> {
-        use std::cmp::Ordering;
-        match f {
-            MathFn::AbsInt => {
-                let n = self.pop_int(at)?;
-                let r = n.checked_abs().ok_or_else(|| {
-                    self.fail(
-                        at,
-                        RuntimeErrorKind::IntegerOverflow,
-                        "integer overflow in negation",
-                    )
-                })?;
-                self.stack.push(Value::Int(r));
-            }
-            MathFn::MinInt | MathFn::MaxInt => {
-                let b = self.pop_int(at)?;
-                let a = self.pop_int(at)?;
-                self.stack.push(Value::Int(if f == MathFn::MinInt {
-                    a.min(b)
-                } else {
-                    a.max(b)
-                }));
-            }
-            MathFn::MinFloat | MathFn::MaxFloat => {
-                let b = self.pop_float(at)?;
-                let a = self.pop_float(at)?;
-                let pick_a = match a.total_cmp(&b) {
-                    Ordering::Less => f == MathFn::MinFloat,
-                    Ordering::Greater => f == MathFn::MaxFloat,
-                    Ordering::Equal => true,
-                };
-                self.stack.push(Value::Float(if pick_a { a } else { b }));
-            }
-            MathFn::Pow => {
-                let b = self.pop_float(at)?;
-                let a = self.pop_float(at)?;
-                self.stack.push(Value::Float(a.powf(b)));
-            }
-            _ => {
-                let x = self.pop_float(at)?;
-                let r = match f {
-                    MathFn::AbsFloat => x.abs(),
-                    MathFn::Sqrt => x.sqrt(),
-                    MathFn::Floor => x.floor(),
-                    MathFn::Ceil => x.ceil(),
-                    MathFn::Round => x.round(),
-                    MathFn::Sin => x.sin(),
-                    MathFn::Cos => x.cos(),
-                    MathFn::Tan => x.tan(),
-                    MathFn::Ln => x.ln(),
-                    _ => x.exp(),
-                };
-                self.stack.push(Value::Float(r));
-            }
-        }
-        Ok(())
-    }
-
-    /// The list library functions (`LIST` instruction).
-    fn list_call(&mut self, f: ListFn, at: usize, limits: Limits) -> Result<(), RuntimeError> {
-        match f {
-            ListFn::Sort => {
-                let mut v = self.pop_list_owned(at)?;
-                if let Some(first) = v.first() {
-                    let d = std::mem::discriminant(first);
-                    let sortable = matches!(
-                        first,
-                        Value::Int(_) | Value::Float(_) | Value::Str(_) | Value::Bool(_)
-                    );
-                    if !sortable || v.iter().any(|x| std::mem::discriminant(x) != d) {
-                        return Err(self.mismatch(at, "expected a list of one sortable type"));
-                    }
-                }
-                v.sort_by(|a, b| match (a, b) {
-                    (Value::Int(x), Value::Int(y)) => x.cmp(y),
-                    (Value::Float(x), Value::Float(y)) => x.total_cmp(y),
-                    (Value::Str(x), Value::Str(y)) => x.cmp(y),
-                    (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
-                    _ => std::cmp::Ordering::Equal,
-                });
-                self.stack.push(Value::List(Rc::new(v)));
-            }
-            ListFn::Reverse => {
-                let mut v = self.pop_list_owned(at)?;
-                v.reverse();
-                self.stack.push(Value::List(Rc::new(v)));
-            }
-            ListFn::SumInt => {
-                let v = self.pop_list_owned(at)?;
-                let mut total: i64 = 0;
-                for x in &v {
-                    let Value::Int(n) = x else {
-                        return Err(self.mismatch(at, "expected a list of Ints"));
-                    };
-                    total = total.checked_add(*n).ok_or_else(|| {
-                        self.fail(
-                            at,
-                            RuntimeErrorKind::IntegerOverflow,
-                            "integer overflow in addition",
-                        )
-                    })?;
-                }
-                self.stack.push(Value::Int(total));
-            }
-            ListFn::SumFloat => {
-                let v = self.pop_list_owned(at)?;
-                let mut total = 0.0;
-                for x in &v {
-                    let Value::Float(n) = x else {
-                        return Err(self.mismatch(at, "expected a list of Floats"));
-                    };
-                    total += n;
-                }
-                self.stack.push(Value::Float(total));
-            }
-            ListFn::MinInt | ListFn::MaxInt | ListFn::MinFloat | ListFn::MaxFloat => {
-                let v = self.pop_list_owned(at)?;
-                let want_min = matches!(f, ListFn::MinInt | ListFn::MinFloat);
-                let name = if want_min { "min" } else { "max" };
-                if v.is_empty() {
-                    return Err(self.fail(
-                        at,
-                        RuntimeErrorKind::IndexOutOfBounds,
-                        format!("`{name}` of an empty list"),
-                    ));
-                }
-                let mut best = v[0].clone();
-                for x in &v[1..] {
-                    let ord = match (x, &best) {
-                        (Value::Int(a), Value::Int(b)) => a.cmp(b),
-                        (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
-                        _ => return Err(self.mismatch(at, "expected a list of numbers")),
-                    };
-                    let better = if want_min {
-                        ord == std::cmp::Ordering::Less
-                    } else {
-                        ord == std::cmp::Ordering::Greater
-                    };
-                    if better {
-                        best = x.clone();
-                    }
-                }
-                self.stack.push(best);
-            }
-            ListFn::Range => {
-                let b = self.pop_int(at)?;
-                let a = self.pop_int(at)?;
-                let n = b.checked_sub(a).unwrap_or(i64::MAX).max(0);
-                if usize::try_from(n).map_or(true, |n| n > limits.max_collection_len) {
-                    return Err(self.too_large(at, limits));
-                }
-                let v: Vec<Value> = (a..a + n).map(Value::Int).collect();
-                self.stack.push(Value::List(Rc::new(v)));
-            }
-            ListFn::Slice => {
-                let count = self.pop_int(at)?;
-                let start = self.pop_int(at)?;
-                let v = self.pop_list_owned(at)?;
-                let len = v.len() as i64;
-                let ok =
-                    start >= 0 && count >= 0 && start.checked_add(count).is_some_and(|e| e <= len);
-                if !ok {
-                    return Err(self.fail(
-                        at,
-                        RuntimeErrorKind::IndexOutOfBounds,
-                        format!(
-                            "slice of {count} elements at {start} is out of bounds for a list of {len} elements"
-                        ),
-                    ));
-                }
-                let out: Vec<Value> = v[start as usize..(start + count) as usize].to_vec();
-                self.stack.push(Value::List(Rc::new(out)));
-            }
-        }
-        Ok(())
-    }
-
-    /// The string library functions (`STR` instruction).
-    fn str_call(&mut self, f: StrFn, at: usize, limits: Limits) -> Result<(), RuntimeError> {
-        match f {
-            StrFn::Len => {
-                let s = self.pop_str(at)?;
-                self.stack.push(Value::Int(s.chars().count() as i64));
-            }
-            StrFn::Contains | StrFn::StartsWith | StrFn::EndsWith => {
-                let pat = self.pop_str(at)?;
-                let s = self.pop_str(at)?;
-                let r = match f {
-                    StrFn::Contains => s.contains(&*pat),
-                    StrFn::StartsWith => s.starts_with(&*pat),
-                    _ => s.ends_with(&*pat),
-                };
-                self.stack.push(Value::Bool(r));
-            }
-            StrFn::Find => {
-                let pat = self.pop_str(at)?;
-                let s = self.pop_str(at)?;
-                let r = s.find(&*pat).map_or(-1, |b| s[..b].chars().count() as i64);
-                self.stack.push(Value::Int(r));
-            }
-            StrFn::Substr => {
-                let count = self.pop_int(at)?;
-                let start = self.pop_int(at)?;
-                let s = self.pop_str(at)?;
-                let len = s.chars().count() as i64;
-                let end = start.checked_add(count);
-                let ok = start >= 0 && count >= 0 && end.is_some_and(|e| e <= len);
-                if !ok {
-                    return Err(self.fail(
-                        at,
-                        RuntimeErrorKind::IndexOutOfBounds,
-                        format!(
-                            "substring of {count} characters at {start} is out of bounds for a string of {len} characters"
-                        ),
-                    ));
-                }
-                let out: String = s
-                    .chars()
-                    .skip(start as usize)
-                    .take(count as usize)
-                    .collect();
-                self.stack.push(Value::Str(Rc::from(out)));
-            }
-            StrFn::ToUpper => {
-                let s = self.pop_str(at)?;
-                self.push_string(s.to_uppercase(), at, limits)?;
-            }
-            StrFn::ToLower => {
-                let s = self.pop_str(at)?;
-                self.push_string(s.to_lowercase(), at, limits)?;
-            }
-            StrFn::Trim => {
-                let s = self.pop_str(at)?;
-                self.stack.push(Value::Str(Rc::from(s.trim())));
-            }
-            StrFn::Replace => {
-                let to = self.pop_str(at)?;
-                let from = self.pop_str(at)?;
-                let s = self.pop_str(at)?;
-                if from.is_empty() {
-                    self.stack.push(Value::Str(s));
-                    return Ok(());
-                }
-                let mut out = String::new();
-                let mut rest: &str = &s;
-                while let Some(i) = rest.find(&*from) {
-                    out.push_str(&rest[..i]);
-                    out.push_str(&to);
-                    rest = &rest[i + from.len()..];
-                    if out.len() > limits.max_string_len {
-                        return Err(self.string_too_long(at, limits));
-                    }
-                }
-                out.push_str(rest);
-                self.push_string(out, at, limits)?;
-            }
-            StrFn::Split => {
-                let sep = self.pop_str(at)?;
-                let s = self.pop_str(at)?;
-                let parts: Vec<Value> = if sep.is_empty() {
-                    s.chars()
-                        .map(|c| Value::Str(Rc::from(c.to_string())))
-                        .collect()
-                } else {
-                    s.split(&*sep).map(|p| Value::Str(Rc::from(p))).collect()
-                };
-                if parts.len() > limits.max_collection_len {
-                    return Err(self.too_large(at, limits));
-                }
-                self.stack.push(Value::List(Rc::new(parts)));
-            }
-            StrFn::Join => {
-                let sep = self.pop_str(at)?;
-                let Value::List(items) = self.pop(at)? else {
-                    return Err(self.mismatch(at, "expected a List operand"));
-                };
-                let mut out = String::new();
-                for (i, v) in items.iter().enumerate() {
-                    let Value::Str(p) = v else {
-                        return Err(self.mismatch(at, "expected a list of Strings"));
-                    };
-                    if i > 0 {
-                        out.push_str(&sep);
-                    }
-                    out.push_str(p);
-                    if out.len() > limits.max_string_len {
-                        return Err(self.string_too_long(at, limits));
-                    }
-                }
-                self.stack.push(Value::Str(Rc::from(out)));
-            }
-            StrFn::IntToStr => {
-                let n = self.pop_int(at)?;
-                self.stack.push(Value::Str(Rc::from(n.to_string())));
-            }
-            StrFn::FloatToStr => {
-                let x = self.pop_float(at)?;
-                self.stack.push(Value::Str(Rc::from(format!("{x:?}"))));
-            }
-            StrFn::BoolToStr => {
-                let b = self.pop_bool(at)?;
-                self.stack
-                    .push(Value::Str(Rc::from(if b { "true" } else { "false" })));
-            }
-            StrFn::ParseInt => {
-                let s = self.pop_str(at)?;
-                let result = s.parse::<i64>().map(Value::Int).map_err(|_| {
-                    // quote only the start of a long input
-                    let shown: String = s.chars().take(40).collect();
-                    let dots = if shown.len() < s.len() { "..." } else { "" };
-                    format!("cannot parse \"{shown}{dots}\" as Int")
-                });
-                self.push_result(result);
-            }
-            StrFn::IsInt => {
-                let s = self.pop_str(at)?;
-                self.stack.push(Value::Bool(s.parse::<i64>().is_ok()));
-            }
-        }
-        Ok(())
-    }
-
-    fn too_large(&self, at: usize, limits: Limits) -> RuntimeError {
-        self.fail(
-            at,
-            RuntimeErrorKind::CollectionTooLarge,
-            format!(
-                "list exceeds the limit of {} elements",
-                limits.max_collection_len
-            ),
-        )
-    }
-
-    fn out_of_bounds(&self, at: usize, index: i64, len: usize) -> RuntimeError {
-        self.fail(
-            at,
-            RuntimeErrorKind::IndexOutOfBounds,
-            format!("index {index} is out of range for a list of length {len}"),
-        )
-    }
-
-    fn pop_list(&mut self, at: usize) -> Result<Rc<Vec<Value>>, RuntimeError> {
-        match self.pop(at)? {
-            Value::List(l) => Ok(l),
-            _ => Err(self.mismatch(at, "expected a List operand")),
-        }
+        call(&mut s).map_err(|e| self.fault(at, e))
     }
 
     fn mismatch(&self, at: usize, msg: &str) -> RuntimeError {
@@ -2053,14 +1059,6 @@ impl Frame<'_> {
     fn pop_key(&mut self, at: usize) -> Result<Key, RuntimeError> {
         let v = self.pop(at)?;
         Key::from_value(&v).ok_or_else(|| self.mismatch(at, "expected an Int, String or Bool key"))
-    }
-
-    fn show_key(&self, k: &Key) -> String {
-        match k {
-            Key::Bool(b) => b.to_string(),
-            Key::Int(n) => n.to_string(),
-            Key::Str(s) => format!("{:?}", &**s),
-        }
     }
 
     fn pop_int(&mut self, at: usize) -> Result<i64, RuntimeError> {
