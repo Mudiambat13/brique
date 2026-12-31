@@ -1,3 +1,7 @@
 # The same bytes on every system: tests compare files with program output.
 * text=auto eol=lf
 *.png binary
+
+# GitHub does not know BRIQUE: color it like Rust, and leave it out of the
+# language statistics.
+*.bq linguist-language=Rust linguist-detectable=false

@@ -13,7 +13,8 @@ native backend powered by Cranelift, and its own package manager, Stone.
 > may change the language. The main branch is ahead of 0.9.0: see the
 > [changelog](CHANGELOG.md).
 
-```bq
+```rust bq
+// Any type that has an area is a shape.
 trait Shape {
     fn area(self) -> Float;
 }
@@ -28,6 +29,7 @@ impl Shape for Circle {
     }
 }
 
+// Works on a list of any one kind of shape.
 fn total<T: Shape>(shapes: List<T>) -> Float {
     var sum = 0.0;
     for s in shapes {
@@ -36,7 +38,12 @@ fn total<T: Shape>(shapes: List<T>) -> Float {
     return sum;
 }
 
-print("Total: {total([Circle { radius: 1.0 }, Circle { radius: 2.0 }])}");
+let circles = [Circle { radius: 1.0 }, Circle { radius: 2.0 }];
+print("Total area: {total(circles)}");
+```
+
+```text
+Total area: 15.70795
 ```
 
 ## Table of contents
@@ -63,12 +70,12 @@ You need [Rust](https://rustup.rs) 1.97 or later.
 ```sh
 git clone https://github.com/Mudiambat13/brique
 cd brique
-cargo install --path crates/brique-cli
+
+cargo install --path crates/brique-cli   # installs brique and stone
 brique run examples/hello.bq
 ```
 
-This installs two commands: `brique`, which compiles and runs programs, and
-`stone`, which manages packages.
+`brique` compiles and runs programs; `stone` manages packages.
 
 ## Design philosophy
 
@@ -109,12 +116,18 @@ This installs two commands: `brique`, which compiles and runs programs, and
 
 `let` is immutable, `var` is mutable. Types are inferred when possible.
 
-```bq
-let language: String = "BRIQUE";
-var counter = 0;
+```rust bq
+let language: String = "BRIQUE";  // immutable, with its type
+var counter = 20;                 // mutable, type inferred
+
 counter += 1;
 counter *= 2;
+
 print("{language}: {counter}");
+```
+
+```text
+BRIQUE: 42
 ```
 
 The basic types are `Int` (64 bits, checked), `Float` (IEEE 754), `Bool`,
@@ -126,11 +139,12 @@ and `to_int`.
 `if`, `while`, `loop`, `for`, `break` and `continue`. Functions can be called
 before they are declared, and can be recursive.
 
-```bq
+```rust bq
 fn factorial(n: Int) -> Int {
     if n <= 1 {
         return 1;
     }
+
     return n * factorial(n - 1);
 }
 
@@ -139,26 +153,46 @@ for i in 1..6 {
 }
 ```
 
+```text
+1
+2
+6
+24
+120
+```
+
 ### Collections
 
 Lists, maps, sets and tuples are values: a copy never changes with the original.
 
-```bq
+```rust bq
+// List
 var numbers = [5, 2, 8, 1];
 push(numbers, 10);
 print(sort(numbers));
-print(len(numbers));
 
-var ages: Map<String, Int> = {"Ada": 36};
+// Map
+var ages = {"Ada": 36};
 ages["Alan"] = 41;
 print(ages);
+
+// Set and tuple
+print({3, 1, 3});
+print(("BRIQUE", 2027));
+```
+
+```text
+[1, 2, 5, 8, 10]
+{"Ada": 36, "Alan": 41}
+{1, 3}
+("BRIQUE", 2027)
 ```
 
 ### Enums and pattern matching
 
 `match` must cover every case.
 
-```bq
+```rust bq
 enum Status {
     Success(Int),
     Failure
@@ -172,13 +206,19 @@ fn describe(status: Status) -> String {
 }
 
 print(describe(Status::Success(3)));
+print(describe(Status::Failure));
+```
+
+```text
+Completed in 3 steps
+Failed
 ```
 
 ### Generics
 
 Type arguments are inferred, and each set of types is compiled on its own.
 
-```bq
+```rust bq
 struct Pair<A, B> {
     first: A,
     second: B
@@ -190,14 +230,19 @@ impl<A, B> Pair<A, B> {
     }
 }
 
-print(Pair { first: 1, second: "one" }.swap());
+let pair = Pair { first: 1, second: "one" };
+print(pair.swap());
+```
+
+```text
+Pair { first: "one", second: 1 }
 ```
 
 ### Errors as values
 
 `Result` and `Option` replace exceptions and null. `?` returns early on failure.
 
-```bq
+```rust bq
 fn sum(a: String, b: String) -> Result<Int, String> {
     return Ok(parse_int(a)? + parse_int(b)?);
 }
@@ -206,23 +251,41 @@ print(sum("40", "2"));
 print(sum("40", "two"));
 ```
 
+```text
+Ok(42)
+Err("cannot parse \"two\" as Int")
+```
+
 ### Asynchronous tasks
 
 `async fn`, `await` and `yield_now()`: cooperative, on one thread.
 
-```bq
+```rust bq
 async fn double(n: Int) -> Int {
     return n * 2;
 }
 
 let task = double(21);
+print("started");
 print(await task);
+```
+
+```text
+started
+42
 ```
 
 ### Calling C
 
-`extern "lib" fn` declares a C function on `Int`, `Int32`, `Float` or `Unit`. It
-only runs with `--allow-ffi`, and has been tested on Linux only.
+`extern fn` declares a C function on `Int`, `Int32`, `Float` or `Unit`.
+
+```rust
+extern fn cbrt(x: Float) -> Float;
+
+print(cbrt(27.0));
+```
+
+It only runs with `--allow-ffi`, and has been tested on Linux only.
 
 The [language reference](docs/specification/language.md) describes everything.
 
@@ -234,7 +297,7 @@ cd my-app
 brique run
 ```
 
-```
+```text
 my-app/
 ├── brique.toml
 └── src/
@@ -248,8 +311,11 @@ used from other files.
 git repository:
 
 ```sh
+# from a directory
 stone add geometry --path ../geometry
-stone add colors --git https://example.org/colors.git --tag v1.0.0 --version "^1.0"
+
+# from a git repository
+stone add colors --git https://example.org/colors.git --tag v1.0.0
 ```
 
 `brique.lock` pins exact commits and checksums, which are verified at every
