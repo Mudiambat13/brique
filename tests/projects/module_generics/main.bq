@@ -1,0 +1,16 @@
+// A generic function of a module works on a type of the caller.
+import shapes;
+
+struct Dot {
+    n: Int
+}
+
+impl shapes::Shape for Dot {
+    fn area(self) -> Int {
+        return self.n;
+    }
+}
+
+print(shapes::total([Dot { n: 1 }, Dot { n: 2 }]));
+print(shapes::total([shapes::Square { side: 3 }]));
+print(shapes::twice(Dot { n: 7 }));

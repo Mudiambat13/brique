@@ -1,0 +1,2 @@
+// error: expected identifier as a type parameter name
+fn f<>(x: Int) {}

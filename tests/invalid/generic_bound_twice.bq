@@ -1,0 +1,6 @@
+// error: is listed twice
+trait S {
+    fn a(self);
+}
+
+fn f<T: S + S>(x: T) {}

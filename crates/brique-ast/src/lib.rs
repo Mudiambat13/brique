@@ -191,6 +191,14 @@ pub struct ExternDecl {
     pub ret: Option<Ident>,
 }
 
+/// One `T` or `T: Trait + Other` between `<` and `>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeParam {
+    pub name: Ident,
+    /// Traits the type given for `T` must implement.
+    pub bounds: Vec<Ident>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
     pub public: bool,
@@ -202,6 +210,8 @@ pub struct FnDecl {
     /// then `Type.name`, and a first parameter `self` has that type.
     pub owner: Option<Ident>,
     pub name: Ident,
+    /// `<T, U: Trait>`; empty for an ordinary function.
+    pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     /// `None` means the function returns `Unit`.
     pub ret: Option<TypeRef>,

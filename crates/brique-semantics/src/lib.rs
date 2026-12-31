@@ -14,6 +14,7 @@
 //! * Errors are collected; an expression that failed to type-check is
 //!   "poisoned" and silently propagates so one mistake yields one diagnostic.
 
+mod generics;
 pub mod hir;
 
 use std::collections::{HashMap, HashSet};
@@ -69,10 +70,19 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         trait_list: Vec::new(),
         synthetic: Vec::new(),
         synthetic_names: HashMap::new(),
+        generics: generics::Generics::default(),
+        type_params: HashMap::new(),
+        bounds: HashMap::new(),
+        decl_names: Vec::new(),
+        decl_sizes: Vec::new(),
     };
     c.collect_imports(program);
     let linked = c.collect_types(program);
     let funcs = c.all_functions(program, &linked);
+    c.decl_names = funcs.iter().map(|f| f.name.name.clone()).collect();
+    c.decl_sizes = funcs.iter().map(|f| f.span.end - f.span.start).collect();
+    // Table index 0 is the top-level code, then every ordinary function.
+    c.generics.first_synthetic = concrete(&funcs) + 1;
     c.collect_signatures(&funcs, MAX_PARAMS);
     c.link_traits(program, &linked, &funcs, MAX_PARAMS);
     c.collect_consts(&program.consts);
@@ -84,11 +94,12 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
     c.main_vars = c.scopes[0].clone();
 
     let mut functions = Vec::new();
-    for (i, f) in funcs.iter().enumerate() {
+    for (i, f) in funcs.iter().enumerate().take(concrete(&funcs) as usize) {
         if let Some(func) = c.function(f, i) {
             functions.push(func);
         }
     }
+    c.check_generics(&funcs);
     // Their table indices follow those of the functions above, in order.
     functions.append(&mut c.synthetic);
 
@@ -159,6 +170,9 @@ struct Sig {
     /// `false` when a written type was invalid; calls are then accepted
     /// silently because the error was already reported.
     ok: bool,
+    /// For a generic function, its number; `params` and `ret` then hold type
+    /// parameters and `index` means nothing.
+    generic: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -235,6 +249,15 @@ struct Checker {
     synthetic: Vec<hir::Function>,
     /// Their names, by table index.
     synthetic_names: HashMap<u32, String>,
+    generics: generics::Generics,
+    /// What each type parameter in scope stands for.
+    type_params: HashMap<String, Type>,
+    /// Traits of each opaque type parameter; only filled while a generic body
+    /// is checked on its own.
+    bounds: HashMap<String, Vec<String>>,
+    /// Name and source length of each function declaration.
+    decl_names: Vec<String>,
+    decl_sizes: Vec<usize>,
     /// Bytes of constant strings copied into their uses so far.
     const_text: usize,
 }
@@ -376,6 +399,11 @@ fn fold_const(e: &hir::Expr) -> Result<hir::ExprKind, Diagnostic> {
         }
         _ => return Err(fail("this expression cannot be computed by the compiler")),
     })
+}
+
+/// How many of the declarations are not generic; they come first.
+fn concrete(funcs: &[ast::FnDecl]) -> u32 {
+    funcs.iter().filter(|f| f.type_params.is_empty()).count() as u32
 }
 
 /// A function key as written in a program: `Type.method` is `Type::method`.
@@ -897,6 +925,8 @@ impl Checker {
                 }
             }
         }
+        // Generic functions last: they take no place in the function table.
+        funcs.sort_by_key(|f| !f.type_params.is_empty());
         funcs
     }
 
@@ -1014,7 +1044,7 @@ impl Checker {
             .collect();
         let mut slots = 0;
         let mut too_large = false;
-        let mut next = funcs.len() as u32 + 1;
+        let mut next = self.generics.first_synthetic;
         for l in linked {
             let imp = &program.impls[l.imp];
             self.cur_mod = imp.module.clone();
@@ -1050,6 +1080,13 @@ impl Checker {
                 declared.insert(name);
                 if public {
                     self.public.insert(f.name.name.clone());
+                }
+                if let Some(p) = f.type_params.first() {
+                    self.error(Diagnostic::error(
+                        "a method of a trait cannot be generic",
+                        p.name.span,
+                    ));
+                    continue;
                 }
                 let sig = declarations
                     .get(&f.name.span.start)
@@ -1246,6 +1283,7 @@ impl Checker {
                 ret: want.ret.clone(),
                 is_async: false,
                 ok: want.ok,
+                generic: None,
             },
         );
         self.methods.insert(key.clone());
@@ -1466,6 +1504,12 @@ impl Checker {
                 continue;
             }
             let mut ok = true;
+            let mut generic = None;
+            if !f.type_params.is_empty() {
+                let (number, valid) = self.declare_generic(i, f);
+                generic = Some(number);
+                ok = valid;
+            }
             if f.params.len() > max_params {
                 self.error(Diagnostic::error(
                     format!("too many parameters (limit is {max_params})"),
@@ -1498,12 +1542,21 @@ impl Checker {
                     Type::Unit
                 }),
             };
+            if generic.is_some() {
+                ok = ok && self.check_params_used(f, &params, &ret);
+                self.type_params.clear();
+            }
             let sig = Sig {
-                index: i as u32 + 1,
+                index: if generic.is_some() {
+                    u32::MAX
+                } else {
+                    i as u32 + 1
+                },
                 params,
                 ret,
                 is_async: f.is_async,
                 ok,
+                generic,
             };
             if f.owner.is_some() && f.params.first().is_some_and(|p| p.name.name == "self") {
                 self.methods.insert(name.clone());
@@ -1679,6 +1732,7 @@ impl Checker {
         base: &ast::Expr,
         method: &ast::Ident,
         args: &[ast::Expr],
+        expected: Option<&Type>,
         span: Span,
     ) -> Option<hir::Expr> {
         let receiver = self.expr(base);
@@ -1707,6 +1761,7 @@ impl Checker {
                     }
                 }
             }
+            Some(Type::Param(p)) => self.bound_method(p, method),
             Some(ty) => {
                 let mut problem = Diagnostic::error(
                     format!("a value of type `{ty}` has no methods"),
@@ -1741,6 +1796,10 @@ impl Checker {
             return None;
         };
         self.check_visible(&fkey, method.span);
+        if sig.generic.is_some() {
+            let name = display_fn(&fkey);
+            return self.generic_call(&name, &sig, receiver, args, expected, span);
+        }
         let checked = self.arguments(&sig, 1, args);
         self.user_call(&display_fn(&fkey), sig, receiver, checked, span)
     }
@@ -1752,6 +1811,7 @@ impl Checker {
         path: &ast::VariantPath,
         args: &[ast::Expr],
         parens: bool,
+        expected: Option<&Type>,
         span: Span,
     ) -> Option<Option<hir::Expr>> {
         let (tname, fname) = (&path.enum_name, &path.variant);
@@ -1779,6 +1839,10 @@ impl Checker {
             return Some(None);
         };
         self.check_visible(&fkey, fname.span);
+        if sig.generic.is_some() && parens {
+            let name = display_fn(&fkey);
+            return Some(self.generic_call(&name, &sig, None, args, expected, span));
+        }
         let checked = self.arguments(&sig, 0, args);
         if !parens {
             self.error(Diagnostic::error(
@@ -1891,6 +1955,11 @@ impl Checker {
     /// or its body has errors.
     fn function(&mut self, f: &ast::FnDecl, decl_index: usize) -> Option<hir::Function> {
         let sig = self.decl_sigs[decl_index].clone()?;
+        self.function_body(f, sig)
+    }
+
+    /// Check the body of `f` under the signature `sig`.
+    fn function_body(&mut self, f: &ast::FnDecl, sig: Sig) -> Option<hir::Function> {
         let errors_before = self.diags.len();
         if let Some(x) = &f.ext {
             return self.extern_function(f, x, &sig, errors_before);
@@ -3507,6 +3576,16 @@ impl Checker {
             }
             return Some(Type::Tuple(members));
         }
+        if let Some(ty) = self.type_params.get(&t.name).cloned() {
+            if !t.args.is_empty() {
+                self.error(Diagnostic::error(
+                    format!("type `{}` takes no type arguments", t.name),
+                    t.span,
+                ));
+                return None;
+            }
+            return Some(ty);
+        }
         if t.name == "Task" {
             if t.args.len() != 1 {
                 self.error(
@@ -5064,6 +5143,19 @@ impl Checker {
     #[inline(never)]
     fn expr_as_trait(&mut self, e: &ast::Expr, key: &str) -> Option<hir::Expr> {
         let value = self.expr_value(e, Some(&Type::Trait(key.to_string())))?;
+        if let Type::Param(p) = &value.ty {
+            if self
+                .bounds
+                .get(p)
+                .is_some_and(|b| b.iter().any(|t| t == key))
+            {
+                // Only met while a generic body is checked: never compiled.
+                return Some(hir::Expr {
+                    ty: Type::Trait(key.to_string()),
+                    ..value
+                });
+            }
+        }
         let (Type::Struct(of) | Type::Enum(of)) = &value.ty else {
             return Some(value); // the caller reports a mismatch
         };
@@ -5220,7 +5312,7 @@ impl Checker {
             }
             AE::Try(inner) => return self.try_expr(inner, span),
             AE::MethodCall { base, method, args } => {
-                return self.method_call(base, method, args, span)
+                return self.method_call(base, method, args, expected, span)
             }
             AE::Variant { path, args, parens } => {
                 return self.variant_value(path, args, *parens, expected, span)
@@ -5584,7 +5676,7 @@ impl Checker {
             }
             _ => {}
         }
-        if let Some(call) = self.associated_call(path, args, parens, span) {
+        if let Some(call) = self.associated_call(path, args, parens, expected, span) {
             return call;
         }
         let ekey = self.resolve_item(&ename.name, ename.span);
@@ -6118,6 +6210,9 @@ impl Checker {
         // Parameter types give `[]` arguments something to infer from.
         let fkey = self.resolve_item(&callee.name, callee.span);
         let sig = self.fns.get(&fkey).cloned();
+        if let Some(s) = sig.as_ref().filter(|s| s.generic.is_some()) {
+            return self.generic_call(&callee.name, s, None, args, expected_ty, span);
+        }
         if sig.is_none() && matches!(callee.name.as_str(), "Ok" | "Err") {
             return self.result_new(&callee.name, args, expected_ty, span);
         }
@@ -6938,6 +7033,20 @@ mod tests {
         ));
         assert_eq!(e.len(), 1, "{e:?}");
         assert!(e[0].contains("limit is 10000"), "{e:?}");
+    }
+
+    #[test]
+    fn generics_are_bounded() {
+        // 40 types two by two: 1600 copies asked for.
+        let types: String = (0..40)
+            .map(|i| format!("struct S{i} {{ x: Int }} let v{i} = S{i} {{ x: 1 }}; "))
+            .collect();
+        let calls: String = (0..1600)
+            .map(|n| format!("f(v{}, v{}); ", n / 40, n % 40))
+            .collect();
+        let e = errors(&format!("fn f<A, B>(a: A, b: B) {{}} {types}{calls}"));
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].contains("too many different types"), "{e:?}");
     }
 
     #[test]

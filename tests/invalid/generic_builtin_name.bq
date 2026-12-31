@@ -1,0 +1,2 @@
+// error: `Int` is already a type
+fn f<Int>(x: Int) {}

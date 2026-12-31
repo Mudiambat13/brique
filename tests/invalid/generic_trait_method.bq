@@ -1,0 +1,4 @@
+// error: a method of a trait cannot be generic
+trait S {
+    fn a<T>(self, x: T);
+}

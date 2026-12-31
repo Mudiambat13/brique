@@ -1,0 +1,4 @@
+// error: cannot read field `a` of a value of type `T`
+fn f<T>(x: T) -> Int {
+    return x.a;
+}

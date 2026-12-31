@@ -37,6 +37,7 @@ warnings. Only what is listed below exists; the rest of the
 * `Option<T>` with `Some`, `None`, `match` and `?`; there is no null
 * Structs and enums with methods (`impl`), traits with default methods, usable
   as types (`List<Shape>`), and constants computed by the compiler (`const`)
+* Generic functions with trait bounds (`fn f<T: Shape>(..)`), types inferred
 * Cooperative tasks: `async fn`, `await`, `yield_now()` (one thread, no
   parallelism, no timers or channels)
 * Calls into C: `extern "lib" fn` with `Int`, `Int32`, `Float` and `Unit` only,
@@ -49,8 +50,8 @@ warnings. Only what is listed below exists; the rest of the
   before they run
 * VM resource limits (instruction count, string size)
 
-Not yet implemented: generics (beyond the built-in containers), parallelism,
-the other numeric types, the package manager.
+Not yet implemented: generic structs and enums (beyond the built-in
+containers), parallelism, the other numeric types, the package manager.
 
 ## Projects
 

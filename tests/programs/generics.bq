@@ -1,0 +1,118 @@
+// Generic functions: one typed copy for each set of types.
+trait Shape {
+    fn area(self) -> Float;
+    fn describe(self) -> String {
+        return "shape of area {self.area()}";
+    }
+}
+struct Circle { r: Float }
+struct Square { side: Float }
+impl Shape for Circle {
+    fn area(self) -> Float { return 3.0 * self.r * self.r; }
+}
+impl Shape for Square {
+    fn area(self) -> Float { return self.side * self.side; }
+}
+
+fn largest<T: Shape>(items: List<T>) -> Option<T> {
+    var best: Option<T> = None;
+    for item in items {
+        match best {
+            Some(b) => {
+                if item.area() > b.area() {
+                    best = Some(item);
+                }
+            }
+            None => { best = Some(item); }
+        }
+    }
+    return best;
+}
+
+fn first<T>(items: List<T>) -> Option<T> {
+    for x in items { return Some(x); }
+    return None;
+}
+fn pair<A, B>(a: A, b: B) -> (A, B) { return (a, b); }
+fn swap<A, B>(p: (A, B)) -> (B, A) { return (p.1, p.0); }
+fn same<T>(a: T, b: T) -> Bool { return a == b; }
+fn repeat<T>(x: T, n: Int) -> List<T> {
+    var out: List<T> = [];
+    for i in 0..n { push(out, x); }
+    return out;
+}
+fn count<T>(x: T, n: Int) -> Int {
+    if n == 0 { return 0; }
+    return 1 + count(x, n - 1);
+}
+fn empty<T>() -> List<T> { return []; }
+fn show<T: Shape>(x: T) {
+    let s: Shape = x;
+    print(s.describe());
+    print(x.describe());
+    print(dyn_area(x));
+}
+fn dyn_area(s: Shape) -> Float { return s.area(); }
+fn twice<T>(x: T) -> List<T> { return repeat(x, 2); }
+
+print(largest([Circle { r: 1.0 }, Circle { r: 2.0 }]));
+print(largest([Square { side: 3.0 }]));
+let shapes: List<Shape> = [Circle { r: 1.0 }, Square { side: 2.0 }];
+print(largest(shapes));
+print(first([1, 2, 3]));
+print(first(["a"]));
+let nothing: List<Bool> = [];
+print(first(nothing));
+print(pair(1, "one"));
+print(swap(pair(true, 2.5)));
+print(same(1, 1));
+print(same("a", "b"));
+print(repeat("x", 3));
+print(count(true, 5));
+let e: List<Int> = empty();
+print(e);
+show(Circle { r: 1.0 });
+show(Square { side: 2.0 });
+print(twice(7));
+print(twice(twice("y")));
+
+// Generic methods, async, several bounds and recursion through two functions.
+trait Named {
+    fn name(self) -> String;
+}
+impl Named for Circle {
+    fn name(self) -> String {
+        return "circle";
+    }
+}
+fn label<T: Shape + Named>(x: T) -> String {
+    return "{x.name()}: {x.area()}";
+}
+struct Counter { n: Int }
+impl Counter {
+    fn tag<T>(self, x: T) -> (Int, T) {
+        return (self.n, x);
+    }
+}
+fn even<T>(x: T, n: Int) -> Bool {
+    if n == 0 { return true; }
+    return odd(x, n - 1);
+}
+fn odd<T>(x: T, n: Int) -> Bool {
+    if n == 0 { return false; }
+    return even(x, n - 1);
+}
+async fn later<T>(x: T) -> T {
+    return x;
+}
+async fn gather() -> List<String> {
+    let a = later("a");
+    let b = later("b");
+    return [await a, await b];
+}
+
+print(label(Circle { r: 1.0 }));
+print(Counter { n: 4 }.tag("four"));
+print(Counter::tag(Counter { n: 5 }, [5]));
+print(even("x", 10));
+print(await gather());

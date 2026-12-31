@@ -22,6 +22,9 @@ pub enum Type {
     Struct(String),
     /// A user-declared enum, identified by its (unique) name.
     Enum(String),
+    /// A type parameter of a generic declaration, seen while its body is
+    /// checked on its own. No backend ever receives one.
+    Param(String),
     /// `Map<K, V>`: ordered by key; `K` is `Int`, `String` or `Bool`.
     Map(Box<Type>, Box<Type>),
     /// `Set<T>`: ordered; `T` is `Int`, `String` or `Bool`.
@@ -94,7 +97,9 @@ impl fmt::Display for Type {
             Type::String => f.write_str("String"),
             Type::Unit => f.write_str("Unit"),
             Type::List(t) => write!(f, "List<{t}>"),
-            Type::Struct(name) | Type::Enum(name) | Type::Trait(name) => f.write_str(name),
+            Type::Struct(name) | Type::Enum(name) | Type::Trait(name) | Type::Param(name) => {
+                f.write_str(name)
+            }
             Type::Map(k, v) => write!(f, "Map<{k}, {v}>"),
             Type::Set(t) => write!(f, "Set<{t}>"),
             Type::Task(t) => write!(f, "Task<{t}>"),

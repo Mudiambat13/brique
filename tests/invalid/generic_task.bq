@@ -1,0 +1,8 @@
+// error: cannot hold task handles
+fn f<T>(x: T) {}
+
+async fn g() -> Int {
+    return 1;
+}
+
+f(g());

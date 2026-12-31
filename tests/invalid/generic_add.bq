@@ -1,0 +1,4 @@
+// error: cannot be applied to `T` and `Int`
+fn f<T>(x: T) -> Int {
+    return x + 1;
+}

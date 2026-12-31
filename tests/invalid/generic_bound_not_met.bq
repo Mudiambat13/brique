@@ -1,0 +1,8 @@
+// error: `Int` does not implement `S`
+trait S {
+    fn a(self);
+}
+
+fn f<T: S>(x: T) {}
+
+f(1);

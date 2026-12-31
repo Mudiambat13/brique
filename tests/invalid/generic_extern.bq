@@ -1,0 +1,2 @@
+// error: an `extern` function cannot be generic
+extern fn f<T>(x: Int) -> Int;

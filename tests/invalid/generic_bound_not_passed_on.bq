@@ -1,0 +1,10 @@
+// error: `T` does not implement `S`
+trait S {
+    fn a(self);
+}
+
+fn g<T: S>(x: T) {}
+
+fn f<T>(x: T) {
+    g(x);
+}

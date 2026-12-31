@@ -1,0 +1,26 @@
+Some(Circle { r: 2.0 })
+Some(Square { side: 3.0 })
+Some(Square { side: 2.0 })
+Some(1)
+Some("a")
+None
+(1, "one")
+(2.5, true)
+true
+false
+["x", "x", "x"]
+5
+[]
+shape of area 3.0
+shape of area 3.0
+3.0
+shape of area 4.0
+shape of area 4.0
+4.0
+[7, 7]
+[["y", "y"], ["y", "y"]]
+circle: 3.0
+(4, "four")
+(5, [5])
+true
+["a", "b"]

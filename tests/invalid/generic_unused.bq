@@ -1,0 +1,2 @@
+// error: appears in no parameter or return type
+fn f<T>() {}

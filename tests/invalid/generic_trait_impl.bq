@@ -1,0 +1,12 @@
+// error: a method of a trait cannot be generic
+trait S {
+    fn a(self);
+}
+
+struct P {
+    n: Int
+}
+
+impl S for P {
+    fn a<T>(self, x: T) {}
+}

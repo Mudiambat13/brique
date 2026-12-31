@@ -1,0 +1,6 @@
+// error: cannot tell which type `T` is
+fn f<T>() -> List<T> {
+    return [];
+}
+
+print(f());

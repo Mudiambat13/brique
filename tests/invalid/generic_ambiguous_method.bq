@@ -1,0 +1,12 @@
+// error: more than one bound of `T`
+trait S {
+    fn a(self);
+}
+
+trait U {
+    fn a(self);
+}
+
+fn f<T: S + U>(x: T) {
+    x.a();
+}

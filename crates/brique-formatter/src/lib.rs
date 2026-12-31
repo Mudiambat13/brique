@@ -380,10 +380,12 @@ pub fn format(source: &str) -> Result<String, FormatError> {
         let mut generic_close = false;
         if let (TokenKind::Lt, Some(p)) = (kind, &prev) {
             if let TokenKind::Ident(n) = &p.kind {
+                // a built-in container, or the type parameters of `fn name<..>`
                 if matches!(
                     n.as_str(),
                     "List" | "Map" | "Set" | "Task" | "Result" | "Option"
-                ) {
+                ) || (idx >= 2 && tokens[idx - 2].kind == TokenKind::Fn)
+                {
                     generic_open = true;
                     generic_depth += 1;
                 }
@@ -454,7 +456,6 @@ pub fn format(source: &str) -> Result<String, FormatError> {
             dot_after_int,
         });
         prev_end = tok.span.end;
-        let _ = idx;
     }
     out.trim_trailing();
     let mut text = out.text.trim_end_matches('\n').to_string();
@@ -534,6 +535,14 @@ mod tests {
         assert_eq!(
             f("let a=1<2;let b = 3 > 2;\n"),
             "let a = 1 < 2; let b = 3 > 2;\n"
+        );
+    }
+
+    #[test]
+    fn type_parameters_stay_tight() {
+        assert_eq!(
+            f("fn big < T : Shape+Named , U > (x:T,y:List<U>)->Option<T>{return Some(x);}\n"),
+            "fn big<T: Shape + Named, U>(x: T, y: List<U>) -> Option<T> { return Some(x); }\n"
         );
     }
 

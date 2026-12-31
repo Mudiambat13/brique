@@ -1,0 +1,6 @@
+// error: `P` is already a type
+struct P {
+    n: Int
+}
+
+fn f<P>(x: P) {}

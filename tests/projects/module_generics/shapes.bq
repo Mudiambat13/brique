@@ -1,0 +1,26 @@
+pub trait Shape {
+    fn area(self) -> Int;
+}
+
+pub struct Square {
+    side: Int
+}
+
+impl Shape for Square {
+    fn area(self) -> Int {
+        return self.side * self.side;
+    }
+}
+
+/// The sum of the areas.
+pub fn total<T: Shape>(items: List<T>) -> Int {
+    var sum = 0;
+    for item in items {
+        sum = sum + item.area();
+    }
+    return sum;
+}
+
+pub fn twice<T>(x: T) -> (T, T) {
+    return (x, x);
+}

@@ -1,0 +1,6 @@
+// error: the type given to `T` is too large
+fn f<T>(x: T, n: Int) {
+    f([x], n - 1);
+}
+
+f(1, 3);

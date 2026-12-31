@@ -10,6 +10,10 @@ The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
+- Generic functions: `fn largest<T: Shape>(items: List<T>) -> Option<T>`.
+  Type arguments are inferred, the body is checked once where it is written,
+  and each set of types gets its own typed copy (at most 1000 per program).
+  Generic structs and enums do not exist yet.
 - Traits: `trait Shape { fn area(self) -> Int; .. }` with default methods, and
   `impl Shape for Type`. A trait name is a type: a value of an implementing type
   is accepted where it is expected, and its methods are chosen at run time.

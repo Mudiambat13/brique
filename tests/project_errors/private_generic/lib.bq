@@ -1,0 +1,3 @@
+fn keep<T>(x: T) -> T {
+    return x;
+}

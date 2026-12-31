@@ -489,6 +489,39 @@ print(total([Square { side: 1 }, Square { side: 2 }]));   // 5
   call through a trait tests the implementing types one after another.
 * `--native` does not support traits.
 
+### Generic functions
+
+A function may take types as parameters, written between `<` and `>` after its
+name. A bound, `T: Shape`, asks for a trait; several are joined with `+`.
+
+```
+fn largest<T: Shape>(items: List<T>) -> Option<T> { .. }
+fn pair<A, B>(a: A, b: B) -> (A, B) { return (a, b); }
+
+largest([Circle { r: 1.0 }])      // T is Circle
+pair(1, "one")                    // A is Int, B is String
+```
+
+* **Type arguments are never written.** They are learnt from the arguments,
+  from left to right, then from the type the context expects
+  (`let x: List<Int> = empty();`). If neither says, the call is an error.
+  Every type parameter must appear in a parameter or in the return type.
+* **The body is checked once, on its own.** A value of type `T` can be stored,
+  passed, returned, compared with `==` and `!=`, printed and interpolated.
+  Nothing else is known about it, except the methods of its bounds (called
+  `x.area()`), and that it is accepted where one of those traits is expected.
+* **Each set of types gets its own copy**, fully typed, so a method call on
+  `T` is direct and no type parameter exists at run time.
+* A trait name can be the type given to `T`: `largest(shapes)` with a
+  `List<Shape>` chooses each method at run time.
+* `T` cannot be `Unit`, nor a type that holds task handles; `List<Task<T>>`
+  is fine as a parameter, since `T` is then the result.
+* Methods of `impl Type` may be generic. Methods of a trait, and `extern`
+  functions, may not. Generic structs and enums do not exist yet.
+* Limits: 1000 copies and 4 MiB of copied source per program, and 64 types
+  inside one type argument. A function that calls itself with an ever bigger
+  type is rejected by the last one.
+
 ### Enums and `match`
 
 ```

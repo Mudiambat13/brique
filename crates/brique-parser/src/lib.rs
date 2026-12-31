@@ -922,6 +922,15 @@ impl Parser {
     fn fn_decl_inner(&mut self, public: bool, wanted: Body) -> PResult<(FnDecl, bool)> {
         let start = self.advance().span.start; // `fn`
         let name = self.ident("as the function name")?;
+        let type_params = self.type_params()?;
+        if let (Some(p), false) = (type_params.first(), wanted == Body::Required) {
+            let what = if wanted == Body::Extern {
+                "an `extern` function cannot be generic"
+            } else {
+                "a method of a trait cannot be generic"
+            };
+            self.diags.push(Diagnostic::error(what, p.name.span));
+        }
         self.expect(TokenKind::LParen, " after the function name")?;
         let mut params = Vec::new();
         if !self.at(&TokenKind::RParen) {
@@ -992,12 +1001,48 @@ impl Parser {
             is_async: false,
             owner: None,
             name,
+            type_params,
             params,
             ret,
             span: Span::new(start, self.prev_end()),
             body,
         };
         Ok((decl, has_body))
+    }
+
+    /// `<T, U: Trait + Other>` after a name, if there is one.
+    fn type_params(&mut self) -> PResult<Vec<TypeParam>> {
+        let mut params = Vec::new();
+        if !self.at(&TokenKind::Lt) {
+            return Ok(params);
+        }
+        self.advance();
+        loop {
+            let name = self.ident("as a type parameter name")?;
+            let mut bounds = Vec::new();
+            if self.at(&TokenKind::Colon) {
+                self.advance();
+                loop {
+                    let bound = self.ident("as a trait name")?;
+                    let (name, span) = self.qualified_name(bound.name, bound.span);
+                    bounds.push(Ident { name, span });
+                    if !self.at(&TokenKind::Plus) {
+                        break;
+                    }
+                    self.advance();
+                }
+            }
+            params.push(TypeParam { name, bounds });
+            if !self.at(&TokenKind::Comma) {
+                break;
+            }
+            self.advance();
+            if self.at(&TokenKind::Gt) {
+                break; // trailing comma
+            }
+        }
+        self.expect(TokenKind::Gt, " to close the type parameters")?;
+        Ok(params)
     }
 
     /// The type of the `self` parameter: the one of the `impl` block.

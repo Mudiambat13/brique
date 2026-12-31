@@ -1,0 +1,2 @@
+// error: is declared more than once
+fn f<T, T>(x: T) {}

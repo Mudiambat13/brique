@@ -10,7 +10,7 @@ trait_method   = "fn" , identifier , "(" , "self" , { "," , param } , [ "," ] , 
 impl_block     = "impl" , [ identifier , [ "::" , identifier ] , "for" ] , identifier ,
                  "{" , { [ "pub" ] , method } , "}" ;
                  (* with `for`: no "pub" and no "async" *)
-method         = [ "async" ] , "fn" , identifier , "(" , [ receiver_or_params ] , ")" ,
+method         = [ "async" ] , "fn" , identifier , [ type_params ] , "(" , [ receiver_or_params ] , ")" ,
                  [ "->" , type ] , block ;
 receiver_or_params = ( "self" | param ) , { "," , param } , [ "," ] ;
 
@@ -22,7 +22,12 @@ variant        = identifier , [ "(" , type , { "," , type } , [ "," ] , ")" ] ;
 
 struct_decl    = "struct" , identifier , "{" , [ param , { "," , param } , [ "," ] ] , "}" ;
 
-function       = [ "async" ] , "fn" , identifier , "(" , [ param , { "," , param } , [ "," ] ] , ")" ,
+type_params    = "<" , type_param , { "," , type_param } , [ "," ] , ">" ;
+type_param     = identifier , [ ":" , bound , { "+" , bound } ] ;
+bound          = identifier , [ "::" , identifier ] ;       (* a trait *)
+                 (* not on `extern` functions or on the methods of a trait *)
+
+function       = [ "async" ] , "fn" , identifier , [ type_params ] , "(" , [ param , { "," , param } , [ "," ] ] , ")" ,
                  [ "->" , type ] , block ;     (* top level only *)
 param          = identifier , ":" , type ;
 

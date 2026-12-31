@@ -1,0 +1,6 @@
+// error: `T` cannot be `Unit`
+fn f<T>(x: T) {}
+
+fn g() {}
+
+f(g());

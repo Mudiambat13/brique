@@ -1,0 +1,4 @@
+// error: takes 1 argument, but 2 were supplied
+fn f<T>(x: T) {}
+
+f(1, 2);

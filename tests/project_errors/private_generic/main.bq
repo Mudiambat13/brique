@@ -1,0 +1,4 @@
+// error: `lib::keep` is private to module `lib`
+import lib;
+
+print(lib::keep(1));
