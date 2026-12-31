@@ -1,0 +1,2 @@
+// error: cannot read field `side` of a value of type `Shape`
+trait Shape { fn area(self) -> Int { return self.side; } }

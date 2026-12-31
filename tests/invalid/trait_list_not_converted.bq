@@ -1,0 +1,6 @@
+// error: expected `List<Shape>`, found `List<Sq>`
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Shape for Sq { fn area(self) -> Int { return self.side; } }
+let a = [Sq { side: 1 }];
+let b: List<Shape> = a;

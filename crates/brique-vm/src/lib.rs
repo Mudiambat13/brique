@@ -405,6 +405,13 @@ fn write_value<W: Write>(
             let variant = def
                 .and_then(|d| d.variants.get(ev.variant as usize))
                 .map_or("?", |v| v.name.as_str());
+            // A value seen through a trait is written as itself. No user type
+            // has a space in its name.
+            if name.starts_with("dyn ") {
+                if let [inner] = ev.fields.as_slice() {
+                    return write_value(out, defs, inner, nested, depth + 1);
+                }
+            }
             // The built-in enums are written the way they are usually typed:
             // `Ok(..)`, `Some(..)`, `None`.
             if name == "Result" || name == "Option" {

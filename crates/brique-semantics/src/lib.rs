@@ -65,10 +65,16 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         consts: HashMap::new(),
         const_text: 0,
         methods: HashSet::new(),
+        traits: HashMap::new(),
+        trait_list: Vec::new(),
+        synthetic: Vec::new(),
+        synthetic_names: HashMap::new(),
     };
     c.collect_imports(program);
-    c.collect_types(&program.structs, &program.enums);
-    c.collect_signatures(&program.funcs, MAX_PARAMS);
+    let linked = c.collect_types(program);
+    let funcs = c.all_functions(program, &linked);
+    c.collect_signatures(&funcs, MAX_PARAMS);
+    c.link_traits(program, &linked, &funcs, MAX_PARAMS);
     c.collect_consts(&program.consts);
     c.cur_mod = String::new();
 
@@ -78,13 +84,15 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
     c.main_vars = c.scopes[0].clone();
 
     let mut functions = Vec::new();
-    for (i, f) in program.funcs.iter().enumerate() {
+    for (i, f) in funcs.iter().enumerate() {
         if let Some(func) = c.function(f, i) {
             functions.push(func);
         }
     }
+    // Their table indices follow those of the functions above, in order.
+    functions.append(&mut c.synthetic);
 
-    c.check_initialization(&program.funcs);
+    c.check_initialization(&funcs);
     let mut globals: Vec<u32> = c.global_uses.iter().map(|&(_, slot)| slot).collect();
     globals.sort_unstable();
     globals.dedup();
@@ -119,6 +127,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
                         .collect(),
                 }
             }))
+            .chain(c.trait_list.iter().map(|n| c.trait_enum(n)))
             .collect(),
             structs: c
                 .struct_list
@@ -219,9 +228,49 @@ struct Checker {
     methods: HashSet<String>,
     /// Top-level constants of every module, by key.
     consts: HashMap<String, Var>,
+    traits: HashMap<String, TraitInfo>,
+    /// Trait names in declaration order.
+    trait_list: Vec<String>,
+    /// Functions the checker writes itself for traits, in table order.
+    synthetic: Vec<hir::Function>,
+    /// Their names, by table index.
+    synthetic_names: HashMap<u32, String>,
     /// Bytes of constant strings copied into their uses so far.
     const_text: usize,
 }
+
+/// A trait used as a type is stored as a hidden enum with one variant per
+/// implementing type, so a method call picks the function from the variant.
+struct TraitInfo {
+    /// Index of that enum in the module's enum table.
+    def: u32,
+    /// Index of the declaration in `Program::traits`.
+    decl: usize,
+    /// Keys of the implementing types: variant `i` holds a `impls[i]`.
+    impls: Vec<String>,
+}
+
+/// What a trait asks of one method. `self` is not listed in `params`.
+struct WantedMethod {
+    name: String,
+    params: Vec<Type>,
+    ret: Type,
+    /// `false` when a written type was invalid; the error is reported.
+    ok: bool,
+    /// Table index of the default body, if the trait gives one.
+    default: Option<u32>,
+}
+
+/// An `impl Trait for Type` whose trait and type both exist.
+struct Linked {
+    /// Index in `Program::impls`.
+    imp: usize,
+    trait_key: String,
+    type_key: String,
+}
+
+/// Ends the key of the function that holds a trait's default body.
+const DEFAULT_SUFFIX: &str = "#default";
 
 struct StructInfo {
     index: u32,
@@ -331,7 +380,13 @@ fn fold_const(e: &hir::Expr) -> Result<hir::ExprKind, Diagnostic> {
 
 /// A function key as written in a program: `Type.method` is `Type::method`.
 fn display_fn(key: &str) -> String {
+    let key = key.strip_suffix(DEFAULT_SUFFIX).unwrap_or(key);
     key.replace('.', "::")
+}
+
+/// `area` in `shapes::Circle.area`.
+fn method_name(key: &str) -> &str {
+    key.rsplit('.').next().unwrap_or(key)
 }
 
 fn and_all(mut conds: Vec<hir::Expr>, span: Span) -> hir::Expr {
@@ -477,6 +532,45 @@ fn short_name(key: &str) -> &str {
 }
 const MAX_TYPE_DEPTH: usize = 64;
 
+/// Most types that may implement one trait, and most methods it may declare.
+const MAX_IMPLEMENTORS: usize = 255;
+const MAX_TRAIT_METHODS: usize = 255;
+
+/// Most (implementation, method) pairs in a program. The checker writes code
+/// for each, so without a bound a short source could ask for millions.
+const MAX_TRAIT_SLOTS: usize = 10_000;
+
+/// The parameters of a function the checker writes, read in order.
+fn locals(params: &[Type], span: Span) -> Vec<hir::Expr> {
+    params
+        .iter()
+        .enumerate()
+        .map(|(slot, ty)| hir::Expr {
+            kind: hir::ExprKind::Local(slot as u32),
+            ty: ty.clone(),
+            span,
+        })
+        .collect()
+}
+
+/// `return f(args);`, for a function returning `ret`.
+fn return_call(func: u32, args: Vec<hir::Expr>, ret: &Type, span: Span) -> Vec<hir::Stmt> {
+    let call = hir::Expr {
+        kind: hir::ExprKind::Call { func, args },
+        ty: ret.clone(),
+        span,
+    };
+    let stmt = |kind| hir::Stmt { kind, span };
+    if *ret == Type::Unit {
+        vec![
+            stmt(hir::StmtKind::Expr(call)),
+            stmt(hir::StmtKind::Return(None)),
+        ]
+    } else {
+        vec![stmt(hir::StmtKind::Return(Some(call)))]
+    }
+}
+
 impl Checker {
     /// Register a user type name. Returns `false` (after reporting) if the name
     /// is unusable.
@@ -494,15 +588,20 @@ impl Checker {
                 name.span,
             ));
             false
-        } else if self.structs.contains_key(&name.name) || self.enums.contains_key(&name.name) {
+        } else if self.structs.contains_key(&name.name)
+            || self.enums.contains_key(&name.name)
+            || self.traits.contains_key(&name.name)
+        {
             self.error(Diagnostic::error(
                 format!("type `{}` is already defined", name.name),
                 name.span,
             ));
             false
-        } else if self.struct_list.len() + self.enum_list.len() >= MAX_STRUCTS {
+        } else if self.struct_list.len() + self.enum_list.len() + self.trait_list.len()
+            >= MAX_STRUCTS
+        {
             self.error(Diagnostic::error(
-                format!("too many structs and enums (limit is {MAX_STRUCTS})"),
+                format!("too many structs, enums and traits (limit is {MAX_STRUCTS})"),
                 name.span,
             ));
             false
@@ -511,9 +610,10 @@ impl Checker {
         }
     }
 
-    fn collect_types(&mut self, structs: &[ast::StructDecl], enums: &[ast::EnumDecl]) {
+    fn collect_types(&mut self, program: &ast::Program) -> Vec<Linked> {
+        let (structs, enums) = (&program.structs, &program.enums);
         // Pass 1: register every name so fields and payloads may refer to any
-        // struct or enum, whatever the declaration order.
+        // struct, enum or trait, whatever the declaration order.
         let mut struct_ok = Vec::new();
         for d in structs {
             let ok = self.register_type_name("a struct", &d.name);
@@ -547,6 +647,20 @@ impl Checker {
             }
             enum_ok.push(ok);
         }
+        for (decl, d) in program.traits.iter().enumerate() {
+            if self.register_type_name("a trait", &d.name) {
+                // after the user's enums, which are all known by now
+                let def = BUILTIN_ENUMS + (self.enum_list.len() + self.trait_list.len()) as u32;
+                let info = TraitInfo {
+                    def,
+                    decl,
+                    impls: Vec::new(),
+                };
+                self.traits.insert(d.name.name.clone(), info);
+                self.trait_list.push(d.name.name.clone());
+            }
+        }
+        let linked = self.collect_impls(&program.impls);
         // Pass 2: resolve field and payload types.
         for (d, _) in structs.iter().zip(&struct_ok).filter(|(_, r)| **r) {
             self.cur_mod = module_of(&d.name.name).to_string();
@@ -689,6 +803,485 @@ impl Checker {
             }
         }
         self.check_inhabited(&spans);
+        linked
+    }
+
+    /// Which types implement which traits.
+    fn collect_impls(&mut self, impls: &[ast::TraitImpl]) -> Vec<Linked> {
+        let mut linked = Vec::new();
+        for (imp, d) in impls.iter().enumerate() {
+            self.cur_mod = d.module.clone();
+            let (tname, owner) = (&d.trait_name, &d.owner);
+            let trait_key = self.resolve_item(&tname.name, tname.span);
+            if !self.traits.contains_key(&trait_key) {
+                let mut problem = Diagnostic::error(
+                    format!("there is no trait named `{}` here", tname.name),
+                    tname.span,
+                );
+                if self.structs.contains_key(&trait_key) || self.enums.contains_key(&trait_key) {
+                    problem = problem.with_note(format!(
+                        "`{0}` is a type: its own methods go in `impl {0} {{ .. }}`",
+                        tname.name
+                    ));
+                }
+                self.error(problem);
+                continue;
+            }
+            let type_key = if d.module.is_empty() {
+                owner.name.clone()
+            } else {
+                format!("{}::{}", d.module, owner.name)
+            };
+            if !self.structs.contains_key(&type_key) && !self.enums.contains_key(&type_key) {
+                self.error(
+                    Diagnostic::error(
+                        format!("there is no struct or enum named `{}` here", owner.name),
+                        owner.span,
+                    )
+                    .with_note("`impl` adds methods to a type declared in the same module"),
+                );
+                continue;
+            }
+            let implementors = &mut self
+                .traits
+                .get_mut(&trait_key)
+                .expect("checked above")
+                .impls;
+            if implementors.contains(&type_key) {
+                self.error(Diagnostic::error(
+                    format!(
+                        "`{}` is already implemented for `{}`",
+                        tname.name, owner.name
+                    ),
+                    d.owner.span,
+                ));
+                continue;
+            }
+            if implementors.len() >= MAX_IMPLEMENTORS {
+                self.error(Diagnostic::error(
+                    format!(
+                        "too many types implement `{}` (limit is {MAX_IMPLEMENTORS})",
+                        tname.name
+                    ),
+                    d.owner.span,
+                ));
+                continue;
+            }
+            implementors.push(type_key.clone());
+            linked.push(Linked {
+                imp,
+                trait_key,
+                type_key,
+            });
+        }
+        self.cur_mod = String::new();
+        linked
+    }
+
+    /// The functions to check: the declared ones, the methods of trait
+    /// implementations, and each default body once, with a `self` of the
+    /// trait's type.
+    fn all_functions(&self, program: &ast::Program, linked: &[Linked]) -> Vec<ast::FnDecl> {
+        let mut funcs = program.funcs.clone();
+        for l in linked {
+            funcs.extend(program.impls[l.imp].methods.iter().cloned());
+        }
+        for key in &self.trait_list {
+            let mut seen = HashSet::new();
+            for m in &program.traits[self.traits[key].decl].methods {
+                if seen.insert(&m.decl.name.name) && m.has_body {
+                    let mut f = m.decl.clone();
+                    f.owner = None;
+                    f.name.name.push_str(DEFAULT_SUFFIX);
+                    funcs.push(f);
+                }
+            }
+        }
+        funcs
+    }
+
+    /// The signatures each trait asks for.
+    fn wanted_methods(
+        &mut self,
+        program: &ast::Program,
+        funcs: &[ast::FnDecl],
+        max_params: usize,
+    ) -> HashMap<String, Vec<WantedMethod>> {
+        let index: HashMap<&str, u32> = funcs
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.name.name.ends_with(DEFAULT_SUFFIX))
+            .map(|(i, f)| (f.name.name.as_str(), i as u32 + 1))
+            .collect();
+        let mut wanted = HashMap::new();
+        for key in self.trait_list.clone() {
+            self.cur_mod = module_of(&key).to_string();
+            let mut methods: Vec<WantedMethod> = Vec::new();
+            let mut seen = HashSet::new();
+            let decl = &program.traits[self.traits[&key].decl];
+            if decl.methods.len() > MAX_TRAIT_METHODS {
+                self.error(Diagnostic::error(
+                    format!("a trait can declare at most {MAX_TRAIT_METHODS} methods"),
+                    decl.name.span,
+                ));
+            }
+            for m in decl.methods.iter().take(MAX_TRAIT_METHODS) {
+                let name = method_name(&m.decl.name.name);
+                if !seen.insert(name) {
+                    self.error(Diagnostic::error(
+                        format!("trait `{key}` declares `{name}` more than once"),
+                        m.decl.name.span,
+                    ));
+                    continue;
+                }
+                let mut ok = true;
+                if m.decl.params.len() > max_params {
+                    self.error(Diagnostic::error(
+                        format!("too many parameters (limit is {max_params})"),
+                        m.decl.name.span,
+                    ));
+                    ok = false;
+                }
+                let mut names = HashSet::new();
+                let mut params = Vec::new();
+                for p in &m.decl.params {
+                    if !names.insert(&p.name.name) {
+                        self.error(Diagnostic::error(
+                            format!("parameter `{}` is declared more than once", p.name.name),
+                            p.name.span,
+                        ));
+                        ok = false;
+                    }
+                }
+                for p in m.decl.params.iter().skip(1) {
+                    match self.resolve_type(&p.ty) {
+                        Some(Type::Unit) => {
+                            self.error(Diagnostic::error(
+                                "a parameter cannot have type `Unit`",
+                                p.ty.span,
+                            ));
+                            ok = false;
+                        }
+                        Some(t) => params.push(t),
+                        None => ok = false,
+                    }
+                }
+                let ret = match &m.decl.ret {
+                    None => Type::Unit,
+                    Some(t) => self.resolve_type(t).unwrap_or_else(|| {
+                        ok = false;
+                        Type::Unit
+                    }),
+                };
+                let body = format!("{}{DEFAULT_SUFFIX}", m.decl.name.name);
+                methods.push(WantedMethod {
+                    name: name.to_string(),
+                    params,
+                    ret,
+                    ok,
+                    default: index.get(body.as_str()).copied(),
+                });
+            }
+            wanted.insert(key, methods);
+        }
+        self.cur_mod = String::new();
+        wanted
+    }
+
+    /// Check every implementation against its trait, and write the functions
+    /// a trait needs: `Type::method` for each default a type does not
+    /// replace, and `Trait::method`, which calls the right one at run time.
+    fn link_traits(
+        &mut self,
+        program: &ast::Program,
+        linked: &[Linked],
+        funcs: &[ast::FnDecl],
+        max_params: usize,
+    ) {
+        let wanted = self.wanted_methods(program, funcs, max_params);
+        // Where each declaration starts identifies it.
+        let mut declarations: HashMap<usize, usize> = HashMap::new();
+        for (i, f) in funcs.iter().enumerate() {
+            declarations.entry(f.name.span.start).or_insert(i);
+        }
+        // each trait's methods by name
+        let by_name: HashMap<&str, HashMap<&str, &WantedMethod>> = wanted
+            .iter()
+            .map(|(key, methods)| {
+                let named = methods.iter().map(|m| (m.name.as_str(), m)).collect();
+                (key.as_str(), named)
+            })
+            .collect();
+        let mut slots = 0;
+        let mut too_large = false;
+        let mut next = funcs.len() as u32 + 1;
+        for l in linked {
+            let imp = &program.impls[l.imp];
+            self.cur_mod = imp.module.clone();
+            let public = self.public.contains(&l.trait_key);
+            let methods = &wanted[&l.trait_key];
+            slots += methods.len();
+            if slots > MAX_TRAIT_SLOTS {
+                self.error(Diagnostic::error(
+                    format!(
+                        "too many methods across trait implementations (limit is {MAX_TRAIT_SLOTS})"
+                    ),
+                    imp.owner.span,
+                ));
+                // The program is rejected: stop writing code, but still
+                // declare the trait methods so their calls are not reported.
+                too_large = true;
+                break;
+            }
+            let (tname, owner) = (&imp.trait_name.name, &imp.owner.name);
+            let mut declared = HashSet::new();
+            for f in &imp.methods {
+                let name = method_name(&f.name.name);
+                let Some(&want) = by_name[l.trait_key.as_str()].get(name) else {
+                    self.error(
+                        Diagnostic::error(
+                            format!("trait `{tname}` has no method `{name}`"),
+                            f.name.span,
+                        )
+                        .with_note(format!("put other methods in `impl {owner} {{ .. }}`")),
+                    );
+                    continue;
+                };
+                declared.insert(name);
+                if public {
+                    self.public.insert(f.name.name.clone());
+                }
+                let sig = declarations
+                    .get(&f.name.span.start)
+                    .and_then(|&i| self.decl_sigs[i].clone());
+                let Some(sig) = sig.filter(|s| s.ok && want.ok) else {
+                    continue;
+                };
+                let problem = if f.is_async {
+                    Some("a method of a trait cannot be `async` yet".to_string())
+                } else if f.params.first().is_none_or(|p| p.name.name != "self") {
+                    Some(format!(
+                        "`{name}` must take `self`, as trait `{tname}` declares it"
+                    ))
+                } else if sig.params[1..] != want.params[..] || sig.ret != want.ret {
+                    Some(format!("`{owner}::{name}` does not match trait `{tname}`"))
+                } else {
+                    None
+                };
+                if let Some(message) = problem {
+                    let params: String = want.params.iter().map(|t| format!(", {t}")).collect();
+                    let ret = match &want.ret {
+                        Type::Unit => String::new(),
+                        t => format!(" -> {t}"),
+                    };
+                    self.error(
+                        Diagnostic::error(message, f.name.span).with_note(format!(
+                            "the trait declares `fn {name}(self{params}){ret}`"
+                        )),
+                    );
+                }
+            }
+            let mut missing = Vec::new();
+            for want in methods {
+                if declared.contains(want.name.as_str()) {
+                    continue;
+                }
+                match want.default {
+                    Some(default) => {
+                        if self.default_method(l, want, default, next, imp.owner.span) {
+                            next += 1;
+                        }
+                    }
+                    None => missing.push(format!("`{}`", want.name)),
+                }
+            }
+            if !missing.is_empty() {
+                self.error(Diagnostic::error(
+                    format!(
+                        "`impl {tname} for {owner}` is missing {}",
+                        missing.join(", ")
+                    ),
+                    imp.owner.span,
+                ));
+            }
+        }
+        for key in self.trait_list.clone() {
+            let span = program.traits[self.traits[&key].decl].name.span;
+            for want in &wanted[&key] {
+                self.dispatcher(&key, want, next, span, !too_large);
+                next += 1;
+            }
+        }
+        self.cur_mod = String::new();
+    }
+
+    /// `Type::method` for a default the type keeps: it calls the trait's body
+    /// with `self` seen as the trait.
+    fn default_method(
+        &mut self,
+        l: &Linked,
+        want: &WantedMethod,
+        default: u32,
+        index: u32,
+        span: Span,
+    ) -> bool {
+        let key = format!("{}.{}", l.type_key, want.name);
+        let shown = short_name(&l.type_key).to_string();
+        let clash = self.fns.contains_key(&key)
+            || self
+                .enums
+                .get(&l.type_key)
+                .is_some_and(|e| e.variants.iter().any(|(v, _)| *v == want.name));
+        if clash {
+            self.error(Diagnostic::error(
+                format!(
+                    "`{shown}` already has something named `{}`, which trait `{}` also provides",
+                    want.name,
+                    short_name(&l.trait_key)
+                ),
+                span,
+            ));
+            return false;
+        }
+        let self_ty = if self.structs.contains_key(&l.type_key) {
+            Type::Struct(l.type_key.clone())
+        } else {
+            Type::Enum(l.type_key.clone())
+        };
+        let info = &self.traits[&l.trait_key];
+        let variant = info.impls.iter().position(|t| *t == l.type_key);
+        let variant = variant.expect("linked implementations are listed") as u32;
+        let mut params = vec![self_ty.clone()];
+        params.extend(want.params.iter().cloned());
+        let mut args = locals(&params, span);
+        args[0] = hir::Expr {
+            kind: hir::ExprKind::EnumNew {
+                def: info.def,
+                variant,
+                fields: vec![args[0].clone()],
+            },
+            ty: Type::Trait(l.trait_key.clone()),
+            span,
+        };
+        let body = return_call(default, args, &want.ret, span);
+        self.calls.push((index, default, span));
+        let public = self.public.contains(&l.trait_key);
+        self.add_synthetic(key, index, params, want, public, body);
+        true
+    }
+
+    /// `Trait::method`: one branch per implementing type.
+    fn dispatcher(
+        &mut self,
+        trait_key: &str,
+        want: &WantedMethod,
+        index: u32,
+        span: Span,
+        branches: bool,
+    ) {
+        let mut params = vec![Type::Trait(trait_key.to_string())];
+        params.extend(want.params.iter().cloned());
+        let mut body = Vec::new();
+        let implementors = if branches {
+            &self.traits[trait_key].impls[..]
+        } else {
+            &[]
+        };
+        for (variant, type_key) in implementors.iter().enumerate() {
+            // A missing function has been reported already.
+            let Some(target) = self.fns.get(&format!("{type_key}.{}", want.name)) else {
+                continue;
+            };
+            let target = target.index;
+            let mut args = locals(&params, span);
+            let holder = args[0].clone();
+            args[0] = hir::Expr {
+                kind: hir::ExprKind::TupleField {
+                    base: Box::new(holder.clone()),
+                    field: 0,
+                },
+                ty: if self.structs.contains_key(type_key) {
+                    Type::Struct(type_key.clone())
+                } else {
+                    Type::Enum(type_key.clone())
+                },
+                span,
+            };
+            body.push(hir::Stmt {
+                kind: hir::StmtKind::If {
+                    cond: hir::Expr {
+                        kind: hir::ExprKind::IsVariant {
+                            base: Box::new(holder),
+                            variant: variant as u32,
+                        },
+                        ty: Type::Bool,
+                        span,
+                    },
+                    then_body: return_call(target, args, &want.ret, span),
+                    else_body: Vec::new(),
+                },
+                span,
+            });
+            self.calls.push((index, target, span));
+        }
+        let key = format!("{trait_key}.{}", want.name);
+        let public = self.public.contains(trait_key);
+        self.add_synthetic(key, index, params, want, public, body);
+    }
+
+    fn add_synthetic(
+        &mut self,
+        key: String,
+        index: u32,
+        params: Vec<Type>,
+        want: &WantedMethod,
+        public: bool,
+        body: Vec<hir::Stmt>,
+    ) {
+        self.fns.insert(
+            key.clone(),
+            Sig {
+                index,
+                params: params.clone(),
+                ret: want.ret.clone(),
+                is_async: false,
+                ok: want.ok,
+            },
+        );
+        self.methods.insert(key.clone());
+        if public {
+            self.public.insert(key.clone());
+        }
+        let name = display_fn(&key);
+        self.synthetic_names.insert(index, name.clone());
+        let arity = params.len() as u32;
+        self.synthetic.push(hir::Function {
+            ext: None,
+            name,
+            arity,
+            params,
+            local_count: arity,
+            ret: want.ret.clone(),
+            body,
+        });
+    }
+
+    /// The hidden enum of a trait, for the module's enum table.
+    fn trait_enum(&self, key: &str) -> hir::EnumDef {
+        let mut variants: Vec<(String, u32)> = self.traits[key]
+            .impls
+            .iter()
+            .map(|t| (short_name(t).to_string(), 1))
+            .collect();
+        if variants.is_empty() {
+            // the format wants one; no value of it is ever built
+            variants.push(("-".to_string(), 0));
+        }
+        hir::EnumDef {
+            // no user type can contain a space; the VM shows the value inside
+            name: format!("dyn {}", short_name(key)),
+            variants,
+        }
     }
 
     /// Recursive types are allowed, but every type needs at least one finite
@@ -696,11 +1289,22 @@ impl Checker {
     /// whose payload is. Lists, maps and sets can always be empty. Computed
     /// as a least fixed point.
     fn check_inhabited(&mut self, spans: &[(String, Span)]) {
-        fn has_values(t: &Type, done: &HashSet<String>) -> bool {
+        fn has_values(
+            t: &Type,
+            done: &HashSet<String>,
+            traits: &HashMap<String, TraitInfo>,
+        ) -> bool {
             match t {
-                Type::Tuple(ts) => ts.iter().all(|t| has_values(t, done)),
+                Type::Tuple(ts) => ts.iter().all(|t| has_values(t, done, traits)),
                 Type::Struct(n) | Type::Enum(n) => done.contains(n),
-                Type::Result(ok, err) => has_values(ok, done) || has_values(err, done),
+                Type::Result(ok, err) => {
+                    has_values(ok, done, traits) || has_values(err, done, traits)
+                }
+                // A trait nobody implements yet is left alone: only a cycle
+                // through its implementations makes a type impossible.
+                Type::Trait(n) => traits.get(n).is_none_or(|info| {
+                    info.impls.is_empty() || info.impls.iter().any(|t| done.contains(t))
+                }),
                 // `None` needs nothing
                 Type::Option(_) => true,
                 _ => true,
@@ -712,7 +1316,10 @@ impl Checker {
             for (n, info) in &self.structs {
                 if info.ok
                     && !done.contains(n)
-                    && info.fields.iter().all(|(_, t)| has_values(t, &done))
+                    && info
+                        .fields
+                        .iter()
+                        .all(|(_, t)| has_values(t, &done, &self.traits))
                 {
                     done.insert(n.clone());
                     changed = true;
@@ -724,7 +1331,7 @@ impl Checker {
                     && info
                         .variants
                         .iter()
-                        .any(|(_, p)| p.iter().all(|t| has_values(t, &done)))
+                        .any(|(_, p)| p.iter().all(|t| has_values(t, &done, &self.traits)))
                 {
                     done.insert(n.clone());
                     changed = true;
@@ -771,6 +1378,11 @@ impl Checker {
                 self.public.insert(d.name.name.clone());
             }
         }
+        for d in &program.traits {
+            if d.public {
+                self.public.insert(d.name.name.clone());
+            }
+        }
         for imp in &program.imports {
             let (alias, target) = (imp.alias().to_string(), imp.target());
             let map = self.imports.entry(imp.module.clone()).or_default();
@@ -804,6 +1416,7 @@ impl Checker {
         let known = self.fns.contains_key(&key)
             || self.structs.contains_key(&key)
             || self.enums.contains_key(&key)
+            || self.traits.contains_key(&key)
             || self.consts.contains_key(&key);
         if known && module_of(&key) != self.cur_mod && !self.public.contains(&key) {
             self.error(
@@ -839,10 +1452,16 @@ impl Checker {
                 continue;
             }
             if self.fns.contains_key(name) {
-                self.error(Diagnostic::error(
+                let mut problem = Diagnostic::error(
                     format!("function `{}` is already defined", display_fn(name)),
                     f.name.span,
-                ));
+                );
+                if f.owner.is_some() {
+                    problem = problem.with_note(
+                        "a type has one method of each name, whether from its own `impl` or a trait",
+                    );
+                }
+                self.error(problem);
                 self.decl_sigs.push(None);
                 continue;
             }
@@ -1064,7 +1683,7 @@ impl Checker {
     ) -> Option<hir::Expr> {
         let receiver = self.expr(base);
         let found = match receiver.as_ref().map(|r| &r.ty) {
-            Some(Type::Struct(key) | Type::Enum(key)) => {
+            Some(Type::Struct(key) | Type::Enum(key) | Type::Trait(key)) => {
                 let fkey = format!("{key}.{}", method.name);
                 match self.fns.get(&fkey) {
                     Some(sig) => Some((fkey, sig.clone())),
@@ -1458,8 +2077,9 @@ impl Checker {
                 .iter()
                 .position(|s| s.as_ref().is_some_and(|s| s.index == callee))
                 .and_then(|i| funcs.get(i))
-                .map_or("?", |f| f.name.name.as_str());
-            let function = display_fn(function);
+                .map(|f| display_fn(&f.name.name))
+                .or_else(|| self.synthetic_names.get(&callee).cloned())
+                .unwrap_or_else(|| "?".to_string());
             early.push(
                 Diagnostic::error(
                     format!(
@@ -1630,10 +2250,13 @@ impl Checker {
                 let (ename, vname) = (&path.enum_name, &path.variant);
                 let ekey = self.resolve_item(&ename.name, ename.span);
                 let Some(info) = self.enums.get(&ekey) else {
-                    self.error(Diagnostic::error(
-                        format!("unknown enum `{}`", ename.name),
-                        ename.span,
-                    ));
+                    let problem = if self.traits.contains_key(&ekey) {
+                        Diagnostic::error(format!("`{}` is a trait", ename.name), ename.span)
+                            .with_note("which type a trait value holds cannot be matched: add a method to the trait instead")
+                    } else {
+                        Diagnostic::error(format!("unknown enum `{}`", ename.name), ename.span)
+                    };
+                    self.error(problem);
                     return None;
                 };
                 if !info.ok {
@@ -2971,6 +3594,16 @@ impl Checker {
             return self.resolve_collection_type(t);
         }
         let tkey = self.resolve_item(&t.name, t.span);
+        if self.traits.contains_key(&tkey) {
+            if !t.args.is_empty() {
+                self.error(Diagnostic::error(
+                    format!("type `{}` takes no type arguments", t.name),
+                    t.span,
+                ));
+                return None;
+            }
+            return Some(Type::Trait(tkey));
+        }
         if self.enums.contains_key(&tkey) {
             if !t.args.is_empty() {
                 self.error(Diagnostic::error(
@@ -3009,7 +3642,7 @@ impl Checker {
             ));
         } else {
             d = d.with_note(
-                "available types: Int, Float, Bool, String, Unit, List<T>, Map<K, V>, Set<T>, Result<T, E>, Option<T>, (T1, T2) and declared structs and enums",
+                "available types: Int, Float, Bool, String, Unit, List<T>, Map<K, V>, Set<T>, Result<T, E>, Option<T>, (T1, T2) and declared structs, enums and traits",
             );
         }
         self.error(d);
@@ -4418,8 +5051,47 @@ impl Checker {
     }
 
     /// Check an expression. `expected` is the type the context wants, if it
-    /// knows; only literals that cannot infer their own type (`[]`) use it.
+    /// knows. Literals that cannot infer their own type (`[]`) use it, and
+    /// where it is a trait, a value of a type that implements it is accepted:
+    /// the only conversion that is not written out.
     fn expr_with(&mut self, e: &ast::Expr, expected: Option<&Type>) -> Option<hir::Expr> {
+        match expected {
+            Some(Type::Trait(key)) => self.expr_as_trait(e, key),
+            _ => self.expr_value(e, expected),
+        }
+    }
+
+    #[inline(never)]
+    fn expr_as_trait(&mut self, e: &ast::Expr, key: &str) -> Option<hir::Expr> {
+        let value = self.expr_value(e, Some(&Type::Trait(key.to_string())))?;
+        let (Type::Struct(of) | Type::Enum(of)) = &value.ty else {
+            return Some(value); // the caller reports a mismatch
+        };
+        let info = &self.traits[key];
+        let Some(variant) = info.impls.iter().position(|t| t == of) else {
+            let problem = Diagnostic::error(
+                format!("mismatched types: expected `{key}`, found `{of}`"),
+                value.span,
+            )
+            .with_note(format!(
+                "`{of}` does not implement `{key}`: add `impl {key} for {of} {{ .. }}`"
+            ));
+            self.error(problem);
+            return None;
+        };
+        let def = info.def;
+        Some(hir::Expr {
+            ty: Type::Trait(key.to_string()),
+            span: value.span,
+            kind: hir::ExprKind::EnumNew {
+                def,
+                variant: variant as u32,
+                fields: vec![value],
+            },
+        })
+    }
+
+    fn expr_value(&mut self, e: &ast::Expr, expected: Option<&Type>) -> Option<hir::Expr> {
         let span = e.span;
         let (kind, ty) = match &e.kind {
             AE::Int(n) => (hir::ExprKind::Int(*n), Type::Int),
@@ -4638,6 +5310,8 @@ impl Checker {
                 let Type::Struct(sname) = &base.ty else {
                     let note = if matches!(base.ty, Type::Tuple(_)) {
                         "tuple members are numbered: `.0`, `.1`, ..."
+                    } else if matches!(base.ty, Type::Trait(_)) {
+                        "a value seen through a trait only has the trait's methods"
                     } else {
                         "`.name` works on struct values"
                     };
@@ -4918,6 +5592,13 @@ impl Checker {
             for a in args {
                 self.expr(a);
             }
+            if self.traits.contains_key(&ekey) {
+                self.error(
+                    Diagnostic::error(format!("`{}` is a trait", ename.name), ename.span)
+                        .with_note("call its methods on a value, as in `value.method()`"),
+                );
+                return None;
+            }
             self.error(
                 Diagnostic::error(format!("unknown enum `{}`", ename.name), ename.span)
                     .with_note("enums are declared with `enum Name { Variant, ... }`"),
@@ -4995,6 +5676,19 @@ impl Checker {
             }
             Type::Tuple(ts) => ts.iter().any(|t| self.holds_task(t, seen)),
             // `seen` stops the walk on recursive types.
+            Type::Trait(n) => {
+                seen.insert(n.clone())
+                    && self.traits.get(n).is_some_and(|info| {
+                        info.impls.iter().any(|t| {
+                            let ty = if self.structs.contains_key(t) {
+                                Type::Struct(t.clone())
+                            } else {
+                                Type::Enum(t.clone())
+                            };
+                            self.holds_task(&ty, seen)
+                        })
+                    })
+            }
             Type::Struct(n) => {
                 seen.insert(n.clone())
                     && self
@@ -6228,6 +6922,22 @@ mod tests {
         ok("fn f(xs: List<Int>) -> Int { return len(xs); } let a = f([]);");
         ok("var xs: List<Int> = []; push(xs, 1); xs[0] = 2; xs = [];");
         ok("let a = [(1, 2)]; print(a[0].1); print([1] == [1]);");
+    }
+
+    #[test]
+    fn traits_are_bounded() {
+        let many: String = (0..300).map(|i| format!("fn m{i}(self); ")).collect();
+        let e = errors(&format!("trait T {{ {many} }}"));
+        assert!(e[0].contains("at most 255 methods"), "{e:?}");
+        let methods: String = (0..200).map(|i| format!("fn m{i}(self) {{}} ")).collect();
+        let types: String = (0..60)
+            .map(|i| format!("struct S{i} {{ x: Int }} impl T for S{i} {{}} "))
+            .collect();
+        let e = errors(&format!(
+            "trait T {{ {methods} }} {types} let t: T = S0 {{ x: 1 }}; t.m0();"
+        ));
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].contains("limit is 10000"), "{e:?}");
     }
 
     #[test]

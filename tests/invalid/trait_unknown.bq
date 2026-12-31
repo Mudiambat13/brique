@@ -1,4 +1,4 @@
-// error: traits are not implemented yet
+// error: there is no trait named `Drawable` here
 struct C { r: Int }
 impl Drawable for C {
     fn draw(self) { }

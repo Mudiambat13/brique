@@ -3,10 +3,6 @@
 
 use brique_diagnostics::{Diagnostic, Span};
 
-/// Words reserved by the language design but not implemented in this version.
-/// Reserving them now keeps programs written today valid tomorrow.
-pub const RESERVED: &[&str] = &["trait"];
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // keywords
@@ -14,6 +10,7 @@ pub enum TokenKind {
     Var,
     Const,
     Impl,
+    Trait,
     Fn,
     Async,
     Await,
@@ -37,8 +34,6 @@ pub enum TokenKind {
     Continue,
     True,
     False,
-    /// A reserved word that is not implemented yet.
-    Reserved(String),
     // literals / names
     Ident(String),
     Int(i64),
@@ -109,6 +104,7 @@ impl TokenKind {
             TokenKind::Var => "`var`".into(),
             TokenKind::Const => "`const`".into(),
             TokenKind::Impl => "`impl`".into(),
+            TokenKind::Trait => "`trait`".into(),
             TokenKind::Fn => "`fn`".into(),
             TokenKind::Return => "`return`".into(),
             TokenKind::Arrow => "`->`".into(),
@@ -138,7 +134,6 @@ impl TokenKind {
             TokenKind::Else => "`else`".into(),
             TokenKind::True => "`true`".into(),
             TokenKind::False => "`false`".into(),
-            TokenKind::Reserved(w) => format!("reserved word `{w}`"),
             TokenKind::Ident(n) => format!("identifier `{n}`"),
             TokenKind::Int(n) => format!("integer `{n}`"),
             TokenKind::Float(n) => format!("float `{n:?}`"),
@@ -372,6 +367,7 @@ impl Lexer<'_> {
             "var" => TokenKind::Var,
             "const" => TokenKind::Const,
             "impl" => TokenKind::Impl,
+            "trait" => TokenKind::Trait,
             "fn" => TokenKind::Fn,
             "return" => TokenKind::Return,
             "while" => TokenKind::While,
@@ -391,7 +387,6 @@ impl Lexer<'_> {
             "else" => TokenKind::Else,
             "true" => TokenKind::True,
             "false" => TokenKind::False,
-            t if RESERVED.contains(&t) => TokenKind::Reserved(t.to_string()),
             t => TokenKind::Ident(t.to_string()),
         };
         self.push(kind, start);
@@ -734,9 +729,9 @@ mod tests {
     }
 
     #[test]
-    fn reserved_words() {
+    fn declaration_keywords() {
         let k = kinds("trait impl const");
-        assert_eq!(k[0], TokenKind::Reserved("trait".into()));
+        assert_eq!(k[0], TokenKind::Trait);
         assert_eq!(k[1], TokenKind::Impl);
         assert_eq!(k[2], TokenKind::Const);
     }

@@ -1,6 +1,6 @@
 # Conformité au cahier des charges
 
-État au 30 décembre 2026. Référence :
+État au 31 décembre 2026. Référence :
 [cahier des charges](specification/cahier-des-charges.txt).
 
 ✅ fait · 🟡 partiel · ❌ absent · ⚠️ contredit le cahier
@@ -25,9 +25,10 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | Constantes | `const MAX = 10 * 2;` |
 | Méthodes et fonctions associées | `impl Point { fn norm(self) -> Int { .. } }` |
 | `Option` | `Some(1)`, `None`, `?`, `match` |
+| Traits | `impl Shape for Circle { .. }`, `List<Shape>` |
 
-Incompatibilité : `Option` ne peut plus nommer un type à vous, et `const` et
-`impl` ne sont plus des mots réservés mais des mots-clés actifs.
+Incompatibilité : `Option` ne peut plus nommer un type à vous. `const`, `impl`
+et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 
 ## Sections 3 à 5 : décisions, dépôt, architecture
 
@@ -62,7 +63,7 @@ Incompatibilité : `Option` ne peut plus nommer un type à vous, et `const` et
 | Structures : construction et champs | ✅ | |
 | Méthodes | ✅ | |
 | `impl` | ✅ | sur les structures et les enums |
-| `trait` | ❌ | mot réservé |
+| `trait` | ✅ | méthodes par défaut, utilisable comme type ; sans méthodes `async` ni fonctions associées |
 | `match` exhaustif | ✅ | |
 | `Result`, `Ok`, `Err`, `?` | ✅ | |
 | `Option`, `Some`, `None` | ✅ | |
@@ -73,9 +74,9 @@ Incompatibilité : `Option` ne peut plus nommer un type à vous, et `const` et
 
 | Exigence | État | Remarque |
 |---|---|---|
-| EBNF, parseur de Pratt, reprise après erreur | ✅ | sans génériques ni traits |
+| EBNF, parseur de Pratt, reprise après erreur | ✅ | sans génériques |
 | Inférence, annotations, signatures, retours, portées, exhaustivité | ✅ | |
-| Aucune conversion implicite | ✅ | `1 + 2.0` est refusé |
+| Aucune conversion implicite | ✅ | `1 + 2.0` est refusé ; seule exception, spécifiée : d’un type vers un trait qu’il implémente |
 | Types génériques | 🟡 | conteneurs intégrés, `Result` et `Option` seulement |
 | Contraintes génériques | ❌ | |
 | Constantes de compilation | ✅ | pas d’appels de fonctions dans une constante |
@@ -83,7 +84,7 @@ Incompatibilité : `Option` ne peut plus nommer un type à vous, et `const` et
 | `unsafe` isolé, commenté et testé | ✅ | deux crates |
 | Pile, cadres, appels, erreurs, lignes sources, limites | ✅ | |
 | Format : en-tête, version, constantes, fonctions | ✅ | |
-| Vérification avant exécution | ✅ | essai du 30 décembre : 12 000 `.bbc` altérés, aucun plantage |
+| Vérification avant exécution | ✅ | essai du 31 décembre : 12 000 `.bbc` altérés, aucun plantage |
 
 ## Section 11 : compilation native
 
@@ -134,7 +135,7 @@ Incompatibilité : `Option` ne peut plus nommer un type à vous, et `const` et
 | `fmt`, `clippy -D warnings`, `cargo test` | ✅ | sous Linux |
 | Tests de propriétés, benchmarks | ❌ | |
 | CI Windows, Linux, macOS | 🟡 | écrite, **pas encore vérifiée** (ce dépôt n'a pas de distant) |
-| Sources et bytecode malformés | ✅ | essai du 30 décembre : 10 000 sources mutées, aucun plantage |
+| Sources et bytecode malformés | ✅ | essai du 31 décembre : 16 000 sources mutées, aucun plantage |
 | Limites de ressources | 🟡 | mémoire totale non plafonnée |
 | Accès aux fichiers contrôlé | ✅ | `--allow-fs`, tout ou rien |
 | FFI fermé par défaut, pas de scripts de build | ✅ | `--allow-ffi` |
@@ -167,5 +168,5 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Le cœur du langage : traits, puis génériques.
+1. Le cœur du langage : les génériques.
 2. BPM, puis les exécutables natifs.

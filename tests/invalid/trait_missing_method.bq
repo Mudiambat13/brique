@@ -1,0 +1,4 @@
+// error: `impl Shape for Sq` is missing `area`
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Shape for Sq { }

@@ -1,0 +1,2 @@
+// error: takes `self` as its first parameter
+trait S { fn a(x: Int); }

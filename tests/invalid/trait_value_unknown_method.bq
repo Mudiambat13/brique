@@ -1,0 +1,6 @@
+// error: `Shape` has no method `grow`
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Shape for Sq { fn area(self) -> Int { return self.side; } }
+let s: Shape = Sq { side: 1 };
+s.grow();

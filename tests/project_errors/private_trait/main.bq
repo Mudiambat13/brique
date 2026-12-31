@@ -1,0 +1,4 @@
+// error: `shapes::Vault::code` is private to module `shapes`
+import shapes;
+
+print(shapes::Vault { n: 1 }.code());

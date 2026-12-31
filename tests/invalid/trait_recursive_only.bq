@@ -1,0 +1,4 @@
+// error: has no finite values
+trait T { fn a(self); }
+struct A { t: T }
+impl T for A { fn a(self) { } }

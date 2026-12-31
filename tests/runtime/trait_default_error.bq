@@ -1,0 +1,15 @@
+// runtime-error: division by zero
+trait Ratio {
+    fn parts(self) -> Int;
+    fn each(self) -> Int {
+        return 100 / self.parts();
+    }
+}
+struct Cake { parts: Int }
+impl Ratio for Cake {
+    fn parts(self) -> Int {
+        return self.parts;
+    }
+}
+let c: Ratio = Cake { parts: 0 };
+print(c.each());

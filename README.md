@@ -35,8 +35,8 @@ warnings. Only what is listed below exists; the rest of the
 * `Result<T, E>` with `Ok`, `Err`, `match` and `?`: I/O failures and invalid
   number input are values the program can handle
 * `Option<T>` with `Some`, `None`, `match` and `?`; there is no null
-* Structs and enums with methods (`impl`), and constants computed by the
-  compiler (`const`)
+* Structs and enums with methods (`impl`), traits with default methods, usable
+  as types (`List<Shape>`), and constants computed by the compiler (`const`)
 * Cooperative tasks: `async fn`, `await`, `yield_now()` (one thread, no
   parallelism, no timers or channels)
 * Calls into C: `extern "lib" fn` with `Int`, `Int32`, `Float` and `Unit` only,
@@ -49,8 +49,8 @@ warnings. Only what is listed below exists; the rest of the
   before they run
 * VM resource limits (instruction count, string size)
 
-Not yet implemented: traits, generics (beyond the built-in containers),
-parallelism, the other numeric types, the package manager.
+Not yet implemented: generics (beyond the built-in containers), parallelism,
+the other numeric types, the package manager.
 
 ## Projects
 

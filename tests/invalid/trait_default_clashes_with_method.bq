@@ -1,0 +1,5 @@
+// error: which trait `Shape` also provides
+trait Shape { fn area(self) -> Int { return 0; } }
+struct Sq { side: Int }
+impl Sq { fn area(self) -> Int { return 1; } }
+impl Shape for Sq { }

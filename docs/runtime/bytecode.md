@@ -110,7 +110,16 @@ jumps.
 
 The built-in `Result` and `Option` are ordinary enums that the compiler always
 puts at indexes 0 (`Ok` is variant 0, `Err` is variant 1) and 1 (`Some` is
-variant 0, `None` is variant 1); user enums follow. The verifier
+variant 0, `None` is variant 1); user enums follow.
+
+A trait used as a type also has an enum, after the user's, named `dyn Name`: one
+variant per implementing type, carrying the value (a trait nobody implements has
+one variant without a value, never built). A method call through the trait is an
+ordinary `CALL` to a generated function that picks the implementation with
+`IS_VARIANT`, so traits add no instruction. `print` writes such a value as the
+value inside; a space cannot occur in a user type name.
+
+The verifier
 rejects a module that uses a `Result`-returning `IO` or `STR` function unless
 enum 0 has that shape. `?` also has no instruction of its own: the result is kept in a
 hidden local, and on `Err` the function pops whatever the unfinished expression

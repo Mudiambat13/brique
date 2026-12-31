@@ -1,0 +1,13 @@
+trait Secret {
+    fn code(self) -> Int;
+}
+
+pub struct Vault {
+    n: Int
+}
+
+impl Secret for Vault {
+    fn code(self) -> Int {
+        return self.n;
+    }
+}

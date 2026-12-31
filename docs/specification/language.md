@@ -24,9 +24,11 @@ UTF-8. A leading byte-order mark is ignored. Line endings may be `\n` or
 | `Result<T, E>` | `Ok(T)` or `Err(E)`; see [Results](#results) |
 | `Option<T>` | `Some(T)` or `None`; see [Options](#options) |
 | `Name` | a struct declared with `struct Name { ... }` or an enum declared with `enum Name { ... }` |
+| trait name | a value of any type that implements the trait; see [Traits](#traits) |
 
-There are **no implicit conversions**. `Int` and `String` never mix; `1 + "a"`
-is a compile error.
+There are **no implicit conversions**, with one exception stated under
+[Traits](#traits): a value can be used where a trait it implements is expected.
+`Int` and `String` never mix; `1 + "a"` is a compile error.
 
 ### Lists and tuples
 
@@ -345,7 +347,7 @@ match p { shapes::Point { x, .. } => { print(x); } }
   literals and types (`b::P { .. }`, `x: b::P`), enums (`b::E::V(..)`) and
   patterns. Items of the module itself are used unqualified.
 * Only items declared `pub` (`pub const`, `pub fn`, `pub struct`, `pub enum`,
-  and `pub fn` inside `impl`) can be used from other modules; fields of a public struct are all accessible.
+  `pub trait`, and `pub fn` inside `impl`) can be used from other modules; fields of a public struct are all accessible.
 * A module file contains only declarations and `import`s; statements belong in
   the entry file. Imports must come before the code that uses them.
 * Imports may be circular. Two imports with the same last segment in one file
@@ -430,7 +432,62 @@ print(c.scaled(2.0).radius);               // 4.0
 * Methods may be `async`. Like other items they are private to their module
   unless written `pub fn`.
 * Built-in types have no methods: write `len(xs)`, not `xs.len()`.
-* Traits are not implemented yet.
+
+### Traits
+
+A trait lists methods that several types provide. A method with a body is a
+default, which a type keeps unless it writes its own:
+
+```bq
+trait Shape {
+    fn area(self) -> Int;                       // required
+    fn describe(self) -> String {               // default
+        return "shape of area {self.area()}";
+    }
+}
+
+struct Square { side: Int }
+
+impl Shape for Square {
+    fn area(self) -> Int { return self.side * self.side; }
+}
+
+fn total(shapes: List<Shape>) -> Int {
+    var sum = 0;
+    for s in shapes { sum += s.area(); }
+    return sum;
+}
+
+print(Square { side: 3 }.describe());           // shape of area 9
+print(total([Square { side: 1 }, Square { side: 2 }]));   // 5
+```
+
+* `impl Trait for Type` needs a struct or enum declared in the same module (the
+  trait may come from another one, written `module::Trait`). It provides every
+  required method, with the same parameter and return types, and nothing that
+  the trait does not declare.
+* Every method of a trait takes `self` first. A trait method cannot be `async`
+  yet, and a trait has no associated functions, constants or types.
+* A type has one method of each name: two traits, or a trait and an `impl` of
+  the type itself, cannot both give it `area`.
+* A trait name is also a type. Where that type is expected (a parameter, a
+  return value, a field, an annotated variable, an element of a `List<Shape>`,
+  a `Some(..)`), a value of an implementing type is accepted. This is the only
+  conversion that is not written out. It applies to a value, not to what holds
+  it: a `List<Square>` is not a `List<Shape>`, and `[square, circle]` needs the
+  annotation `List<Shape>`.
+* There is no way back: a value seen through a trait offers the trait's methods
+  only, and cannot be matched to find which type it holds.
+* A default body is checked once, and sees `self` as the trait: it can call the
+  trait's methods, not read the fields of a particular type.
+* `print` shows the value itself. `==` is true for the same type and equal
+  contents.
+* Trait methods are as visible as the trait: with `pub trait` they can be used
+  from other modules.
+* A trait declares at most 255 methods, at most 255 types may implement it, and
+  a program has at most 10000 methods across all its trait implementations. A
+  call through a trait tests the implementing types one after another.
+* `--native` does not support traits.
 
 ### Enums and `match`
 

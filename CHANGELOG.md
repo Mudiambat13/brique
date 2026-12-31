@@ -10,6 +10,12 @@ The bytecode format is now version 18: `.bbc` files from 0.9.0 must be
 recompiled.
 
 ### Added
+- Traits: `trait Shape { fn area(self) -> Int; .. }` with default methods, and
+  `impl Shape for Type`. A trait name is a type: a value of an implementing type
+  is accepted where it is expected, and its methods are chosen at run time.
+  `trait` is no longer a reserved word; no word is reserved any more. A trait
+  declares at most 255 methods, and a program at most 10000 methods across
+  all its trait implementations.
 - `Option<T>` with `Some(..)` / `None`, `match` patterns, the `?` operator and
   `is_some`, `is_none`, `unwrap`, `unwrap_or`. **Breaking:** `Option` can no
   longer be the name of a struct or enum.

@@ -1,0 +1,5 @@
+// error: `Shape` is already implemented for `Sq`
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Shape for Sq { fn area(self) -> Int { return self.side; } }
+impl Shape for Sq { }

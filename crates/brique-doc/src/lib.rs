@@ -2,8 +2,8 @@
 //!
 //! Token based, like the formatter: it never parses expressions. A doc comment
 //! is the run of `///` lines that ends on the line just above a top-level
-//! `const`, `fn`, `struct` or `enum` (with an optional `pub`), or above a
-//! function of an `impl` block. `//!` lines at the very
+//! `const`, `fn`, `struct`, `enum` or `trait` (with an optional `pub`), or
+//! above a method of an `impl` block or of a trait. `//!` lines at the very
 //! top of a file document the module. Signatures are taken from the source
 //! text, so they are exactly what the author wrote (normalized by the
 //! formatter).
@@ -14,8 +14,10 @@ use brique_lexer::{lex, Token, TokenKind};
 pub enum ItemKind {
     Constant,
     Function,
-    /// A function of an `impl` block; its name is `Type::name`.
+    /// A function of an `impl` block (`Type::name`) or of a trait
+    /// (`Trait::name`).
     Method,
+    Trait,
     Struct,
     Enum,
 }
@@ -107,8 +109,9 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
         return doc;
     }
     let mut depth = 0i64;
-    // The type of the `impl` block being read.
-    let mut owner: Option<String> = None;
+    // The type of the `impl` block, or the trait, being read, and whether
+    // its methods are public.
+    let mut owner: Option<(String, bool)> = None;
     let mut i = 0;
     while i < tokens.len() {
         let t = &tokens[i];
@@ -121,8 +124,16 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
                 }
             }
             TokenKind::Impl if depth == 0 => {
-                if let Some(TokenKind::Ident(n)) = tokens.get(i + 1).map(|t| &t.kind) {
-                    owner = Some(n.clone());
+                // `impl Type` or `impl Trait for Type`
+                let header = tokens[i + 1..]
+                    .iter()
+                    .take_while(|t| !matches!(t.kind, TokenKind::LBrace | TokenKind::Eof));
+                let type_at = header
+                    .enumerate()
+                    .find(|(_, t)| t.kind == TokenKind::For)
+                    .map_or(i + 1, |(at, _)| i + 2 + at);
+                if let Some(TokenKind::Ident(n)) = tokens.get(type_at).map(|t| &t.kind) {
+                    owner = Some((n.clone(), false));
                 }
             }
             _ => {}
@@ -136,6 +147,7 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
                     | TokenKind::Const
                     | TokenKind::Struct
                     | TokenKind::Enum
+                    | TokenKind::Trait
             ) || is_extern(&tokens, i));
         // `pub`, `async` or `extern "lib"` already started this item.
         if !starts_item {
@@ -159,6 +171,7 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
             TokenKind::Fn => Some(ItemKind::Function),
             TokenKind::Struct => Some(ItemKind::Struct),
             TokenKind::Enum => Some(ItemKind::Enum),
+            TokenKind::Trait => Some(ItemKind::Trait),
             _ => None,
         }) else {
             i += 1;
@@ -179,10 +192,18 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
             extent(&tokens, kw, &kind)
         };
         let slice = &src[t.span.start..tokens[end_tok].span.end];
+        let mut public = public;
         let (kind, item_name) = match &owner {
-            Some(o) => (ItemKind::Method, format!("{o}::{item_name}")),
+            Some((o, shown)) => {
+                public |= *shown;
+                (ItemKind::Method, format!("{o}::{item_name}"))
+            }
             None => (kind, item_name),
         };
+        // the methods of a trait follow, inside its braces
+        if kind == ItemKind::Trait {
+            owner = Some((item_name.clone(), public));
+        }
         doc.items.push(Item {
             kind,
             name: item_name,
@@ -222,6 +243,8 @@ fn extent(tokens: &[Token], kw: usize, kind: &ItemKind) -> (usize, usize) {
             TokenKind::LParen => paren += 1,
             TokenKind::RParen => paren -= 1,
             TokenKind::LBrace if paren == 0 => break,
+            // a trait method without a body
+            TokenKind::Semi if paren == 0 && *kind == ItemKind::Function => return (j, j + 1),
             TokenKind::Eof => return (j.saturating_sub(1), j),
             _ => {}
         }
@@ -247,6 +270,8 @@ fn extent(tokens: &[Token], kw: usize, kind: &ItemKind) -> (usize, usize) {
     let last = k.min(tokens.len() - 1);
     match kind {
         ItemKind::Function => (j.saturating_sub(1), last + 1),
+        // only the name: the methods are read next
+        ItemKind::Trait => (j.saturating_sub(1), j),
         _ => (last, last + 1),
     }
 }
@@ -269,6 +294,7 @@ pub fn render(title: &str, modules: &[ModuleDoc]) -> String {
         for (kind, heading) in [
             (ItemKind::Constant, "Constants"),
             (ItemKind::Function, "Functions"),
+            (ItemKind::Trait, "Traits"),
             (ItemKind::Method, "Methods"),
             (ItemKind::Struct, "Structs"),
             (ItemKind::Enum, "Enums"),
@@ -390,6 +416,32 @@ mod tests {
         assert_eq!(m.items[1].signature, "pub fn x(self) -> Int");
         assert_eq!(m.items[1].doc, "The x coordinate.");
         assert!(render("demo", &[m]).contains("## Methods"));
+    }
+
+    #[test]
+    fn traits_and_their_methods_are_documented() {
+        let m = document(
+            "",
+            "/// Shapes.\npub trait Shape {\n    /// Its area.\n    fn area(self) -> Int;\n    fn twice(self) -> Int { return self.area() * 2; }\n}\nstruct S { x: Int }\nimpl Shape for S {\n    fn area(self) -> Int { return 1; }\n}\nfn after() {}\n",
+        );
+        let seen: Vec<(&str, bool, &str)> = m
+            .items
+            .iter()
+            .map(|i| (i.name.as_str(), i.public, i.signature.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("Shape", true, "pub trait Shape"),
+                ("Shape::area", true, "fn area(self) -> Int;"),
+                ("Shape::twice", true, "fn twice(self) -> Int"),
+                ("S", false, "struct S { x: Int }"),
+                ("S::area", false, "fn area(self) -> Int"),
+                ("after", false, "fn after()"),
+            ]
+        );
+        assert_eq!(m.items[1].doc, "Its area.");
+        assert!(render("demo", &[m]).contains("## Traits"));
     }
 
     #[test]

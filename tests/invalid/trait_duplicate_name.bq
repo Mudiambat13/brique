@@ -1,0 +1,4 @@
+// error: type `Sq` is already defined
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+trait Sq { fn a(self); }

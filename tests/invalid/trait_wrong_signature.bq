@@ -1,0 +1,4 @@
+// error: `Sq::area` does not match trait `Shape`
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Shape for Sq { fn area(self) -> Float { return 1.0; } }

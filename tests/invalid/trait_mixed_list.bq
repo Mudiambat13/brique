@@ -1,0 +1,7 @@
+// error: expected `Sq`, found `Ci`
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Shape for Sq { fn area(self) -> Int { return self.side; } }
+struct Ci { r: Int }
+impl Shape for Ci { fn area(self) -> Int { return 3; } }
+let a = [Sq { side: 1 }, Ci { r: 1 }];

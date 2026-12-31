@@ -1,0 +1,4 @@
+// error: takes the visibility of the trait
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Shape for Sq { pub fn area(self) -> Int { return 1; } }

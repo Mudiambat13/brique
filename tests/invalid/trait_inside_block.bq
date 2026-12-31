@@ -1,0 +1,4 @@
+// error: traits can only be declared at the top level
+fn f() {
+    trait T { }
+}

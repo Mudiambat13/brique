@@ -44,10 +44,9 @@
     "keywords": {
       "patterns": [
         { "name": "keyword.control.brique", "match": "\\b(if|else|while|for|in|loop|break|continue|return|match|await)\\b" },
-        { "name": "keyword.declaration.brique", "match": "\\b(let|var|const|fn|struct|enum|impl|import|pub|async)\\b" },
+        { "name": "keyword.declaration.brique", "match": "\\b(let|var|const|fn|struct|enum|trait|impl|import|pub|async)\\b" },
         { "name": "constant.language.boolean.brique", "match": "\\b(true|false)\\b" },
-        { "name": "variable.language.self.brique", "match": "\\bself\\b" },
-        { "name": "invalid.illegal.reserved.brique", "match": "\\b(trait)\\b" }
+        { "name": "variable.language.self.brique", "match": "\\bself\\b" }
       ]
     },
     "types": {
@@ -61,7 +60,7 @@
     "functions": {
       "patterns": [
         { "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "keyword.declaration.brique" }, "2": { "name": "entity.name.function.brique" } } },
-        { "match": "\\b(struct|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "keyword.declaration.brique" }, "2": { "name": "entity.name.type.brique" } } }
+        { "match": "\\b(struct|enum|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "keyword.declaration.brique" }, "2": { "name": "entity.name.type.brique" } } }
       ]
     }
   }

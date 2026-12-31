@@ -1,0 +1,24 @@
+import shapes;
+
+struct Line {
+    length: Int
+}
+
+impl shapes::Shape for Line {
+    fn area(self) -> Int {
+        return 0;
+    }
+}
+
+fn sum(all: List<shapes::Shape>) -> Int {
+    var total = 0;
+    for s in all {
+        total += s.doubled();
+    }
+    return total;
+}
+
+let big: shapes::Shape = shapes::Square { side: 3 };
+print(sum([big, Line { length: 4 }, shapes::unit()]));
+print(shapes::Square { side: 2 }.doubled());
+print(big);

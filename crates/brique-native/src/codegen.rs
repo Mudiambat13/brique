@@ -732,6 +732,9 @@ impl Gen<'_, '_> {
             ExprKind::EnumNew { def: 0 | 1, .. } | ExprKind::Unwrap(_) | ExprKind::Try { .. } => {
                 return unsupported("`Result` and `Option` values", line)
             }
+            ExprKind::EnumNew { .. } if matches!(e.ty, Type::Trait(_)) => {
+                return unsupported("traits", line)
+            }
             ExprKind::EnumNew { .. } | ExprKind::IsVariant { .. } => {
                 return unsupported("enums", line)
             }

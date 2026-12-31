@@ -1,8 +1,15 @@
 (* BRIQUE 0.4.0-dev grammar. Notation: ISO-style EBNF; {x} zero or more, [x] optional. *)
 
-program        = { const_decl | function | struct_decl | enum_decl | impl_block | statement } ;
+program        = { const_decl | function | struct_decl | enum_decl | trait_decl
+                 | impl_block | statement } ;
 
-impl_block     = "impl" , identifier , "{" , { [ "pub" ] , method } , "}" ;
+trait_decl     = "trait" , identifier , "{" , { trait_method } , "}" ;
+trait_method   = "fn" , identifier , "(" , "self" , { "," , param } , [ "," ] , ")" ,
+                 [ "->" , type ] , ( block | ";" ) ;
+
+impl_block     = "impl" , [ identifier , [ "::" , identifier ] , "for" ] , identifier ,
+                 "{" , { [ "pub" ] , method } , "}" ;
+                 (* with `for`: no "pub" and no "async" *)
 method         = [ "async" ] , "fn" , identifier , "(" , [ receiver_or_params ] , ")" ,
                  [ "->" , type ] , block ;
 receiver_or_params = ( "self" | param ) , { "," , param } , [ "," ] ;
@@ -41,7 +48,7 @@ pattern        = "_" | identifier | [ "-" ] integer | "true" | "false" | string
                | ( "Ok" | "Err" | "Some" ) , "(" , [ pattern ] , ")"
                | "(" , pattern , ")" ;
 import_decl   = "import" , identifier , { ( "::" | "." ) , identifier } , ";" ;   (* at most 8 segments *)
-visibility    = [ "pub" ] ;   (* before const, fn, struct, enum *)
+visibility    = [ "pub" ] ;   (* before const, fn, struct, enum, trait *)
 (* qualified_name = alias "::" identifier, where alias is the last segment of an import *)
 struct_pattern = identifier , "{" , [ field_pat , { "," , field_pat } , [ "," ] ] , [ ".." ] , "}" ;
 field_pat     = identifier , [ ":" , pattern ] ;
@@ -91,6 +98,3 @@ string         = '"' , { char | escape | "{{" | "}}" | hole } , '"' ;
 hole           = "{" , expression , "}" ;   (* interpolation; `char` excludes braces *)
 escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
 comment        = "//" , { any - newline } | "/*" , { any } , "*/" ;
-
-(* Reserved, not yet usable:
-   trait                                          *)

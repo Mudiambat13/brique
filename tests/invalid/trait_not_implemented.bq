@@ -1,0 +1,4 @@
+// error: expected `Shape`, found `Sq`
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+let s: Shape = Sq { side: 1 };

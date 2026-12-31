@@ -16,6 +16,42 @@ pub struct Program {
     pub imports: Vec<ImportDecl>,
     /// Top-level `const` declarations, in source order.
     pub consts: Vec<ConstDecl>,
+    /// `trait` declarations, in source order.
+    pub traits: Vec<TraitDecl>,
+    /// `impl Trait for Type` blocks, in source order.
+    pub impls: Vec<TraitImpl>,
+}
+
+/// `trait Name { fn method(self, ..) .. }`
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraitDecl {
+    pub public: bool,
+    pub name: Ident,
+    pub methods: Vec<TraitMethod>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraitMethod {
+    /// Named `Trait.method`; `owner` is the trait, and so is the type of
+    /// `self`. The body is empty when `has_body` is false.
+    pub decl: FnDecl,
+    /// `true` for a default method.
+    pub has_body: bool,
+}
+
+/// `impl Trait for Type { .. }`
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraitImpl {
+    /// The trait as written, possibly `alias::Name`.
+    pub trait_name: Ident,
+    pub owner: Ident,
+    /// Named `Type.method`, with `owner` set, like the functions of an
+    /// inherent `impl` block.
+    pub methods: Vec<FnDecl>,
+    /// The module the block is in (`""` for the entry file).
+    pub module: String,
+    pub span: Span,
 }
 
 /// `const NAME: Type = expression;` — a value computed by the compiler.

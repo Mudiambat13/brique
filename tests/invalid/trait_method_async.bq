@@ -1,0 +1,4 @@
+// error: a method of a trait cannot be `async` yet
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Shape for Sq { async fn area(self) -> Int { return 1; } }

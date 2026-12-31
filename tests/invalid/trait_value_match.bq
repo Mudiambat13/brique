@@ -1,0 +1,9 @@
+// error: `Shape` is a trait
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Shape for Sq { fn area(self) -> Int { return self.side; } }
+let s: Shape = Sq { side: 1 };
+match s {
+    Shape::Sq(x) => { }
+    _ => { }
+}

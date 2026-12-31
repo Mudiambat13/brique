@@ -52,6 +52,8 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
     let mut enums = Vec::new();
     let mut imports = Vec::new();
     let mut consts = Vec::new();
+    let mut traits = Vec::new();
+    let mut impls = Vec::new();
     while !p.at(&TokenKind::Eof) && !p.too_many_errors() {
         let before = p.pos;
         let depth = p.depth;
@@ -66,13 +68,14 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
                         | TokenKind::Enum
                         | TokenKind::Struct
                         | TokenKind::Const
+                        | TokenKind::Trait
                 )
             {
                 let span = p.cur().span;
                 p.diags.push(
                     Diagnostic::error(
                         format!(
-                            "expected `fn`, `struct`, `enum` or `const` after `pub`, found {}",
+                            "expected `fn`, `struct`, `enum`, `trait` or `const` after `pub`, found {}",
                             p.cur().kind.describe()
                         ),
                         span,
@@ -96,7 +99,9 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
         } else if p.at(&TokenKind::Import) {
             p.import_decl().map(|d| imports.push(d))
         } else if p.at(&TokenKind::Impl) {
-            p.impl_block(&mut funcs)
+            p.impl_block(&mut funcs, &mut impls)
+        } else if p.at(&TokenKind::Trait) {
+            p.trait_decl(public).map(|d| traits.push(d))
         } else if p.at(&TokenKind::Const) {
             p.const_decl(public).map(|d| consts.push(d))
         } else {
@@ -123,12 +128,25 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
             stmts,
             imports,
             consts,
+            traits,
+            impls,
         },
         p.diags,
     )
 }
 
 type PResult<T> = Result<T, ()>;
+
+/// What follows a function's signature.
+#[derive(Clone, Copy, PartialEq)]
+enum Body {
+    /// `{ .. }`
+    Required,
+    /// `;`, as after `extern fn`.
+    Extern,
+    /// Either, as in a trait.
+    Optional,
+}
 
 struct Parser {
     /// Names introduced by `import`; `alias::name` is read as one qualified name.
@@ -261,6 +279,7 @@ impl Parser {
                 | TokenKind::Var
                 | TokenKind::Const
                 | TokenKind::Impl
+                | TokenKind::Trait
                 | TokenKind::If
                 | TokenKind::While
                 | TokenKind::For
@@ -308,6 +327,7 @@ impl Parser {
             TokenKind::Async => ("functions", "async fn"),
             TokenKind::Struct => ("structs", "struct"),
             TokenKind::Impl => ("`impl` blocks", "impl"),
+            TokenKind::Trait => ("traits", "trait"),
             _ => ("enums", "enum"),
         };
         self.skip_braces();
@@ -335,7 +355,8 @@ impl Parser {
             | TokenKind::Async
             | TokenKind::Struct
             | TokenKind::Enum
-            | TokenKind::Impl => self.top_level_only(),
+            | TokenKind::Impl
+            | TokenKind::Trait => self.top_level_only(),
             TokenKind::LBrace => {
                 let b = self.block()?;
                 Ok(Stmt {
@@ -344,13 +365,6 @@ impl Parser {
                 })
             }
             TokenKind::Ident(_) if self.assign_ahead() => self.assign_stmt(),
-            TokenKind::Reserved(w) => {
-                let (w, span) = (w.clone(), self.cur().span);
-                self.err(
-                    Diagnostic::error(format!("`{w}` is reserved but not implemented yet"), span)
-                        .with_note("this word is reserved for a future version of BRIQUE"),
-                )
-            }
             TokenKind::RBrace => {
                 let span = self.cur().span;
                 self.err(Diagnostic::error("unmatched `}`", span))
@@ -654,7 +668,7 @@ impl Parser {
                 span,
             ));
         }
-        let mut f = self.fn_decl_inner(public, true)?;
+        let mut f = self.fn_decl_inner(public, Body::Extern)?.0;
         f.span = Span::new(start, f.span.end);
         f.ext = Some(ExternDecl {
             lib,
@@ -701,19 +715,23 @@ impl Parser {
         Ok(f)
     }
 
-    /// `impl Type { fn ... }`: each function is returned as `Type.name`.
-    fn impl_block(&mut self, funcs: &mut Vec<FnDecl>) -> PResult<()> {
-        self.advance(); // `impl`
-        let name = self.ident("as the type name after `impl`")?;
+    /// `impl Type { fn ... }`, whose functions are returned as `Type.name`,
+    /// or `impl Trait for Type { fn ... }`.
+    fn impl_block(&mut self, funcs: &mut Vec<FnDecl>, impls: &mut Vec<TraitImpl>) -> PResult<()> {
+        let start = self.advance().span.start; // `impl`
+        let mut name = self.ident("as the type name after `impl`")?;
+        let (qname, qspan) = self.qualified_name(name.name, name.span);
+        name = Ident {
+            name: qname,
+            span: qspan,
+        };
+        let mut implemented = None;
         if self.at(&TokenKind::For) {
-            let span = self.cur().span;
-            self.skip_braces();
-            return self.err(
-                Diagnostic::error("traits are not implemented yet", span)
-                    .with_note("write the methods in `impl Type { .. }`"),
-            );
+            self.advance();
+            implemented = Some(name);
+            name = self.ident("as the type name after `for`")?;
         }
-        if self.at(&TokenKind::ColonColon) {
+        if self.at(&TokenKind::ColonColon) || name.name.contains("::") {
             let span = self.cur().span;
             self.skip_braces();
             return self.err(
@@ -723,11 +741,22 @@ impl Parser {
         }
         self.expect(TokenKind::LBrace, " after the type name")?;
         self.owner = Some(name.name.clone());
+        let mut methods = Vec::new();
         while !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Eof) && !self.too_many_errors() {
             let before = self.pos;
             let depth = self.depth;
             let public = self.at(&TokenKind::Pub);
             if public {
+                if implemented.is_some() {
+                    let span = self.cur().span;
+                    self.diags.push(
+                        Diagnostic::error(
+                            "a method of a trait takes the visibility of the trait",
+                            span,
+                        )
+                        .with_note("remove `pub`"),
+                    );
+                }
                 self.advance();
             }
             let res = if self.at(&TokenKind::Fn) {
@@ -746,7 +775,7 @@ impl Parser {
                 Ok(mut f) => {
                     f.owner = Some(name.clone());
                     f.name.name = format!("{}.{}", name.name, f.name.name);
-                    funcs.push(f);
+                    methods.push(f);
                 }
                 Err(()) => {
                     self.depth = depth;
@@ -756,7 +785,84 @@ impl Parser {
         }
         self.owner = None;
         self.expect(TokenKind::RBrace, " to close the `impl` block")?;
+        match implemented {
+            Some(trait_name) => impls.push(TraitImpl {
+                trait_name,
+                owner: name,
+                methods,
+                module: String::new(),
+                span: Span::new(start, self.prev_end()),
+            }),
+            None => funcs.append(&mut methods),
+        }
         Ok(())
+    }
+
+    /// `trait Name { fn a(self); fn b(self) { .. } }`
+    fn trait_decl(&mut self, public: bool) -> PResult<TraitDecl> {
+        let start = self.advance().span.start; // `trait`
+        let name = self.ident("as the trait name after `trait`")?;
+        self.expect(TokenKind::LBrace, " after the trait name")?;
+        self.owner = Some(name.name.clone());
+        let mut methods: Vec<TraitMethod> = Vec::new();
+        while !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Eof) && !self.too_many_errors() {
+            let before = self.pos;
+            let depth = self.depth;
+            match self.trait_method(&name) {
+                Ok(m) => methods.push(m),
+                Err(()) => {
+                    self.depth = depth;
+                    self.recover_method(before);
+                }
+            }
+        }
+        self.owner = None;
+        self.expect(TokenKind::RBrace, " to close the trait")?;
+        Ok(TraitDecl {
+            public,
+            name,
+            methods,
+            span: Span::new(start, self.prev_end()),
+        })
+    }
+
+    fn trait_method(&mut self, owner: &Ident) -> PResult<TraitMethod> {
+        let span = self.cur().span;
+        if self.at(&TokenKind::Pub) {
+            self.diags.push(
+                Diagnostic::error(
+                    "a method of a trait takes the visibility of the trait",
+                    span,
+                )
+                .with_note("remove `pub`"),
+            );
+            self.advance();
+        }
+        if self.at(&TokenKind::Async) {
+            let span = self.cur().span;
+            return self.err(Diagnostic::error(
+                "a trait method cannot be `async` yet",
+                span,
+            ));
+        }
+        if !self.at(&TokenKind::Fn) {
+            let span = self.cur().span;
+            let found = self.cur().kind.describe();
+            return self.err(Diagnostic::error(
+                format!("expected `fn` in this trait, found {found}"),
+                span,
+            ));
+        }
+        let (mut decl, has_body) = self.fn_decl_inner(false, Body::Optional)?;
+        if decl.params.first().is_none_or(|p| p.name.name != "self") {
+            self.diags.push(Diagnostic::error(
+                "a method of a trait takes `self` as its first parameter",
+                decl.name.span,
+            ));
+        }
+        decl.owner = Some(owner.clone());
+        decl.name.name = format!("{}.{}", owner.name, decl.name.name);
+        Ok(TraitMethod { decl, has_body })
     }
 
     /// Skip to the end of the next `{ .. }`, to recover from a declaration
@@ -809,10 +915,11 @@ impl Parser {
     }
 
     fn fn_decl(&mut self, public: bool) -> PResult<FnDecl> {
-        self.fn_decl_inner(public, false)
+        Ok(self.fn_decl_inner(public, Body::Required)?.0)
     }
 
-    fn fn_decl_inner(&mut self, public: bool, is_extern: bool) -> PResult<FnDecl> {
+    /// The declaration, and whether it was written with a body.
+    fn fn_decl_inner(&mut self, public: bool, wanted: Body) -> PResult<(FnDecl, bool)> {
         let start = self.advance().span.start; // `fn`
         let name = self.ident("as the function name")?;
         self.expect(TokenKind::LParen, " after the function name")?;
@@ -849,19 +956,37 @@ impl Parser {
         } else {
             None
         };
-        let body = if is_extern {
-            self.expect_semi(" after an `extern` declaration")?;
+        let has_body = match wanted {
+            Body::Required => true,
+            Body::Extern => false,
+            Body::Optional => !self.at(&TokenKind::Semi),
+        };
+        let body = if !has_body {
+            let note = if wanted == Body::Extern {
+                " after an `extern` declaration"
+            } else {
+                " after a trait method without a body"
+            };
+            self.expect_semi(note)?;
             Block {
                 stmts: Vec::new(),
                 span: Span::new(self.prev_end(), self.prev_end()),
             }
         } else {
+            if wanted == Body::Optional && !self.at(&TokenKind::LBrace) {
+                let span = self.cur().span;
+                let found = self.cur().kind.describe();
+                return self.err(Diagnostic::error(
+                    format!("expected `{{` or `;` after the method, found {found}"),
+                    span,
+                ));
+            }
             self.enter()?;
             let body = self.block();
             self.leave();
             body?
         };
-        Ok(FnDecl {
+        let decl = FnDecl {
             public,
             ext: None,
             is_async: false,
@@ -871,7 +996,8 @@ impl Parser {
             ret,
             span: Span::new(start, self.prev_end()),
             body,
-        })
+        };
+        Ok((decl, has_body))
     }
 
     /// The type of the `self` parameter: the one of the `impl` block.
@@ -1376,10 +1502,6 @@ impl Parser {
                     span,
                 })
             }
-            TokenKind::Reserved(w) => self.err(Diagnostic::error(
-                format!("`{w}` is reserved but not implemented yet"),
-                tok.span,
-            )),
             other => self.err(Diagnostic::error(
                 format!("expected expression, found {}", other.describe()),
                 tok.span,
@@ -2208,11 +2330,27 @@ mod tests {
     }
 
     #[test]
-    fn reserved_words_get_a_clear_error() {
-        let e = errs("trait x;");
-        assert!(e[0].contains("`trait` is reserved"), "{e:?}");
-        let e = errs("let x = trait;");
-        assert!(e[0].contains("`trait` is reserved"), "{e:?}");
+    fn traits_and_their_implementations() {
+        let p = ok(
+            "pub trait S { fn a(self) -> Int; fn b(self) {} } struct P { x: Int } \
+                    impl S for P { fn a(self) -> Int { return 1; } }",
+        );
+        assert!(p.funcs.is_empty());
+        let t = &p.traits[0];
+        assert!(t.public && !t.methods[0].has_body && t.methods[1].has_body);
+        assert_eq!(t.methods[0].decl.name.name, "S.a");
+        assert_eq!(t.methods[0].decl.params[0].ty.name, "S");
+        assert_eq!(p.impls[0].methods[0].name.name, "P.a");
+        assert_eq!(p.impls[0].methods[0].params[0].ty.name, "P");
+    }
+
+    #[test]
+    fn trait_declarations_reject_what_they_cannot_hold() {
+        assert!(errs("trait S { pub fn a(self); }")[0].contains("visibility of the trait"));
+        assert!(errs("trait S { async fn a(self); }")[0].contains("cannot be `async`"));
+        assert!(errs("trait S { fn a(x: Int); }")[0].contains("takes `self`"));
+        assert!(errs("trait S { fn a(self) }")[0].contains("expected `{` or `;`"));
+        assert!(errs("impl S for P { pub fn a(self) {} }")[0].contains("visibility of the trait"));
     }
 
     #[test]

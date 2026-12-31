@@ -1,0 +1,5 @@
+// error: function `Sq::area` is already defined
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Sq { fn area(self) -> Int { return 0; } }
+impl Shape for Sq { fn area(self) -> Int { return self.side; } }

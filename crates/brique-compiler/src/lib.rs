@@ -159,6 +159,18 @@ fn parse_all(file: &SourceFile) -> Result<brique_ast::Program, Vec<Diagnostic>> 
         for e in &mut prog.enums {
             e.name.name.insert_str(0, &prefix);
         }
+        for t in &mut prog.traits {
+            t.name.name.insert_str(0, &prefix);
+            for m in &mut t.methods {
+                m.decl.name.name.insert_str(0, &prefix);
+            }
+        }
+        for i in &mut prog.impls {
+            i.module = part.module.clone();
+            for f in &mut i.methods {
+                f.name.name.insert_str(0, &prefix);
+            }
+        }
         // standard modules that no file replaces need nothing further
         prog.imports.retain(|imp| {
             let target = imp.target();
@@ -181,7 +193,7 @@ fn parse_all(file: &SourceFile) -> Result<brique_ast::Program, Vec<Diagnostic>> 
             if let Some(s) = prog.stmts.first() {
                 diags.push(
                     Diagnostic::error("a module can only contain declarations", s.span)
-                        .with_note("put statements in the entry file; modules hold `const`, `fn`, `struct`, `enum` and `import`"),
+                        .with_note("put statements in the entry file; modules hold `const`, `fn`, `struct`, `enum`, `trait`, `impl` and `import`"),
                 );
             }
         }
@@ -189,6 +201,8 @@ fn parse_all(file: &SourceFile) -> Result<brique_ast::Program, Vec<Diagnostic>> 
         merged.consts.append(&mut prog.consts);
         merged.structs.append(&mut prog.structs);
         merged.enums.append(&mut prog.enums);
+        merged.traits.append(&mut prog.traits);
+        merged.impls.append(&mut prog.impls);
         merged.imports.append(&mut prog.imports);
         merged.stmts.append(&mut prog.stmts);
     }

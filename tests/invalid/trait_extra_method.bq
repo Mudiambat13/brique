@@ -1,0 +1,7 @@
+// error: trait `Shape` has no method `name`
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Shape for Sq {
+    fn area(self) -> Int { return 1; }
+    fn name(self) { }
+}

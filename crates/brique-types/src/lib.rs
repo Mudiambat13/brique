@@ -32,6 +32,9 @@ pub enum Type {
     Result(Box<Type>, Box<Type>),
     /// `Option<T>`: the built-in enum `Some(T) | None`.
     Option(Box<Type>),
+    /// A user-declared trait used as a type: a value of any type that
+    /// implements it, identified by the trait's (unique) name.
+    Trait(String),
 }
 
 impl Type {
@@ -91,7 +94,7 @@ impl fmt::Display for Type {
             Type::String => f.write_str("String"),
             Type::Unit => f.write_str("Unit"),
             Type::List(t) => write!(f, "List<{t}>"),
-            Type::Struct(name) | Type::Enum(name) => f.write_str(name),
+            Type::Struct(name) | Type::Enum(name) | Type::Trait(name) => f.write_str(name),
             Type::Map(k, v) => write!(f, "Map<{k}, {v}>"),
             Type::Set(t) => write!(f, "Set<{t}>"),
             Type::Task(t) => write!(f, "Task<{t}>"),

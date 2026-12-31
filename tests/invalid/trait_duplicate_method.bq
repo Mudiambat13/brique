@@ -1,0 +1,2 @@
+// error: declares `a` more than once
+trait S { fn a(self); fn a(self); }

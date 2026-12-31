@@ -1,0 +1,20 @@
+28
+square of area 9
+a 2 by 5 rectangle
+blob of area 4
+group of area 5
+blob of area 0
+25
+square of area 25
+25
+Square { side: 5 }
+now Square { side: 5 }
+true
+false
+Rect { w: 2, h: 3 }
+false
+Scene { main: Square { side: 2 }, extra: Some(Blob::Dot) }
+blob of area 0
+square
+(Blob::Dot, 1)
+Ok(9)

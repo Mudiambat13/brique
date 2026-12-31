@@ -1,0 +1,2 @@
+// error: may finish without returning a value
+trait Shape { fn area(self) -> Int { } }

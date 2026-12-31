@@ -1,2 +1,0 @@
-// error: `trait` is reserved
-trait x;

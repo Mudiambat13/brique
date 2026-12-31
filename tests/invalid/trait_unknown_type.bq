@@ -1,0 +1,4 @@
+// error: there is no struct or enum named `Ring` here
+trait Shape { fn area(self) -> Int; }
+struct Sq { side: Int }
+impl Shape for Ring { }

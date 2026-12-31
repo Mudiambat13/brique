@@ -1,0 +1,25 @@
+trait Ghost {
+    fn boo(self) -> Int;
+    fn hush(self);
+    fn twice(self) -> Int {
+        return self.boo() * 2;
+    }
+}
+
+fn never(ghost: Ghost) -> Int {
+    ghost.hush();
+    return ghost.twice();
+}
+
+struct Haunted {
+    ghost: Option<Ghost>,
+    others: List<Ghost>
+}
+
+trait Marker { }
+struct Tag { id: Int }
+impl Marker for Tag { }
+
+let marked: Marker = Tag { id: 7 };
+print(marked);
+print(Haunted { ghost: None, others: [] });
