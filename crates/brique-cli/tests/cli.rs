@@ -455,7 +455,7 @@ fn usage_errors_exit_2() {
         vec![],
         vec!["frobnicate"],
         vec!["run"],
-        vec!["run", "a.bq", "b.bq"],
+        vec!["run", "a.bq", "--bogus"],
         vec!["check"],
         vec!["compile"],
         vec!["compile", "a.bq", "--bogus"],
@@ -1240,4 +1240,258 @@ fn the_examples_of_the_readme_run() {
         assert!(n >= 8, "{name}: only {n} examples found");
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Runs `src` with the VM, as machine code and as an executable; the three must
+/// agree. `args` go to the program.
+fn three_ways(dir: &Path, src: &str, allow: &[&str], args: &[&str]) -> (String, String, i32) {
+    let file = dir.join("program.bq");
+    fs::write(&file, src).unwrap();
+    let ran = |o: Output| (stdout(&o), stderr(&o), o.status.code().unwrap());
+    let vm = ran(brique()
+        .arg("run")
+        .args(allow)
+        .arg(&file)
+        .arg("--")
+        .args(args)
+        .env("BRIQUE_TEST_VAR", "été")
+        .output()
+        .unwrap());
+    if cfg!(feature = "native") {
+        let native = brique()
+            .args(["run", "--native"])
+            .args(allow)
+            .arg(&file)
+            .arg("--")
+            .args(args)
+            .env("BRIQUE_TEST_VAR", "été")
+            .output()
+            .unwrap();
+        assert_eq!(ran(native), vm, "{src}");
+        let built = brique()
+            .arg("build")
+            .args(allow)
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{}", stderr(&built));
+        let exe = file.with_extension(std::env::consts::EXE_EXTENSION);
+        let own = Command::new(&exe)
+            .args(args)
+            .env("BRIQUE_TEST_VAR", "été")
+            .output()
+            .unwrap();
+        fs::remove_file(&exe).unwrap();
+        assert_eq!(ran(own), vm, "{src}");
+    }
+    vm
+}
+
+fn new_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("brique_{name}_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn folders() {
+    let dir = new_dir("folders");
+    let d = dir.join("data").to_string_lossy().replace('\\', "/");
+    let src = format!(
+        "let d = \"{d}\";\n\
+         print(is_dir(d));\n\
+         print(create_dir(path_join(d, \"a/b\")));\n\
+         print(create_dir(d));\n\
+         print(is_dir(d));\n\
+         let one = path_join(d, \"one.txt\");\n\
+         unwrap(write_file(one, \"été\"));\n\
+         print(is_dir(one));\n\
+         print(file_size(one));\n\
+         print(copy_file(one, path_join(d, \"two.txt\")));\n\
+         print(rename(one, path_join(d, \"three.txt\")));\n\
+         print(list_dir(d));\n\
+         print(read_file(path_join(d, \"two.txt\")));\n\
+         print(remove_file(path_join(d, \"two.txt\")));\n\
+         print(is_err(remove_dir(d)));\n\
+         print(is_err(list_dir(one)));\n\
+         print(is_err(remove_file(one)));\n\
+         print(is_err(file_size(one)));\n\
+         print(is_err(rename(one, d)));\n\
+         print(is_err(copy_file(one, d)));\n\
+         unwrap(remove_file(path_join(d, \"three.txt\")));\n\
+         unwrap(remove_dir(path_join(d, \"a/b\")));\n\
+         unwrap(remove_dir(path_join(d, \"a\")));\n\
+         print(list_dir(d));\n\
+         print(remove_dir(d));\n\
+         print(file_exists(d));\n"
+    );
+    let (out, err, code) = three_ways(&dir, &src, &["--allow-fs"], &[]);
+    assert_eq!(
+        out,
+        "false\nOk()\nOk()\ntrue\nfalse\nOk(5)\nOk()\nOk()\n\
+         Ok([\"a\", \"three.txt\", \"two.txt\"])\nOk(\"été\")\nOk()\n\
+         true\ntrue\ntrue\ntrue\ntrue\ntrue\nOk([])\nOk()\nfalse\n"
+    );
+    assert_eq!((err.as_str(), code), ("", 0));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn system_functions_need_their_permission() {
+    let dir = new_dir("permissions");
+    let kept = dir.join("kept").to_string_lossy().replace('\\', "/");
+    fs::write(dir.join("kept"), "x").unwrap();
+    let all = ["--allow-fs", "--allow-env", "--allow-run", "--allow-ffi"];
+    for (call, option) in [
+        (format!("list_dir(\"{kept}\")"), "--allow-fs"),
+        (format!("create_dir(\"{kept}2\")"), "--allow-fs"),
+        (format!("remove_file(\"{kept}\")"), "--allow-fs"),
+        (format!("remove_dir(\"{kept}\")"), "--allow-fs"),
+        (format!("rename(\"{kept}\", \"{kept}2\")"), "--allow-fs"),
+        (format!("copy_file(\"{kept}\", \"{kept}2\")"), "--allow-fs"),
+        (format!("is_dir(\"{kept}\")"), "--allow-fs"),
+        (format!("file_size(\"{kept}\")"), "--allow-fs"),
+        ("env_var(\"PATH\")".to_string(), "--allow-env"),
+        ("run_command(\"brique\", [])".to_string(), "--allow-run"),
+    ] {
+        // every other permission is not enough
+        let others: Vec<&str> = all.into_iter().filter(|o| *o != option).collect();
+        let name = call.split('(').next().unwrap();
+        let (out, err, code) = three_ways(&dir, &format!("print({call});\n"), &others, &[]);
+        assert_eq!((out.as_str(), code), ("", 3), "{call}");
+        assert!(err.contains(&format!("`{name}` refused")), "{err}");
+        assert!(err.contains(&format!("with {option}")), "{err}");
+        assert!(dir.join("kept").exists() && !dir.join("kept2").exists());
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn arguments_environment_programs_and_exit() {
+    let dir = new_dir("system");
+    let src = format!(
+        "print(args());\n\
+         print(env_var(\"BRIQUE_TEST_VAR\"));\n\
+         print(env_var(\"BRIQUE_TEST_MISSING\"));\n\
+         let brique = \"{}\";\n\
+         match unwrap(run_command(brique, [\"--version\"])) {{\n\
+             (code, text, errors) => {{ print(code); print(starts_with(text, \"brique \")); print(errors); }}\n\
+         }}\n\
+         match unwrap(run_command(brique, [\"check\", \"a b *.bq\"])) {{\n\
+             (code, text, errors) => {{ print(code); print(text); print(contains(errors, \"a b *.bq\")); }}\n\
+         }}\n\
+         print(is_err(run_command(\"no such program\", [])));\n\
+         fn stop(n: Int) {{ if n == 0 {{ exit(7); }} stop(n - 1); }}\n\
+         async fn task() {{ stop(3); }}\n\
+         await task();\n\
+         print(\"never\");\n",
+        env!("CARGO_BIN_EXE_brique").replace('\\', "/")
+    );
+    let (out, err, code) = three_ways(
+        &dir,
+        &src,
+        &["--allow-env", "--allow-run"],
+        &["one", "--two", "", "é *"],
+    );
+    assert_eq!(
+        out,
+        "[\"one\", \"--two\", \"\", \"é *\"]\nSome(\"été\")\nNone\n0\ntrue\n\n4\n\ntrue\ntrue\n"
+    );
+    assert_eq!((err.as_str(), code), ("", 7), "no message for `exit`");
+
+    let (_, err, code) = three_ways(&dir, "exit(256);\n", &[], &[]);
+    assert!(err.contains("between 0 and 255, not 256"), "{err}");
+    assert_eq!(code, 3);
+    let (_, err, code) = three_ways(&dir, "random_int(3, 3);\n", &[], &[]);
+    assert!(err.contains("random_int(3, 3)"), "{err}");
+    assert_eq!(code, 3);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn arguments_of_a_program_on_the_command_line() {
+    let dir = new_dir("arguments");
+    let o = brique()
+        .args(["new", "app"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    let app = dir.join("app");
+    fs::write(app.join("src/main.bq"), "print(args());\n").unwrap();
+    for (args, want) in [
+        (vec!["run"], "[]\n"),
+        (vec!["run", "--", "--fast", "x"], "[\"--fast\", \"x\"]\n"),
+        (
+            vec!["run", "src/main.bq", "x", "--", "--", "y"],
+            "[\"x\", \"--\", \"y\"]\n",
+        ),
+    ] {
+        let o = brique().args(&args).current_dir(&app).output().unwrap();
+        assert_eq!(stdout(&o), want, "{args:?}: {}", stderr(&o));
+    }
+    let o = brique()
+        .args(["run", "src/main.bq", "--fast"])
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stderr(&o).contains("write `--`"), "{}", stderr(&o));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn exit_in_tests_and_in_the_session() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = new_dir("exit");
+    for (code, passes) in [(0, true), (1, false)] {
+        let f = dir.join(format!("t{code}.bq"));
+        fs::write(&f, format!("exit({code});\n")).unwrap();
+        let o = brique().arg("test").arg(&f).output().unwrap();
+        assert_eq!(o.status.success(), passes, "{}", stdout(&o));
+    }
+    let mut child = brique()
+        .arg("repl")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"let l = read_line();\nhello\nl\nexit(5)\nprint(1);\n")
+        .unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(stdout(&o), "Ok(\"hello\")\n");
+    assert_eq!(o.status.code(), Some(5));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_notes_example() {
+    let dir = new_dir("notes");
+    let example = root().join("examples/notes.bq");
+    let run = |args: &[&str]| {
+        let o = brique()
+            .args(["run", "--allow-fs"])
+            .arg(&example)
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        (stdout(&o), o.status.code().unwrap())
+    };
+    assert_eq!(run(&["list"]), ("No notes yet.\n".into(), 0));
+    assert_eq!(run(&["add", "buy", "bricks"]), ("Added.\n".into(), 0));
+    assert_eq!(run(&["add", "build"]).1, 0);
+    let (text, code) = run(&["list"]);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!((lines.len(), code), (2, 0), "{text}");
+    assert!(lines[0].starts_with("1. 2") && lines[0].ends_with("  buy bricks"));
+    assert!(lines[1].starts_with("2. 2") && lines[1].ends_with("  build"));
+    assert_eq!(run(&["fly"]).1, 2);
+    fs::remove_dir_all(&dir).unwrap();
 }

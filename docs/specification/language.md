@@ -206,8 +206,7 @@ function with one of these names takes precedence.
 | `file_exists(path)` | String → Bool | |
 
 The four file functions are refused (a run-time error) unless the program is
-run with `brique run --allow-fs` or `brique test --allow-fs`; the REPL never
-allows them.
+run with `--allow-fs`; see [Permissions](#permissions).
 
 Standard output is flushed before `read_line` waits, so prompts appear first.
 A failure (missing file, no permission, text that is not UTF-8, ...) is an `Err`
@@ -221,6 +220,86 @@ match read_file("notes.txt") {
     Err(why) => { print("no notes: " + why); }
 }
 ```
+
+### Folders and paths
+
+| Function | Type | Notes |
+|---|---|---|
+| `list_dir(path)` | String → Result<List<String>, String> | the names in a folder, sorted |
+| `create_dir(path)` | String → Result<Unit, String> | also makes the folders above it; one that exists is not an error |
+| `remove_file(path)` | String → Result<Unit, String> | |
+| `remove_dir(path)` | String → Result<Unit, String> | only an empty folder |
+| `rename(from, to)` | String, String → Result<Unit, String> | replaces a file already there |
+| `copy_file(from, to)` | String, String → Result<Unit, String> | replaces a file already there |
+| `is_dir(path)` | String → Bool | |
+| `file_size(path)` | String → Result<Int, String> | in bytes |
+| `path_join(folder, name)` | String, String → String | with the separator of the system |
+| `path_name(path)` | String → String | the last part: `"a.txt"` for `"docs/a.txt"` |
+| `path_parent(path)` | String → String | the rest: `"docs"` |
+| `path_extension(path)` | String → String | `"txt"`; `""` if there is none |
+
+The first eight need `--allow-fs`. The `path_` functions only work on text and
+need no permission. On Windows, both `/` and `\` separate the parts of a path.
+
+### System
+
+| Function | Type | Notes |
+|---|---|---|
+| `args()` | → List<String> | the arguments of the program, without its name |
+| `env_var(name)` | String → Option<String> | needs `--allow-env` |
+| `run_command(program, arguments)` | String, List<String> → Result<(Int, String, String), String> | needs `--allow-run` |
+| `exit(code)` | Int → Unit | ends the program; `code` is between 0 and 255 |
+| `os_name()` | → String | `"linux"`, `"macos"`, `"windows"` |
+
+`brique run tool.bq one two` gives the program `["one", "two"]`. Write `--`
+before the arguments if one starts with `-`, or if there is no file name:
+`brique run -- --fast`.
+
+`run_command` waits for the program to end, and gives its exit code (-1 if a
+signal ended it), what it wrote and its errors. There is no shell: the arguments
+arrive as they are, so `*` or `|` mean nothing special. `Err` means that it could
+not be started; a program that fails is an `Ok` with a code other than 0.
+
+```
+match run_command("git", ["status", "--short"]) {
+    Ok((code, text, errors)) => { if code == 0 { print(text); } else { print(errors); } }
+    Err(why) => { print(why); }
+}
+```
+
+What was printed is shown before `exit`, `run_command` and `sleep`. The checker
+does not know that `exit` never returns: a function that must return a value
+still needs a `return` after it.
+
+### Date, time and chance
+
+| Function | Type | Notes |
+|---|---|---|
+| `now()` | → Int | milliseconds since 1970-01-01, universal time |
+| `clock()` | → Int | milliseconds from an unspecified start; never goes back |
+| `sleep(milliseconds)` | Int → Unit | the whole program waits, all its tasks included |
+| `format_date(time)` | Int → String | `"2026-12-31T21:22:00Z"` |
+| `parse_date(text)` | String → Result<Int, String> | `"2026-12-31"`, alone or with `T` or a space and `21:22` or `21:22:00` |
+| `date_parts(time)` | Int → (Int, Int, Int, Int, Int, Int) | year, month, day, hour, minute, second |
+| `random()` | → Float | from 0 up to 1, 1 excluded |
+| `random_int(start, end)` | Int, Int → Int | from `start` up to `end`, `end` excluded; an error if there is none |
+
+Dates are in universal time; there are no time zones yet. For another time, add
+its offset: `now() + 2 * 3600000`. The random numbers suit games and samples,
+**not** passwords or keys.
+
+### Permissions
+
+| Option | Allows |
+|---|---|
+| `--allow-fs` | reading and changing files and folders |
+| `--allow-env` | `env_var` |
+| `--allow-run` | `run_command`: the programs it runs can do anything |
+| `--allow-ffi` | calling C |
+
+`brique run`, `test` (except `--allow-ffi`) and `build` accept them. Without the
+option, the call is a run-time error. An executable keeps those it was built
+with. The REPL allows none.
 
 ### Foreign functions (`extern`)
 
@@ -346,8 +425,8 @@ match p { shapes::Point { x, .. } => { print(x); } }
 
 * The standard library is always in scope, without a prefix. These imports are
   accepted to state what a file uses and change nothing: `math`, `strings`,
-  `collections` (also `collections.List`, `.Map`, `.Set`), `io`, `filesystem`
-  and `system.files`. A module of yours with the same name takes precedence
+  `collections` (also `collections.List`, `.Map`, `.Set`), `io`, `filesystem`,
+  `system.files`, `system`, `paths`, `time` and `random`. A module of yours with the same name takes precedence
   (a script, with statements at top level, does not count).
 * Qualified names work wherever a name does: functions (`b::f(x)`), struct
   literals and types (`b::P { .. }`, `x: b::P`), enums (`b::E::V(..)`) and

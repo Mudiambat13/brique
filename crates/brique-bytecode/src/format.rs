@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! magic        4 bytes   "BQBC"
-//! version      u16 LE    FORMAT_VERSION (18 since `SHOW` and the globals; 17 since `STR` `ParseInt` returns a `Result`; 16 since `UNWRAP`, the built-in `Result` enum and `IO` returning it; 15 since `SPAWN`/`AWAIT`/`YIELD`; 14 added `externs` and `CALL_EXTERN`; 13 added `IO`; 12 added `MATH`; 11 added `LIST`; 10 added `STR`; 9 added `ASSERT_FAIL`; 8 added fused instructions)
+//! version      u16 LE    FORMAT_VERSION (19 since `IO` has the system functions; 18 since `SHOW` and the globals; 17 since `STR` `ParseInt` returns a `Result`; 16 since `UNWRAP`, the built-in `Result` enum and `IO` returning it; 15 since `SPAWN`/`AWAIT`/`YIELD`; 14 added `externs` and `CALL_EXTERN`; 13 added `IO`; 12 added `MATH`; 11 added `LIST`; 10 added `STR`; 9 added `ASSERT_FAIL`; 8 added fused instructions)
 //! reserved     u16 LE    must be 0 (flags / target info, none defined yet)
 //! global_count u32 LE    global slots (added with format 18)
 //! const_count  u32 LE
@@ -24,7 +24,7 @@ use std::fmt;
 use crate::{CType, Const, EnumDef, ExternDef, Function, LineEntry, Module, StructDef, VariantDef};
 
 pub const MAGIC: [u8; 4] = *b"BQBC";
-pub const FORMAT_VERSION: u16 = 18;
+pub const FORMAT_VERSION: u16 = 19;
 
 const TAG_STR: u8 = 1;
 

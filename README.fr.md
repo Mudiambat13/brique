@@ -98,7 +98,7 @@ Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installatio
 | `Result`, `Option` et `?` | ✅ |
 | Tâches `async` coopératives | ✅ un seul fil ; ni minuteurs ni canaux |
 | Appels C | ✅ nombres seulement |
-| Bibliothèque standard | 🟡 textes, listes, maths, fichiers ; pas de réseau |
+| Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps ; pas de réseau |
 | Code natif et exécutables | 🟡 tout le langage ; pas de compilation croisée |
 | Paquets (Stone) | 🟡 locaux et git ; pas de registre |
 | Serveur de langage | ✅ erreurs, complétion, survol, définitions, plan, mise en forme |
@@ -262,6 +262,35 @@ commencé
 
 Tout est décrit dans la [référence du langage](docs/fr/langage.md).
 
+### Fichiers, programmes et temps
+
+```rust bq
+let path = path_join("docs", "rapport.txt");
+print("{path_name(path)}, {path_extension(path)}");
+
+let day = unwrap(parse_date("2026-12-31"));
+print(format_date(day + 24 * 3600 * 1000));
+
+let start = clock();
+sleep(10);
+print(clock() - start >= 10);
+```
+
+```text
+rapport.txt, txt
+2027-01-01T00:00:00Z
+true
+```
+
+Un programme peut aussi lire et changer des fichiers et des dossiers, recevoir des
+arguments et lancer d'autres programmes ; c'est celui qui le lance qui donne la
+permission. [`examples/notes.bq`](examples/notes.bq) en est un complet :
+
+```sh
+brique run --allow-fs examples/notes.bq add acheter des briques
+brique run --allow-fs examples/notes.bq list
+```
+
 ## Projets et paquets
 
 <p align="center">
@@ -294,8 +323,9 @@ brique build --release
 ./build/mon-app
 ```
 
-L'exécutable marche sans BRIQUE. Ajoutez `--allow-fs` ou `--allow-ffi` si le
-programme utilise des fichiers ou appelle du C. Sous Linux et macOS, il faut
+L'exécutable marche sans BRIQUE. Ajoutez `--allow-fs` si le
+programme utilise des fichiers, et de même `--allow-env`, `--allow-run` ou
+`--allow-ffi`. Sous Linux et macOS, il faut
 un compilateur C (`gcc` ou `clang`) ; sous Windows, rien de plus. Plus de détails : [Le code natif](docs/fr/natif.md).
 
 ## Les commandes
@@ -316,8 +346,9 @@ un compilateur C (`gcc` ou `clang`) ; sous Windows, rien de plus. Plus de détai
 | `stone add`, `remove` | change les dépendances |
 | `stone install`, `update` | télécharge les dépendances |
 
-Options de `run` : `--allow-fs` (fichiers), `--allow-ffi` (appels C),
-`--max-steps N`, `--max-depth N`. `brique help` et `stone help` donnent les
+Options de `run` : `--allow-fs` (fichiers), `--allow-env` (variables
+d'environnement), `--allow-run` (autres programmes), `--allow-ffi` (appels C),
+`--max-steps N`, `--max-depth N`. Ce qui suit le fichier va au programme. `brique help` et `stone help` donnent les
 détails.
 
 | Code de sortie | Sens |

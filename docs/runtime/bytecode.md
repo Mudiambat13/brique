@@ -82,7 +82,7 @@ remaining input are rejected.
 | AWAIT | B1 | | task handle → result (suspends until the task is done) |
 | YIELD | B2 | | → Unit (lets other tasks run) |
 | CALL_EXTERN | AF | u32 extern index | a₀ … aₙ₋₁ → result (calls C; the VM refuses unless `Limits::allow_ffi`) |
-| IO | AE | u8 function | like STR for input/output: ReadLine 0 (0 args), ReadFile 1, WriteFile 2, AppendFile 3 (all four push a `Result`; `Ok` holds Unit for the last two), FileExists 4 (pushes Bool) |
+| IO | AE | u8 function | like STR for input/output: ReadLine 0 (0 args), ReadFile 1, WriteFile 2, AppendFile 3 (all four push a `Result`; `Ok` holds Unit for the last two), FileExists 4 (pushes Bool), ListDir 5, CreateDir 6, RemoveFile 7, RemoveDir 8, Rename 9, CopyFile 10, IsDir 11, FileSize 12, PathJoin 13, PathName 14, PathParent 15, PathExtension 16, Args 17, EnvVar 18, RunCommand 19, Exit 20, OsName 21, Now 22, Clock 23, Sleep 24, FormatDate 25, ParseDate 26, DateParts 27, Random 28, RandomInt 29. EnvVar pushes an `Option`. The VM refuses those that need `allow_fs`, `allow_env` or `allow_run` |
 | MATH | AD | u8 function | like STR for math: AbsInt 0, AbsFloat 1, Sqrt 2, Pow 3, Floor 4, Ceil 5, Round 6, MinInt 7, MaxInt 8, MinFloat 9, MaxFloat 10, Sin 11, Cos 12, Tan 13, Ln 14, Exp 15 |
 | NUM | B3 | u8 function | like STR for the other numeric types: 0–5 check that an `Int` fits `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32`; 6 Int→UInt, 7 UInt→Int, 8 UInt→Float, 9 Float→UInt, 10 Float→Float32, 11 Float32→Float, 12 Char→Int, 13 Int→Char, 14 negate Float32; 15–23 `+ - * / % < <= > >=` on UInt; 24–32 the same on Float32; 33–36 `< <= > >=` on Char |
 | PUSH_UINT | B4 | u64 (8 bytes LE) | → v |
@@ -104,7 +104,7 @@ comparisons, `NEG` and `NOT` (never an operation that would fail at run time).
 Because the step limit counts
 executed instructions, optimized code uses fewer steps than unoptimized code.
 The VM predecodes each function once into an instruction array. Versions 7 to 10
-files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`, 16 `UNWRAP`, the `Result` enum and `IO` returning it, 17 `STR` ParseInt returning it).
+files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`, 16 `UNWRAP`, the `Result` enum and `IO` returning it, 17 `STR` ParseInt returning it, 18 `SHOW` and the globals, 19 the system functions of `IO`).
 
 Enums have a table like structs (name, and variants with payload sizes), placed
 between the struct table and the function table. Payload values are read with
@@ -125,7 +125,7 @@ value inside; a space cannot occur in a user type name.
 
 The verifier
 rejects a module that uses a `Result`-returning `IO` or `STR` function unless
-enum 0 has that shape. `?` also has no instruction of its own: the result is kept in a
+enum 0 has that shape, or `EnvVar` unless enum 1 has that of `Option`. `?` also has no instruction of its own: the result is kept in a
 hidden local, and on `Err` the function pops whatever the unfinished expression
 had on the stack and returns the result.
 

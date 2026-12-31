@@ -40,8 +40,9 @@ Cranelift writes an object file, which is linked with a small runtime that
 * On Linux and macOS, linking needs a C compiler: `cc`, or the one named by the
   variable `CC`.
 * An executable has the exit codes of `brique run`.
-* It cannot read or write files unless it was built with `--allow-fs`, nor call
-  C functions without `--allow-ffi`. Libraries are looked for when the first
+* What it may do is decided when it is built: files with `--allow-fs`,
+  environment variables with `--allow-env`, other programs with `--allow-run`, C
+  functions with `--allow-ffi`. Libraries are looked for when the first
   function of theirs is called.
 * `--target` accepts only the system `brique` itself was built for: there is no
   cross-compilation. There is no debug information either.

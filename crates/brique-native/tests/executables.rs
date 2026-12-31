@@ -50,6 +50,7 @@ fn executable(dir: &Dir, file: &SourceFile, release: bool) -> Option<Ran> {
         release,
         allow_fs: false,
         allow_ffi: false,
+        ..Options::default()
     };
     match build(&hir, file, &exe, options) {
         Err(NativeError::Unsupported(_)) => return None,
@@ -174,6 +175,7 @@ fn files_need_a_permission_given_when_building() {
             release: false,
             allow_fs,
             allow_ffi: false,
+            ..Options::default()
         };
         build(&hir, &file, &exe, options).unwrap();
         let o = Command::new(&exe).output().unwrap();
@@ -203,6 +205,7 @@ fn c_functions_need_a_permission_given_when_building() {
             release: allow_ffi,
             allow_fs: false,
             allow_ffi,
+            ..Options::default()
         };
         build(&hir, &file, &exe, options).unwrap();
         let o = Command::new(&exe).output().unwrap();

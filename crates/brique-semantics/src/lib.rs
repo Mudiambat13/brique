@@ -6583,6 +6583,7 @@ impl Checker {
             return None;
         }
         let s = Type::String;
+        let texts = Type::List(Box::new(Type::String));
         let result = |ok: Type| Type::Result(Box::new(ok), Box::new(Type::String));
         let (f, params, ret): (F, Vec<Type>, Type) = match name {
             "read_line" => (F::ReadLine, vec![], result(Type::String)),
@@ -6590,6 +6591,39 @@ impl Checker {
             "write_file" => (F::WriteFile, vec![s.clone(), s], result(Type::Unit)),
             "append_file" => (F::AppendFile, vec![s.clone(), s], result(Type::Unit)),
             "file_exists" => (F::FileExists, vec![s], Type::Bool),
+            "list_dir" => (F::ListDir, vec![s], result(texts)),
+            "create_dir" => (F::CreateDir, vec![s], result(Type::Unit)),
+            "remove_file" => (F::RemoveFile, vec![s], result(Type::Unit)),
+            "remove_dir" => (F::RemoveDir, vec![s], result(Type::Unit)),
+            "rename" => (F::Rename, vec![s.clone(), s], result(Type::Unit)),
+            "copy_file" => (F::CopyFile, vec![s.clone(), s], result(Type::Unit)),
+            "is_dir" => (F::IsDir, vec![s], Type::Bool),
+            "file_size" => (F::FileSize, vec![s], result(Type::Int)),
+            "path_join" => (F::PathJoin, vec![s.clone(), s], Type::String),
+            "path_name" => (F::PathName, vec![s], Type::String),
+            "path_parent" => (F::PathParent, vec![s], Type::String),
+            "path_extension" => (F::PathExtension, vec![s], Type::String),
+            "args" => (F::Args, vec![], texts),
+            "env_var" => (F::EnvVar, vec![s.clone()], Type::Option(Box::new(s))),
+            "run_command" => (
+                F::RunCommand,
+                vec![s, texts],
+                result(Type::Tuple(vec![Type::Int, Type::String, Type::String])),
+            ),
+            "exit" => (F::Exit, vec![Type::Int], Type::Unit),
+            "os_name" => (F::OsName, vec![], Type::String),
+            "now" => (F::Now, vec![], Type::Int),
+            "clock" => (F::Clock, vec![], Type::Int),
+            "sleep" => (F::Sleep, vec![Type::Int], Type::Unit),
+            "format_date" => (F::FormatDate, vec![Type::Int], Type::String),
+            "parse_date" => (F::ParseDate, vec![s], result(Type::Int)),
+            "date_parts" => (
+                F::DateParts,
+                vec![Type::Int],
+                Type::Tuple(vec![Type::Int; 6]),
+            ),
+            "random" => (F::Random, vec![], Type::Float),
+            "random_int" => (F::RandomInt, vec![Type::Int, Type::Int], Type::Int),
             _ => return None,
         };
         if checked.len() != params.len() {
@@ -6934,7 +6968,9 @@ impl Checker {
                 .filter(|s| s.ok)
                 .and_then(|s| s.params.get(i))
                 .or_else(|| {
-                    (sig.is_none() && i == 0 && callee.name == "join").then_some(&join_list)
+                    let texts =
+                        matches!((callee.name.as_str(), i), ("join", 0) | ("run_command", 1));
+                    (sig.is_none() && texts).then_some(&join_list)
                 })
                 .or(match checked.first() {
                     Some(Some(hir::Expr {

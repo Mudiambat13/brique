@@ -795,10 +795,19 @@ pub mod archive {
     pub const TARGET: &str = env!("BRIQUE_RUNTIME_TARGET");
 }
 
-/// `program`, and whether it may use files and call C, as the bytes an executable carries:
+/// What an executable may do, decided when it is built.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Allowed {
+    pub files: bool,
+    pub ffi: bool,
+    pub env: bool,
+    pub run: bool,
+}
+
+/// `program`, and what it may do, as the bytes an executable carries:
 /// numbers are little-endian `u64`, a text is its length and its bytes, a list
 /// is its length and its items.
-pub fn encode(program: &Program, allow_fs: bool, allow_ffi: bool) -> Vec<u8> {
+pub fn encode(program: &Program, allowed: Allowed) -> Vec<u8> {
     fn number(out: &mut Vec<u8>, n: usize) {
         out.extend((n as u64).to_le_bytes());
     }
@@ -813,8 +822,9 @@ pub fn encode(program: &Program, allow_fs: bool, allow_ffi: bool) -> Vec<u8> {
         }
     }
     let mut out = Vec::new();
-    number(&mut out, usize::from(allow_fs));
-    number(&mut out, usize::from(allow_ffi));
+    for yes in [allowed.files, allowed.ffi, allowed.env, allowed.run] {
+        number(&mut out, usize::from(yes));
+    }
     number(&mut out, program.largest_frame);
     number(&mut out, program.globals);
     texts(&mut out, &program.func_names);
@@ -838,7 +848,7 @@ pub fn encode(program: &Program, allow_fs: bool, allow_ffi: bool) -> Vec<u8> {
 }
 
 /// The inverse of [`encode`]; `None` if the data is damaged.
-pub fn decode(mut data: &[u8]) -> Option<(Program, bool, bool)> {
+pub fn decode(mut data: &[u8]) -> Option<(Program, Allowed)> {
     fn number(data: &mut &[u8]) -> Option<usize> {
         let (n, rest) = data.split_first_chunk::<8>()?;
         *data = rest;
@@ -854,8 +864,12 @@ pub fn decode(mut data: &[u8]) -> Option<(Program, bool, bool)> {
         (0..number(data)?).map(|_| item(data)).collect()
     }
     let d = &mut data;
-    let allow_fs = number(d)? != 0;
-    let allow_ffi = number(d)? != 0;
+    let allowed = Allowed {
+        files: number(d)? != 0,
+        ffi: number(d)? != 0,
+        env: number(d)? != 0,
+        run: number(d)? != 0,
+    };
     let program = Program {
         largest_frame: number(d)?,
         globals: number(d)?,
@@ -882,7 +896,7 @@ pub fn decode(mut data: &[u8]) -> Option<(Program, bool, bool)> {
             })
         })?,
     };
-    Some((program, allow_fs, allow_ffi))
+    Some((program, allowed))
 }
 
 /// The start of an executable made by `brique build`.
@@ -919,7 +933,7 @@ mod standalone {
             let _ = writeln!(std::io::stderr(), "error: this file has no program in it");
             return IO_ERROR;
         };
-        let Some((program, allow_fs, allow_ffi)) = decode(data) else {
+        let Some((program, allowed)) = decode(data) else {
             return IO_ERROR;
         };
         let limits = Limits {
@@ -928,19 +942,32 @@ mod standalone {
             max_depth: 10_000,
             max_total_calls: 1_000_000,
             max_tasks: 100_000,
-            allow_ffi,
+            allow_ffi: allowed.ffi,
             bounds: Bounds {
                 max_string_len: 16 * 1024 * 1024,
                 max_collection_len: 10_000_000,
-                allow_fs,
+                allow_fs: allowed.files,
+                allow_env: allowed.env,
+                allow_run: allowed.run,
             },
         };
+        library::set_arguments(
+            std::env::args_os()
+                .skip(1)
+                .map(|a| a.to_string_lossy().into_owned()),
+        );
         let mut out = std::io::BufWriter::new(std::io::stdout());
         let mut find = |x: &Extern| dl::find(x.library.as_deref(), &x.symbol);
         // SAFETY: `brique build` put this entry function and `data` together.
         let result = unsafe { start(entry, program, limits, &mut find, &mut out) };
         let flushed = out.flush();
         let (code, message) = match (result, flushed) {
+            (Ok(Err(e)), _) if matches!(e.kind, RuntimeErrorKind::Exit(_)) => {
+                let RuntimeErrorKind::Exit(code) = e.kind else {
+                    return 0;
+                };
+                return i32::from(code);
+            }
             (Ok(Err(e)), _) => (RUNTIME_ERROR, e.to_string()),
             (Err(e), _) => (IO_ERROR, format!("error: cannot start the program: {e}")),
             (_, Err(e)) if e.kind() != std::io::ErrorKind::BrokenPipe => {
@@ -1011,9 +1038,16 @@ mod tests {
                 },
             ],
         };
-        let data = encode(&p, true, false);
-        let (q, allow_fs, allow_ffi) = decode(&data).unwrap();
-        assert!(allow_fs && !allow_ffi);
+        let data = encode(
+            &p,
+            Allowed {
+                files: true,
+                run: true,
+                ..Allowed::default()
+            },
+        );
+        let (q, allowed) = decode(&data).unwrap();
+        assert!(allowed.files && !allowed.ffi && !allowed.env && allowed.run);
         assert_eq!(format!("{p:?}"), format!("{q:?}"));
         for n in 0..data.len() {
             assert!(decode(&data[..n]).is_none(), "{n}");

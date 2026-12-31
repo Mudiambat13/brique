@@ -44,19 +44,23 @@ USAGE:
     brique <COMMAND> [ARGS]
 
 COMMANDS:
-    run [OPTIONS] <file>           Compile (if needed), verify and run a .bq or .bbc program
+    run [OPTIONS] [file] [ARGS]    Compile (if needed), verify and run a .bq or .bbc program,
+                                   or the project's. ARGS are for the program; write `--`
+                                   before them if there is no file, or if one starts with `-`
                                    --max-steps N   instruction limit (default 1000000000)
                                    --max-depth N   nested call limit (default 10000)
                                    --allow-ffi     let `extern fn` call C code (off by default:
                                                    foreign code can do anything)
                                    --allow-fs      let the program read and write files (off by
                                                    default)
+                                   --allow-env     let it read environment variables
+                                   --allow-run     let it run other programs
                                    --native        run as machine code (JIT, Cranelift) instead of
                                                    the VM
     check [file.bq]                Parse and type-check without running
     fmt [--check] [files or dirs]  Format .bq files in place (default: the project's source
                                    directory). --check only reports files that would change
-    test [--allow-fs] [files or dirs]
+    test [--allow-fs] [--allow-env] [--allow-run] [files or dirs]
                                    Run .bq programs as tests (default: ./tests). A test passes
                                    when it runs without error and matches NAME.expected if that
                                    file exists; `// error: TEXT` / `// runtime-error: TEXT` as
@@ -69,10 +73,11 @@ COMMANDS:
     init [--lib] [dir]             Create brique.toml and src/main.bq (--lib: src/lib.bq)
     add, remove, install, update   Manage the dependencies: the same as `stone add`, etc.
                                    (see `stone help`)
-    build [file.bq] [-o <out>] [--release] [--allow-fs] [--allow-ffi] [--target T]
-                                   Make an executable; it needs `cc` to link. A project's goes
-                                   to build/NAME. --release optimizes it; --allow-fs lets it
-                                   read and write files, --allow-ffi call C
+    build [file.bq] [-o <out>] [--release] [--allow-..] [--target T]
+                                   Make an executable; except on Windows, it needs `cc` to link.
+                                   A project's goes to build/NAME. --release optimizes it.
+                                   What the program may do is decided here, with the --allow-
+                                   options of `run`
     clean                          Delete what `build` made for ./brique.toml
     compile [file.bq] [-o <out>]   Write verified bytecode to a .bbc file
                                    Without a file, `run`, `check`, `build` and `compile` use the
@@ -221,12 +226,18 @@ fn parse_run_args(args: &[String]) -> u8 {
     let mut limits = Limits::default();
     let mut file: Option<&str> = None;
     let mut native = false;
+    let mut arguments: Vec<String> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--native" => native = true,
             "--allow-ffi" => limits.allow_ffi = true,
             "--allow-fs" => limits.allow_fs = true,
+            "--allow-env" => limits.allow_env = true,
+            "--allow-run" => limits.allow_run = true,
+            "--" => {
+                arguments.extend(it.by_ref().cloned());
+            }
             "--max-steps" => match it.next().map(|v| v.parse::<u64>()) {
                 Some(Ok(n)) if n > 0 => limits.max_steps = n,
                 _ => return usage_error("`--max-steps` needs a positive integer"),
@@ -235,14 +246,16 @@ fn parse_run_args(args: &[String]) -> u8 {
                 Some(Ok(n)) if n > 0 => limits.max_call_depth = n,
                 _ => return usage_error("`--max-depth` needs a positive integer"),
             },
-            s if s.starts_with('-') => return usage_error(&format!("unknown option `{s}`")),
-            s => {
-                if file.replace(s).is_some() {
-                    return usage_error("`brique run` takes exactly one file");
-                }
+            s if s.starts_with('-') => {
+                return usage_error(&format!(
+                    "unknown option `{s}`; write `--` before the arguments of the program"
+                ))
             }
+            s if file.is_none() => file = Some(s),
+            s => arguments.push(s.to_string()),
         }
     }
+    brique_vm::set_arguments(arguments);
     let go = |p: &Path| {
         if native {
             cmd_run_native(p, limits)
@@ -304,10 +317,7 @@ fn cmd_run_native(path: &Path, limits: Limits) -> u8 {
             errln!("note: run it without `--native` to use the VM");
             EXIT_UNSUPPORTED
         }
-        Err(brique_native::NativeError::Runtime(e)) => {
-            errln!("{e}");
-            EXIT_RUNTIME
-        }
+        Err(brique_native::NativeError::Runtime(e)) => runtime_error(&e),
         Err(e) => {
             errln!("error: {e}");
             EXIT_UNSUPPORTED
@@ -378,11 +388,17 @@ fn cmd_run(path: &Path, limits: Limits) -> u8 {
             }
             EXIT_OK
         }
-        Err(e) => {
-            errln!("{e}");
-            EXIT_RUNTIME
-        }
+        Err(e) => runtime_error(&e),
     }
+}
+
+/// Reports why a program stopped, unless it asked to with `exit`.
+fn runtime_error(e: &brique_vm::RuntimeError) -> u8 {
+    if let brique_vm::RuntimeErrorKind::Exit(code) = e.kind {
+        return code;
+    }
+    errln!("{e}");
+    EXIT_RUNTIME
 }
 
 /// Where `brique build` puts the executable of a project.
@@ -398,6 +414,8 @@ struct BuildOptions {
     release: bool,
     allow_fs: bool,
     allow_ffi: bool,
+    allow_env: bool,
+    allow_run: bool,
 }
 
 /// `brique build`: an executable from a program.
@@ -411,6 +429,8 @@ fn cmd_build(args: &[String]) -> u8 {
             "--release" => options.release = true,
             "--allow-fs" => options.allow_fs = true,
             "--allow-ffi" => options.allow_ffi = true,
+            "--allow-env" => options.allow_env = true,
+            "--allow-run" => options.allow_run = true,
             "-o" | "--output" => match it.next() {
                 Some(p) => output = Some(PathBuf::from(p)),
                 None => return usage_error("`-o` needs a file name"),
@@ -496,6 +516,8 @@ fn build(input: &Path, output: &Path, options: BuildOptions, target: Option<&str
         release: options.release,
         allow_fs: options.allow_fs,
         allow_ffi: options.allow_ffi,
+        allow_env: options.allow_env,
+        allow_run: options.allow_run,
     };
     match brique_native::build(&hir, &file, output, options) {
         Ok(()) => {
@@ -700,8 +722,13 @@ fn cmd_test(args: &[String]) -> u8 {
     let mut targets: Vec<PathBuf> = Vec::new();
     let mut limits = Limits::default();
     for a in args {
-        if a == "--allow-fs" {
-            limits.allow_fs = true;
+        match a.as_str() {
+            "--allow-fs" => limits.allow_fs = true,
+            "--allow-env" => limits.allow_env = true,
+            "--allow-run" => limits.allow_run = true,
+            _ => {}
+        }
+        if a.starts_with("--allow-") && a != "--allow-ffi" {
             continue;
         }
         if a.starts_with('-') {

@@ -1,0 +1,2 @@
+// runtime-error: `env_var` refused
+print(env_var("HOME"));

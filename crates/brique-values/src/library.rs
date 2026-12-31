@@ -4,13 +4,16 @@
 use std::io::Write;
 use std::rc::Rc;
 
-use brique_types::{IoFn, ListFn, MathFn, Num, NumError, NumFn, StrFn};
+use brique_types::{IoFn, ListFn, MathFn, Num, NumError, NumFn, Permission, StrFn};
 
 use crate::{
-    write_value, BoundedText, Defs, EnumVal, Key, RuntimeErrorKind, Value, MAX_UNWRAP_MESSAGE,
+    system, write_value, BoundedText, Defs, EnumVal, Key, RuntimeErrorKind, Value,
+    MAX_UNWRAP_MESSAGE,
 };
 
 /// Why a function failed; the caller adds where.
+pub use crate::system::{set_arguments, with_journal, Journal};
+
 pub type Fault = (RuntimeErrorKind, String);
 
 /// The limits these functions respect.
@@ -22,6 +25,10 @@ pub struct Bounds {
     pub max_collection_len: usize,
     /// Whether files may be read and written.
     pub allow_fs: bool,
+    /// Whether environment variables may be read.
+    pub allow_env: bool,
+    /// Whether other programs may be run.
+    pub allow_run: bool,
 }
 
 impl Bounds {
@@ -43,7 +50,7 @@ impl Bounds {
     }
 }
 
-fn fault(kind: RuntimeErrorKind, message: impl Into<String>) -> Fault {
+pub(crate) fn fault(kind: RuntimeErrorKind, message: impl Into<String>) -> Fault {
     (kind, message.into())
 }
 
@@ -274,13 +281,13 @@ pub struct Stack<'a> {
 }
 
 impl Stack<'_> {
-    fn pop(&mut self) -> Result<Value, Fault> {
+    pub(crate) fn pop(&mut self) -> Result<Value, Fault> {
         self.stack
             .pop()
             .ok_or_else(|| mismatch("operand stack underflow"))
     }
 
-    fn pop_int(&mut self) -> Result<i64, Fault> {
+    pub(crate) fn pop_int(&mut self) -> Result<i64, Fault> {
         match self.pop()? {
             Value::Int(n) => Ok(n),
             _ => Err(mismatch("expected an Int operand")),
@@ -301,7 +308,7 @@ impl Stack<'_> {
         }
     }
 
-    fn pop_str(&mut self) -> Result<Rc<str>, Fault> {
+    pub(crate) fn pop_str(&mut self) -> Result<Rc<str>, Fault> {
         match self.pop()? {
             Value::Str(s) => Ok(s),
             _ => Err(mismatch("expected a String operand")),
@@ -325,7 +332,7 @@ impl Stack<'_> {
     }
 
     /// Push `Ok(value)` or `Err(message)`; enum 0 is `Result`.
-    fn push_result(&mut self, result: Result<Value, String>) {
+    pub(crate) fn push_result(&mut self, result: Result<Value, String>) {
         let (variant, value) = match result {
             Ok(v) => (0, v),
             Err(message) => (1, Value::Str(Rc::from(message))),
@@ -339,18 +346,43 @@ impl Stack<'_> {
 
     /// The input/output functions (`IO` instruction).
     pub fn io_call<W: Write + ?Sized>(&mut self, f: IoFn, out: &mut W) -> Result<(), Fault> {
+        if !system::journaled(f) {
+            return self.io(f, out);
+        }
+        if let Some(v) = system::replay() {
+            for _ in 0..f.arity() {
+                self.pop()?;
+            }
+            self.stack.push(v);
+            return Ok(());
+        }
+        self.io(f, out)?;
+        if let Some(v) = self.stack.last() {
+            system::record(v);
+        }
+        Ok(())
+    }
+
+    fn io<W: Write + ?Sized>(&mut self, f: IoFn, out: &mut W) -> Result<(), Fault> {
         use std::io::BufRead;
-        let file_function = match f {
-            IoFn::ReadLine => None,
-            IoFn::ReadFile => Some("read_file"),
-            IoFn::WriteFile => Some("write_file"),
-            IoFn::AppendFile => Some("append_file"),
-            IoFn::FileExists => Some("file_exists"),
+        let refused = match f.permission() {
+            Some(Permission::Files) if !self.bounds.allow_fs => {
+                Some(("file access is", "--allow-fs"))
+            }
+            Some(Permission::Env) if !self.bounds.allow_env => {
+                Some(("environment variables are", "--allow-env"))
+            }
+            Some(Permission::Run) if !self.bounds.allow_run => {
+                Some(("running programs is", "--allow-run"))
+            }
+            _ => None,
         };
-        if let Some(name) = file_function.filter(|_| !self.bounds.allow_fs) {
-            return Err(fault(RuntimeErrorKind::Io,
+        if let Some((what, option)) = refused {
+            return Err(fault(
+                RuntimeErrorKind::Io,
                 format!(
-                    "`{name}` refused: file access is disabled (`brique run`, `test` and `build` allow it with --allow-fs)"
+                    "`{}` refused: {what} disabled (`brique run`, `test` and `build` allow it with {option})",
+                    f.name()
                 ),
             ));
         }
@@ -417,6 +449,7 @@ impl Stack<'_> {
                 self.stack
                     .push(Value::Bool(std::path::Path::new(&*path).exists()));
             }
+            _ => return self.system_call(f, out),
         }
         Ok(())
     }

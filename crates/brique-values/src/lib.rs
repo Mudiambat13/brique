@@ -4,6 +4,7 @@
 //! and sorts the same way in both. It contains no `unsafe`.
 
 pub mod library;
+mod system;
 
 pub use library::{Bounds, Fault, Stack};
 
@@ -43,6 +44,8 @@ pub enum RuntimeErrorKind {
     TooManyTasks,
     /// Every task is waiting for another task.
     Deadlock,
+    /// Not an error: `exit(code)` ended the program.
+    Exit(u8),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

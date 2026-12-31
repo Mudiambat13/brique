@@ -43,8 +43,9 @@ contient. Le résultat n'a besoin ni de BRIQUE ni des sources.
 * Sous Linux et macOS, il faut un compilateur C : `cc`, ou celui que nomme la
   variable `CC`.
 * Un exécutable a les codes de sortie de `brique run`.
-* Il ne peut ni lire ni écrire de fichiers s'il n'a pas été construit avec
-  `--allow-fs`, ni appeler de fonction C sans `--allow-ffi`. Une bibliothèque
+* Ce qu'il peut faire se décide à la construction : les fichiers avec `--allow-fs`,
+  les variables d'environnement avec `--allow-env`, les autres programmes avec
+  `--allow-run`, les fonctions C avec `--allow-ffi`. Une bibliothèque
   est cherchée au premier appel d'une de ses fonctions.
 * `--target` n'accepte que le système pour lequel `brique` a été construit : pas
   de compilation croisée. Pas non plus d'informations de débogage.

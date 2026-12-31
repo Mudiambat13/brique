@@ -60,6 +60,10 @@ pub struct Options {
     pub allow_fs: bool,
     /// Let the program call C.
     pub allow_ffi: bool,
+    /// Let the program read environment variables.
+    pub allow_env: bool,
+    /// Let the program run other programs.
+    pub allow_run: bool,
 }
 
 /// Compile `program` to an executable that needs neither BRIQUE nor its
@@ -94,6 +98,8 @@ pub fn run(
             max_string_len: limits.max_string_len,
             max_collection_len: limits.max_collection_len,
             allow_fs: limits.allow_fs,
+            allow_env: limits.allow_env,
+            allow_run: limits.allow_run,
         },
     };
     ffi::run(&compiled, limits, out)

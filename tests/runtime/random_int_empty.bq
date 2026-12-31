@@ -1,0 +1,2 @@
+// runtime-error: there is no number to choose
+print(random_int(2, 1));

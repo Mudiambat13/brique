@@ -129,10 +129,10 @@ cahier, marchent aussi.
 | Math | 🟡 | constantes |
 | Strings | 🟡 | formatage (l'interpolation existe) |
 | IO | ✅ | |
-| Filesystem | 🟡 | dossiers, chemins, suppression |
+| Filesystem | ✅ | |
 | Networking | ❌ | tout |
 | Concurrency | 🟡 | threads, synchronisation |
-| System | ❌ | environnement, processus, système |
+| System | 🟡 | processus en arrière-plan ou avec une entrée, fuseaux horaires |
 
 ## Section 15 : outils
 
@@ -162,8 +162,8 @@ cahier, marchent aussi.
 🟡 README, CHANGELOG, CONTRIBUTING, SECURITY, référence du langage, architecture,
 VM, code natif et Stone existent. En français : présentation, installation,
 extension VS Code, référence du langage, Stone, code natif et architecture.
-Manquent : philosophie du langage, page sur la bibliothèque standard, et exemples
-complets (`examples/` ne contient que `hello.bq`).
+Manquent : philosophie du langage, page sur la bibliothèque standard, et plus
+d'exemples complets (`examples/` contient `hello.bq` et `notes.bq`).
 
 ## Sections 19 et 20 : jalons et Git
 
@@ -185,5 +185,5 @@ passent. Les tags 0.5.0 à 0.10.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Bibliothèque standard : dossiers, processus, temps, réseau.
+1. Bibliothèque standard : réseau.
 2. Renommage et références dans le serveur de langage.

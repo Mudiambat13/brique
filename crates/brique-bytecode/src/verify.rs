@@ -213,6 +213,15 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                     return Err((Some(pc), "the module has no `Result` enum".into()));
                 }
             }
+            // The same for enum 1 and `Option`.
+            Op::Io(io) if io.returns_option() => {
+                let ok = module.enums.get(1).is_some_and(|d| {
+                    d.variants.len() == 2 && d.variants[0].arity == 1 && d.variants[1].arity == 0
+                });
+                if !ok {
+                    return Err((Some(pc), "the module has no `Option` enum".into()));
+                }
+            }
             Op::FieldSet(slot, _) if slot >= f.local_count => {
                 return Err((Some(pc), format!("local index {slot} out of range")));
             }
@@ -426,6 +435,14 @@ mod tests {
             variants: vec![variant("Ok"), variant("Err")],
         });
         assert!(verify(m).is_ok());
+        let code = build(&[
+            Op::PushString(0),
+            Op::Io(brique_types::IoFn::EnvVar),
+            Op::Pop,
+            Op::Halt,
+        ]);
+        let text = vec![Const::Str("A".into())];
+        assert!(err(module_with(code, 0, text)).contains("`Option` enum"));
     }
 
     #[test]

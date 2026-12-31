@@ -6,6 +6,27 @@ release may change the language.
 
 ## [Unreleased]
 
+The bytecode format is now version 19: `.bbc` files from 0.10.0 must be
+recompiled.
+
+### Added
+- Folders and paths: `list_dir`, `create_dir`, `remove_file`, `remove_dir`,
+  `rename`, `copy_file`, `is_dir`, `file_size`, `path_join`, `path_name`,
+  `path_parent`, `path_extension`.
+- System: `args`, `env_var`, `run_command`, `exit`, `os_name`.
+- Date, time and chance: `now`, `clock`, `sleep`, `format_date`, `parse_date`,
+  `date_parts`, `random`, `random_int`.
+- `--allow-env` and `--allow-run`, for `run`, `test` and `build`: without them,
+  reading an environment variable or running a program is refused.
+- `brique run FILE ARGUMENTS...` gives arguments to the program.
+- `examples/notes.bq`, a complete command-line program.
+
+### Changed
+- `brique run a.bq b.bq` no longer refuses `b.bq`: it is an argument.
+
+### Fixed
+- `read_line` in `brique repl` blocked the session for good.
+
 ## [0.10.0] - 2026-12-31
 
 Ready-made programs for Linux, macOS and Windows, a language server that completes

@@ -1,0 +1,2 @@
+// error: argument 1 of `exit` expects `Int`
+exit("no");

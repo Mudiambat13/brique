@@ -220,8 +220,7 @@ type. Une fonction à vous qui porte un de ces noms passe avant.
 | `file_exists(chemin)` | String → Bool | |
 
 Les quatre fonctions sur les fichiers sont refusées (erreur à l'exécution) sans
-`brique run --allow-fs` ou `brique test --allow-fs` ; le REPL ne les permet
-jamais.
+`--allow-fs` ; voir [Permissions](#permissions).
 
 Ce qui a été affiché l'est vraiment avant que `read_line` attende. Un échec
 (fichier absent, pas de permission, texte qui n'est pas de l'UTF-8...) est un
@@ -235,6 +234,89 @@ match read_file("notes.txt") {
     Err(raison) => { print("pas de notes : " + raison); }
 }
 ```
+
+### Dossiers et chemins
+
+| Fonction | Type | Remarque |
+|---|---|---|
+| `list_dir(chemin)` | String → Result<List<String>, String> | les noms contenus dans un dossier, triés |
+| `create_dir(chemin)` | String → Result<Unit, String> | crée aussi les dossiers au-dessus ; s'il existe déjà, ce n'est pas une erreur |
+| `remove_file(chemin)` | String → Result<Unit, String> | |
+| `remove_dir(chemin)` | String → Result<Unit, String> | seulement un dossier vide |
+| `rename(ancien, nouveau)` | String, String → Result<Unit, String> | remplace un fichier déjà là |
+| `copy_file(source, copie)` | String, String → Result<Unit, String> | remplace un fichier déjà là |
+| `is_dir(chemin)` | String → Bool | |
+| `file_size(chemin)` | String → Result<Int, String> | en octets |
+| `path_join(dossier, nom)` | String, String → String | avec le séparateur du système |
+| `path_name(chemin)` | String → String | la dernière partie : `"a.txt"` pour `"docs/a.txt"` |
+| `path_parent(chemin)` | String → String | le reste : `"docs"` |
+| `path_extension(chemin)` | String → String | `"txt"` ; `""` s'il n'y en a pas |
+
+Les huit premières demandent `--allow-fs`. Les fonctions `path_` ne travaillent
+que sur le texte et ne demandent rien. Sous Windows, `/` et `\` séparent tous
+deux les parties d'un chemin.
+
+### Système
+
+| Fonction | Type | Remarque |
+|---|---|---|
+| `args()` | → List<String> | les arguments du programme, sans son nom |
+| `env_var(nom)` | String → Option<String> | demande `--allow-env` |
+| `run_command(programme, arguments)` | String, List<String> → Result<(Int, String, String), String> | demande `--allow-run` |
+| `exit(code)` | Int → Unit | termine le programme ; `code` va de 0 à 255 |
+| `os_name()` | → String | `"linux"`, `"macos"`, `"windows"` |
+
+`brique run outil.bq un deux` donne au programme `["un", "deux"]`. Écrivez `--`
+avant les arguments si l'un d'eux commence par `-`, ou s'il n'y a pas de nom de
+fichier : `brique run -- --vite`.
+
+`run_command` attend la fin du programme, et donne son code de sortie (-1 si un
+signal l'a arrêté), ce qu'il a écrit et ses erreurs. Il n'y a pas de shell : les
+arguments arrivent tels quels, donc `*` ou `|` n'ont pas de sens particulier.
+`Err` veut dire qu'il n'a pas pu démarrer ; un programme qui échoue est un `Ok`
+avec un code différent de 0.
+
+```
+match run_command("git", ["status", "--short"]) {
+    Ok((code, texte, erreurs)) => { if code == 0 { print(texte); } else { print(erreurs); } }
+    Err(raison) => { print(raison); }
+}
+```
+
+Ce qui a été affiché l'est vraiment avant `exit`, `run_command` et `sleep`. Le
+vérificateur ne sait pas que `exit` ne revient jamais : une fonction qui doit
+renvoyer une valeur a encore besoin d'un `return` après.
+
+### Date, heure et hasard
+
+| Fonction | Type | Remarque |
+|---|---|---|
+| `now()` | → Int | millisecondes depuis le 1970-01-01, temps universel |
+| `clock()` | → Int | millisecondes depuis un début quelconque ; ne recule jamais |
+| `sleep(millisecondes)` | Int → Unit | tout le programme attend, avec toutes ses tâches |
+| `format_date(temps)` | Int → String | `"2026-12-31T21:22:00Z"` |
+| `parse_date(texte)` | String → Result<Int, String> | `"2026-12-31"`, seul ou suivi de `T` ou d'une espace et de `21:22` ou `21:22:00` |
+| `date_parts(temps)` | Int → (Int, Int, Int, Int, Int, Int) | année, mois, jour, heure, minute, seconde |
+| `random()` | → Float | de 0 à 1, 1 exclu |
+| `random_int(début, fin)` | Int, Int → Int | de `début` à `fin`, `fin` exclue ; une erreur s'il n'y en a pas |
+
+Les dates sont en temps universel ; il n'y a pas encore de fuseaux horaires. Pour
+une autre heure, ajoutez le décalage : `now() + 2 * 3600000` pour Lubumbashi.
+Les nombres au hasard conviennent aux jeux et aux échantillons, **pas** aux mots
+de passe ni aux clés.
+
+### Permissions
+
+| Option | Permet |
+|---|---|
+| `--allow-fs` | de lire et changer des fichiers et dossiers |
+| `--allow-env` | `env_var` |
+| `--allow-run` | `run_command` : les programmes lancés peuvent tout faire |
+| `--allow-ffi` | d'appeler du C |
+
+`brique run`, `test` (sauf `--allow-ffi`) et `build` les acceptent. Sans l'option,
+l'appel est une erreur à l'exécution. Un exécutable garde celles de sa
+construction. Le REPL n'en donne aucune.
 
 ### Fonctions C (`extern`)
 
@@ -360,7 +442,7 @@ match p { formes::Point { x, .. } => { print(x); } }
 * La bibliothèque standard est toujours disponible, sans préfixe. Ces imports
   sont acceptés pour dire ce qu'un fichier utilise, et ne changent rien : `math`,
   `strings`, `collections` (et `collections.List`, `.Map`, `.Set`), `io`,
-  `filesystem` et `system.files`. Un module à vous du même nom passe avant (un
+  `filesystem`, `system.files`, `system`, `paths`, `time` et `random`. Un module à vous du même nom passe avant (un
   script, avec des instructions au premier niveau, ne compte pas).
 * Un nom préfixé marche partout : fonctions (`b::f(x)`), structures et types
   (`b::P { .. }`, `x: b::P`), énumérations (`b::E::V(..)`) et motifs. Dans le

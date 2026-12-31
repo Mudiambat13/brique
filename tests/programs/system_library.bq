@@ -1,0 +1,48 @@
+import paths;
+import time;
+import random;
+import system;
+
+print((path_name("docs/guide.fr.md"), path_extension("docs/guide.fr.md")));
+print(path_parent("docs/guide.fr.md"));
+print((path_name("docs/"), path_extension("Makefile") == "", path_parent("x") == ""));
+print((path_parent(path_join("a", "b.txt")), path_name(path_join("a", "b.txt"))));
+print(path_join("", "b"));
+
+print(format_date(0));
+print((format_date(951782400000), date_parts(951782400000)));
+print(format_date(-1));
+print((parse_date("2026-12-31T21:22:05Z"), parse_date("2026-12-31")));
+print(parse_date("2026-02-29"));
+print((is_err(parse_date("")), is_err(parse_date("31/12/2026"))));
+let day = unwrap(parse_date("2026-12-31"));
+print(format_date(day + 86400000));
+
+let before = now();
+let start = clock();
+sleep(20);
+print((clock() - start >= 20, now() >= before + 15, clock() - start < 20000));
+print(before > unwrap(parse_date("2025-01-01")));
+sleep(0);
+sleep(-5);
+
+var low = 0;
+var seen: Set<Int> = {};
+for i in 0..2000 {
+    let x = random();
+    assert(x >= 0.0 && x < 1.0);
+    if x < 0.5 { low += 1; }
+    let n = random_int(-3, 4);
+    assert(n >= -3 && n < 4);
+    insert(seen, n);
+}
+print((low > 800 && low < 1200, len(seen)));
+print((random_int(5, 6), random() == random()));
+let most = random_int(-9223372036854775807 - 1, 9223372036854775807);
+print(most < 9223372036854775807);
+
+print((len(args()), len(os_name()) > 0));
+
+// one of yours comes first
+fn exit(why: String) { print("exit: " + why); }
+exit("not yet");

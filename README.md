@@ -124,7 +124,7 @@ cargo install --path crates/brique-cli
 | `Result`, `Option` and `?` | ✅ |
 | Cooperative `async` tasks | ✅ one thread; no timers or channels |
 | C calls | ✅ numbers only |
-| Standard library | 🟡 strings, lists, math, files; no network |
+| Standard library | 🟡 strings, lists, math, files, folders, processes, time; no network |
 | Native code and executables | 🟡 the whole language; no cross-compilation |
 | Packages (Stone) | 🟡 local and git; no registry |
 | Language server | ✅ errors, completion, hover, definitions, outline, formatting |
@@ -331,6 +331,35 @@ started
 42
 ```
 
+### Files, programs and time
+
+```rust bq
+let path = path_join("docs", "report.txt");
+print("{path_name(path)}, {path_extension(path)}");
+
+let day = unwrap(parse_date("2026-12-31"));
+print(format_date(day + 24 * 3600 * 1000));
+
+let start = clock();
+sleep(10);
+print(clock() - start >= 10);
+```
+
+```text
+report.txt, txt
+2027-01-01T00:00:00Z
+true
+```
+
+Programs also read and change files and folders, take arguments, and run other
+programs; whoever runs them grants the permission. [`examples/notes.bq`](examples/notes.bq)
+is a complete one:
+
+```sh
+brique run --allow-fs examples/notes.bq add buy bricks
+brique run --allow-fs examples/notes.bq list
+```
+
 ### Calling C
 
 `extern fn` declares a C function on `Int`, `Int32`, `Float` or `Unit`.
@@ -388,8 +417,8 @@ brique build --release
 ./build/my-app
 ```
 
-The executable runs without BRIQUE. Add `--allow-fs` or `--allow-ffi` if the
-program uses files or calls C. On Linux and macOS, linking
+The executable runs without BRIQUE. Add `--allow-fs` if the
+program uses files, and likewise `--allow-env`, `--allow-run` or `--allow-ffi`. On Linux and macOS, linking
 needs a C compiler (`gcc` or `clang`); Windows needs nothing. More in
 [docs/native.md](docs/native.md).
 
@@ -411,8 +440,9 @@ needs a C compiler (`gcc` or `clang`); Windows needs nothing. More in
 | `stone add`, `remove` | Change the dependencies |
 | `stone install`, `update` | Fetch the dependencies |
 
-Options of `run`: `--allow-fs` (files), `--allow-ffi` (C calls),
-`--max-steps N`, `--max-depth N`. `brique help` and `stone help` give the
+Options of `run`: `--allow-fs` (files), `--allow-env` (environment variables),
+`--allow-run` (other programs), `--allow-ffi` (C calls), `--max-steps N`,
+`--max-depth N`. What follows the file goes to the program. `brique help` and `stone help` give the
 details.
 
 | Exit code | Meaning |
@@ -485,7 +515,7 @@ examples of this page are run by the tests.
 | 0.10.0 | Generics, closures, packages, ready-made programs | ✅ |
 | 1.0.0 | Stable language | Planned |
 
-Next: a larger standard library (folders, processes, time, network).
+Next: the network in the standard library.
 
 ## Documentation
 

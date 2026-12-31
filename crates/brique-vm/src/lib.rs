@@ -17,6 +17,7 @@ use std::rc::Rc;
 
 use brique_bytecode::{Const, Function, Module, NumFn, Op, VerifiedModule};
 use brique_values::library;
+pub use brique_values::library::{set_arguments, with_journal, Journal};
 use brique_values::{
     write_value, Bounds, ClosureVal, Defs, EnumDef, EnumVal, Fault, Key, Stack, StructDef,
     StructVal, Value,
@@ -46,6 +47,11 @@ pub struct Limits {
     /// (`--allow-fs`): a program can otherwise read and overwrite any file
     /// its user can.
     pub allow_fs: bool,
+    /// Whether it may read environment variables (`--allow-env`).
+    pub allow_env: bool,
+    /// Whether it may run other programs (`--allow-run`), which can do
+    /// anything.
+    pub allow_run: bool,
 }
 
 impl Default for Limits {
@@ -59,6 +65,8 @@ impl Default for Limits {
             max_total_frames: 1_000_000,
             allow_ffi: false,
             allow_fs: false,
+            allow_env: false,
+            allow_run: false,
         }
     }
 }
@@ -432,6 +440,8 @@ impl Frame<'_> {
             max_string_len: limits.max_string_len,
             max_collection_len: limits.max_collection_len,
             allow_fs: limits.allow_fs,
+            allow_env: limits.allow_env,
+            allow_run: limits.allow_run,
         };
         loop {
             let pc = self.pc;

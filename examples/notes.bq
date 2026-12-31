@@ -1,0 +1,57 @@
+//! A small command-line program that keeps notes in a file.
+//!
+//!     brique run --allow-fs examples/notes.bq add buy bricks
+//!     brique run --allow-fs examples/notes.bq list
+
+const FOLDER: String = "notes";
+
+fn notes_file() -> String {
+    return path_join(FOLDER, "notes.txt");
+}
+
+fn add(words: List<String>) -> Result<Unit, String> {
+    create_dir(FOLDER)?;
+    let day = substr(format_date(now()), 0, 10);
+    return append_file(notes_file(), "{day}  {join(words, " ")}\n");
+}
+
+fn list() -> Result<Unit, String> {
+    if !file_exists(notes_file()) {
+        print("No notes yet.");
+        return Ok();
+    }
+    var number = 0;
+    for line in split(trim(read_file(notes_file())?), "\n") {
+        number += 1;
+        print("{number}. {line}");
+    }
+    return Ok();
+}
+
+fn stop(message: String, code: Int) {
+    print(message);
+    exit(code);
+}
+
+let given = args();
+let command = first(given);
+if command == "add" && len(given) > 1 {
+    match add(slice(given, 1, len(given) - 1)) {
+        Ok(_) => { print("Added."); }
+        Err(why) => { stop(why, 1); }
+    }
+} else if command == "list" {
+    match list() {
+        Ok(_) => {}
+        Err(why) => { stop(why, 1); }
+    }
+} else {
+    stop("Usage: notes add WORDS... | notes list", 2);
+}
+
+fn first(given: List<String>) -> String {
+    if len(given) == 0 {
+        return "";
+    }
+    return given[0];
+}

@@ -1,0 +1,19 @@
+("guide.fr.md", "md")
+docs
+("docs", true, true)
+("a", "b.txt")
+b
+1970-01-01T00:00:00Z
+("2000-02-29T00:00:00Z", (2000, 2, 29, 0, 0, 0))
+1969-12-31T23:59:59Z
+(Ok(1798752125000), Ok(1798675200000))
+Err("cannot parse \"2026-02-29\" as a date")
+(true, true)
+2027-01-01T00:00:00Z
+(true, true, true)
+true
+(true, 7)
+(5, false)
+true
+(0, true)
+exit: not yet

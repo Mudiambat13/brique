@@ -66,6 +66,18 @@ pub fn run_file(path: &Path, limits: Limits) -> Vec<(String, Outcome)> {
         .collect()
 }
 
+/// `exit(0)` ends a test well.
+fn run_test(
+    module: &brique_bytecode::VerifiedModule,
+    out: &mut Vec<u8>,
+    limits: Limits,
+) -> Result<(), brique_vm::RuntimeError> {
+    match run(module, out, limits) {
+        Err(e) if e.kind == brique_vm::RuntimeErrorKind::Exit(0) => Ok(()),
+        r => r,
+    }
+}
+
 /// Compile and run; pass when nothing fails (no `.expected` comparison).
 fn execute_plain(file: &SourceFile, limits: Limits) -> Outcome {
     let module = match compile_verified(file) {
@@ -77,7 +89,7 @@ fn execute_plain(file: &SourceFile, limits: Limits) -> Outcome {
             ))
         }
     };
-    match run(&module, &mut Vec::new(), limits) {
+    match run_test(&module, &mut Vec::new(), limits) {
         Ok(()) => Outcome::Pass,
         Err(e) => Outcome::Fail(format!("{e}")),
     }
@@ -114,7 +126,7 @@ fn execute(
         }
     };
     let mut out = Vec::new();
-    let result = run(&module, &mut out, limits);
+    let result = run_test(&module, &mut out, limits);
     let text = String::from_utf8_lossy(&out).into_owned();
     match (result, want_runtime) {
         (Err(e), Some(w)) if e.message.contains(w) => Outcome::Pass,

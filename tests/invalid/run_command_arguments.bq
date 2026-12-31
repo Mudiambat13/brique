@@ -1,0 +1,2 @@
+// error: argument 2 of `run_command` expects `List<String>`
+print(run_command("a", "b"));

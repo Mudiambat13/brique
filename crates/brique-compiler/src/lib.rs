@@ -30,6 +30,10 @@ pub const STANDARD_MODULES: &[&str] = &[
     "io",
     "filesystem",
     "system::files",
+    "system",
+    "paths",
+    "time",
+    "random",
 ];
 
 fn read_text(path: &Path) -> Result<String, String> {

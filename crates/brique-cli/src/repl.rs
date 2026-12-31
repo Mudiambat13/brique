@@ -2,24 +2,28 @@
 //!
 //! The language has no persistent global environment, so a session keeps the
 //! accepted source text and, for every new input, compiles and runs the whole
-//! text again. Programs are deterministic, so the output of the accepted part
-//! is a prefix of the new output and only what follows it is shown. An input
+//! text again. A journal gives the accepted part the same time, random numbers
+//! and input lines as before, so its output is a prefix of the new output and only what follows it is shown. An input
 //! that fails to compile or fails at run time is rejected and changes nothing.
 //! A bare expression is evaluated by wrapping it in `print(..)` for display;
 //! such an input is not kept, so it never runs twice.
 
-use std::io::{BufRead, IsTerminal, Write};
+use std::cell::Cell;
+use std::io::{IsTerminal, Write};
 
 use brique_compiler::compile_verified;
 use brique_diagnostics::SourceFile;
 use brique_lexer::{lex, TokenKind};
-use brique_vm::{run, Limits};
+use brique_vm::{run, with_journal, Journal, Limits, RuntimeErrorKind};
 
 #[derive(Default)]
 pub struct Session {
     source: String,
     /// Output already shown for the accepted source.
     seen: String,
+    journal: Journal,
+    /// Set once an input called `exit`.
+    exit: Cell<Option<u8>>,
 }
 
 impl Session {
@@ -37,7 +41,7 @@ impl Session {
     }
 
     /// Compile and run `source + extra`; the program's whole output on success.
-    fn execute(&self, extra: &str) -> Result<String, String> {
+    fn execute(&self, extra: &str) -> Result<(String, Journal), String> {
         let text = format!("{}{}", self.source, extra);
         let file = SourceFile::new("<repl>", text);
         let module = compile_verified(&file).map_err(|diags| {
@@ -49,11 +53,17 @@ impl Session {
                 .join("\n")
         })?;
         let mut out = Vec::new();
-        let result = run(&module, &mut out, Limits::default());
+        let mut journal = self.journal.clone();
+        let result = with_journal(&mut journal, || run(&module, &mut out, Limits::default()));
         let text = String::from_utf8_lossy(&out).into_owned();
         match result {
-            Ok(()) => Ok(text),
-            Err(e) => Err(format!("{e}")),
+            Ok(()) => Ok((text, journal)),
+            Err(e) => {
+                if let RuntimeErrorKind::Exit(code) = e.kind {
+                    self.exit.set(Some(code));
+                }
+                Err(format!("{e}"))
+            }
         }
     }
 
@@ -69,7 +79,7 @@ impl Session {
         }
         // A bare expression: try it as `print(expr);` first, without keeping it.
         if !input.ends_with(';') && !input.ends_with('}') {
-            if let Ok(whole) = self.execute(&format!("\nprint({input});\n")) {
+            if let Ok((whole, _)) = self.execute(&format!("\nprint({input});\n")) {
                 return Ok(self.new_part(&whole).to_string());
             }
         }
@@ -78,12 +88,13 @@ impl Session {
         } else {
             format!("{input};")
         };
-        let whole = self.execute(&format!("\n{stmt}\n"))?;
+        let (whole, journal) = self.execute(&format!("\n{stmt}\n"))?;
         let shown = self.new_part(&whole).to_string();
         self.source.push('\n');
         self.source.push_str(&stmt);
         self.source.push('\n');
         self.seen = whole;
+        self.journal = journal;
         Ok(shown)
     }
 }
@@ -111,7 +122,6 @@ pub fn run_repl() -> u8 {
     let stdin = std::io::stdin();
     let tty = stdin.is_terminal();
     let mut session = Session::new();
-    let mut lines = stdin.lock().lines();
     let stdout = std::io::stdout();
     let prompt = |more: bool| {
         if tty {
@@ -128,9 +138,11 @@ pub fn run_repl() -> u8 {
     let mut pending = String::new();
     loop {
         prompt(!pending.is_empty());
-        let Some(Ok(line)) = lines.next() else {
+        // not locked in between, so that the program can read lines too
+        let mut line = String::new();
+        if !matches!(stdin.read_line(&mut line), Ok(n) if n > 0) {
             break;
-        };
+        }
         if pending.is_empty() {
             match line.trim() {
                 ":quit" | ":q" => break,
@@ -154,12 +166,16 @@ pub fn run_repl() -> u8 {
                 _ => {}
             }
         }
-        pending.push_str(&line);
+        pending.push_str(line.trim_end_matches(['\n', '\r']));
         pending.push('\n');
         if open_brackets(&pending) > 0 {
             continue;
         }
-        match session.eval(&pending) {
+        let result = session.eval(&pending);
+        if let Some(code) = session.exit.get() {
+            return code;
+        }
+        match result {
             Ok(text) => out!("{text}"),
             Err(e) => outln!("{e}"),
         }
@@ -171,6 +187,19 @@ pub fn run_repl() -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_and_chance_do_not_change_afterwards() {
+        let mut s = Session::new();
+        s.eval("let a = random_int(0, 1000000000);").unwrap();
+        s.eval("let t = now();").unwrap();
+        let (a, t) = (s.eval("a").unwrap(), s.eval("t").unwrap());
+        s.eval("sleep(5); let b = random();").unwrap();
+        s.eval("print(1);").unwrap();
+        assert_eq!(s.eval("a").unwrap(), a);
+        assert_eq!(s.eval("t").unwrap(), t);
+        assert_eq!(s.eval("now() >= t + 5").unwrap(), "true\n");
+    }
 
     #[test]
     fn state_persists_and_output_is_not_repeated() {

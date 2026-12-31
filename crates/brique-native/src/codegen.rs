@@ -228,7 +228,15 @@ pub fn object(program: &hir::Program, file: &SourceFile, options: crate::Options
     let ob = ObjectBuilder::new(isa, "brique", default_libcall_names()).map_err(backend)?;
     let mut module = ObjectModule::new(ob);
     let (_, data) = lower(&mut module, program, file, near)?;
-    let bytes = runtime::encode(&data, options.allow_fs, options.allow_ffi);
+    let bytes = runtime::encode(
+        &data,
+        runtime::Allowed {
+            files: options.allow_fs,
+            ffi: options.allow_ffi,
+            env: options.allow_env,
+            run: options.allow_run,
+        },
+    );
     let length = (bytes.len() as u64).to_le_bytes().to_vec();
     for (name, bytes) in [("brique_program", bytes), ("brique_program_length", length)] {
         let id = module

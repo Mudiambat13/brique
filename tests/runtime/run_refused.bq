@@ -1,0 +1,2 @@
+// runtime-error: `run_command` refused
+print(run_command("ls", []));

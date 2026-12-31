@@ -392,8 +392,8 @@ impl MathFn {
     }
 }
 
-/// Input/output functions, one bytecode family (`IO <code>`). Operations that
-/// can fail return a `Result` whose error is a message.
+/// Functions that deal with the system, one bytecode family (`IO <code>`).
+/// Operations that can fail return a `Result` whose error is a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IoFn {
     /// `read_line() -> Result<String, String>`: one line of standard input
@@ -409,15 +409,101 @@ pub enum IoFn {
     AppendFile = 3,
     /// `file_exists(String) -> Bool`
     FileExists = 4,
+    /// `list_dir(String) -> Result<List<String>, String>`: names in a folder, sorted
+    ListDir = 5,
+    /// `create_dir(String) -> Result<Unit, String>`: a folder, and those above it
+    CreateDir = 6,
+    /// `remove_file(String) -> Result<Unit, String>`
+    RemoveFile = 7,
+    /// `remove_dir(String) -> Result<Unit, String>`: an empty folder
+    RemoveDir = 8,
+    /// `rename(String, String) -> Result<Unit, String>`
+    Rename = 9,
+    /// `copy_file(String, String) -> Result<Unit, String>`
+    CopyFile = 10,
+    /// `is_dir(String) -> Bool`
+    IsDir = 11,
+    /// `file_size(String) -> Result<Int, String>`: in bytes
+    FileSize = 12,
+    /// `path_join(String, String) -> String`
+    PathJoin = 13,
+    /// `path_name(String) -> String`: the last part
+    PathName = 14,
+    /// `path_parent(String) -> String`: all but the last part
+    PathParent = 15,
+    /// `path_extension(String) -> String`: without the dot
+    PathExtension = 16,
+    /// `args() -> List<String>`: what follows the program on the command line
+    Args = 17,
+    /// `env_var(String) -> Option<String>`
+    EnvVar = 18,
+    /// `run_command(String, List<String>) -> Result<(Int, String, String), String>`: exit code, output, errors
+    RunCommand = 19,
+    /// `exit(Int)`: ends the program
+    Exit = 20,
+    /// `os_name() -> String`
+    OsName = 21,
+    /// `now() -> Int`: milliseconds since 1970
+    Now = 22,
+    /// `clock() -> Int`: milliseconds, only to measure durations
+    Clock = 23,
+    /// `sleep(Int)`: milliseconds
+    Sleep = 24,
+    /// `format_date(Int) -> String`
+    FormatDate = 25,
+    /// `parse_date(String) -> Result<Int, String>`
+    ParseDate = 26,
+    /// `date_parts(Int) -> (Int, Int, Int, Int, Int, Int)`
+    DateParts = 27,
+    /// `random() -> Float`: from 0 up to 1
+    Random = 28,
+    /// `random_int(Int, Int) -> Int`: from the first up to the second, excluded
+    RandomInt = 29,
+}
+
+/// What a program may do only if the person who runs it agrees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Permission {
+    /// `--allow-fs`
+    Files,
+    /// `--allow-env`
+    Env,
+    /// `--allow-run`
+    Run,
 }
 
 impl IoFn {
-    pub const ALL: [IoFn; 5] = [
+    pub const ALL: [IoFn; 30] = [
         IoFn::ReadLine,
         IoFn::ReadFile,
         IoFn::WriteFile,
         IoFn::AppendFile,
         IoFn::FileExists,
+        IoFn::ListDir,
+        IoFn::CreateDir,
+        IoFn::RemoveFile,
+        IoFn::RemoveDir,
+        IoFn::Rename,
+        IoFn::CopyFile,
+        IoFn::IsDir,
+        IoFn::FileSize,
+        IoFn::PathJoin,
+        IoFn::PathName,
+        IoFn::PathParent,
+        IoFn::PathExtension,
+        IoFn::Args,
+        IoFn::EnvVar,
+        IoFn::RunCommand,
+        IoFn::Exit,
+        IoFn::OsName,
+        IoFn::Now,
+        IoFn::Clock,
+        IoFn::Sleep,
+        IoFn::FormatDate,
+        IoFn::ParseDate,
+        IoFn::DateParts,
+        IoFn::Random,
+        IoFn::RandomInt,
     ];
 
     pub fn code(self) -> u8 {
@@ -430,14 +516,98 @@ impl IoFn {
 
     /// Does the function push a `Result` value?
     pub fn returns_result(self) -> bool {
-        self != IoFn::FileExists
+        matches!(
+            self,
+            IoFn::ReadLine
+                | IoFn::ReadFile
+                | IoFn::WriteFile
+                | IoFn::AppendFile
+                | IoFn::ListDir
+                | IoFn::CreateDir
+                | IoFn::RemoveFile
+                | IoFn::RemoveDir
+                | IoFn::Rename
+                | IoFn::CopyFile
+                | IoFn::FileSize
+                | IoFn::RunCommand
+                | IoFn::ParseDate
+        )
+    }
+
+    /// Does the function push an `Option` value?
+    pub fn returns_option(self) -> bool {
+        self == IoFn::EnvVar
     }
 
     pub fn arity(self) -> u32 {
         match self {
-            IoFn::ReadLine => 0,
-            IoFn::ReadFile | IoFn::FileExists => 1,
-            IoFn::WriteFile | IoFn::AppendFile => 2,
+            IoFn::ReadLine | IoFn::Args | IoFn::OsName | IoFn::Now | IoFn::Clock | IoFn::Random => {
+                0
+            }
+            IoFn::WriteFile
+            | IoFn::AppendFile
+            | IoFn::Rename
+            | IoFn::CopyFile
+            | IoFn::PathJoin
+            | IoFn::RunCommand
+            | IoFn::RandomInt => 2,
+            _ => 1,
+        }
+    }
+
+    /// The name in source code.
+    pub fn name(self) -> &'static str {
+        match self {
+            IoFn::ReadLine => "read_line",
+            IoFn::ReadFile => "read_file",
+            IoFn::WriteFile => "write_file",
+            IoFn::AppendFile => "append_file",
+            IoFn::FileExists => "file_exists",
+            IoFn::ListDir => "list_dir",
+            IoFn::CreateDir => "create_dir",
+            IoFn::RemoveFile => "remove_file",
+            IoFn::RemoveDir => "remove_dir",
+            IoFn::Rename => "rename",
+            IoFn::CopyFile => "copy_file",
+            IoFn::IsDir => "is_dir",
+            IoFn::FileSize => "file_size",
+            IoFn::PathJoin => "path_join",
+            IoFn::PathName => "path_name",
+            IoFn::PathParent => "path_parent",
+            IoFn::PathExtension => "path_extension",
+            IoFn::Args => "args",
+            IoFn::EnvVar => "env_var",
+            IoFn::RunCommand => "run_command",
+            IoFn::Exit => "exit",
+            IoFn::OsName => "os_name",
+            IoFn::Now => "now",
+            IoFn::Clock => "clock",
+            IoFn::Sleep => "sleep",
+            IoFn::FormatDate => "format_date",
+            IoFn::ParseDate => "parse_date",
+            IoFn::DateParts => "date_parts",
+            IoFn::Random => "random",
+            IoFn::RandomInt => "random_int",
+        }
+    }
+
+    pub fn permission(self) -> Option<Permission> {
+        match self {
+            IoFn::ReadFile
+            | IoFn::WriteFile
+            | IoFn::AppendFile
+            | IoFn::FileExists
+            | IoFn::ListDir
+            | IoFn::CreateDir
+            | IoFn::RemoveFile
+            | IoFn::RemoveDir
+            | IoFn::Rename
+            | IoFn::CopyFile
+            | IoFn::IsDir
+            | IoFn::FileSize => Some(Permission::Files),
+            IoFn::EnvVar => Some(Permission::Env),
+            IoFn::RunCommand => Some(Permission::Run),
+            _ => None,
         }
     }
 }
@@ -569,7 +739,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(IoFn::from_code(5), None);
+        assert_eq!(IoFn::from_code(30), None);
     }
 
     #[test]

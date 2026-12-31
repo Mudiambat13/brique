@@ -1,0 +1,2 @@
+// runtime-error: an exit code is between 0 and 255, not -1
+exit(-1);
