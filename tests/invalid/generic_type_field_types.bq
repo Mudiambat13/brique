@@ -1,0 +1,7 @@
+// error: field `b` has type `Int`, found `String`
+struct P<T> {
+    a: T,
+    b: T
+}
+
+let x = P { a: 1, b: "s" };

@@ -1,0 +1,5 @@
+// error: has no finite values
+struct N<T> {
+    next: N<T>,
+    v: T
+}

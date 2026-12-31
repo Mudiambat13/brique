@@ -1,0 +1,8 @@
+// error: a type declaration takes no bounds
+trait S {
+    fn a(self);
+}
+
+struct P<T: S> {
+    a: T
+}

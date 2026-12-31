@@ -1,0 +1,6 @@
+// error: a type argument cannot be `Unit`
+struct P<T> {
+    a: T
+}
+
+fn f(p: P<Unit>) {}

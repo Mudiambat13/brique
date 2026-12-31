@@ -1,0 +1,17 @@
+// error: cannot hold task handles
+struct B<T> {
+    v: T
+}
+
+impl<T> B<T> {
+    fn get(self) -> T {
+        return self.v;
+    }
+}
+
+async fn g() -> Int {
+    return 1;
+}
+
+let b = B { v: g() };
+print(b.get());

@@ -16,8 +16,9 @@ const MAX_INSTANCES: usize = 1_000;
 /// Most source text those copies may add up to. Without a bound, a short
 /// program could ask the compiler for gigabytes.
 const MAX_INSTANCE_TEXT: usize = 4 * 1024 * 1024;
-/// Most types named inside one type argument.
+/// Most types named inside one type argument, and the longest its name may be.
 const MAX_TYPE_SIZE: usize = 64;
+const MAX_TYPE_NAME: usize = 1024;
 
 /// Type names a type parameter cannot take.
 const BUILTIN_TYPES: &[&str] = &[
@@ -49,52 +50,6 @@ pub(crate) struct Generics {
     pub(crate) first_synthetic: u32,
 }
 
-/// Fill the type parameters of `pattern` with `types`; `None` while one of
-/// them is still unknown.
-fn substitute(pattern: &Type, types: &HashMap<String, Type>) -> Option<Type> {
-    let one = |t: &Type| substitute(t, types).map(Box::new);
-    Some(match pattern {
-        Type::Param(p) => types.get(p)?.clone(),
-        Type::List(t) => Type::List(one(t)?),
-        Type::Set(t) => Type::Set(one(t)?),
-        Type::Option(t) => Type::Option(one(t)?),
-        Type::Task(t) => Type::Task(one(t)?),
-        Type::Map(k, v) => Type::Map(one(k)?, one(v)?),
-        Type::Result(k, v) => Type::Result(one(k)?, one(v)?),
-        Type::Tuple(ts) => Type::Tuple(
-            ts.iter()
-                .map(|t| substitute(t, types))
-                .collect::<Option<_>>()?,
-        ),
-        other => other.clone(),
-    })
-}
-
-/// Learn the type parameters of `pattern` from the type `actual`. `false` if
-/// the two cannot be the same type.
-fn unify(pattern: &Type, actual: &Type, types: &mut HashMap<String, Type>) -> bool {
-    match (pattern, actual) {
-        (Type::Param(p), _) => match types.get(p) {
-            Some(known) => known == actual,
-            None => {
-                types.insert(p.clone(), actual.clone());
-                true
-            }
-        },
-        (Type::List(a), Type::List(b))
-        | (Type::Set(a), Type::Set(b))
-        | (Type::Option(a), Type::Option(b))
-        | (Type::Task(a), Type::Task(b)) => unify(a, b, types),
-        (Type::Map(k, v), Type::Map(l, w)) | (Type::Result(k, v), Type::Result(l, w)) => {
-            unify(k, l, types) && unify(v, w, types)
-        }
-        (Type::Tuple(a), Type::Tuple(b)) if a.len() == b.len() => {
-            a.iter().zip(b).all(|(a, b)| unify(a, b, types))
-        }
-        _ => pattern == actual,
-    }
-}
-
 /// Number of types named in `ty`, counting no further than `limit`.
 fn type_size(ty: &Type, limit: usize) -> usize {
     let mut size = 0;
@@ -114,17 +69,219 @@ fn type_size(ty: &Type, limit: usize) -> usize {
     size
 }
 
-/// `name<Int, String>`, cut short when the types are long.
-fn instance_name(key: &str, types: &[Type]) -> String {
-    let types: Vec<String> = types.iter().map(Type::to_string).collect();
-    let name = format!("{}<{}>", display_fn(key), types.join(", "));
-    match name.char_indices().nth(80) {
-        Some((end, _)) => format!("{}..>", &name[..end]),
-        None => name,
+/// Can the type of `e` only be told from what is expected of it?
+fn needs_context(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::List(items) | ast::ExprKind::SetLit(items) => items.is_empty(),
+        ast::ExprKind::MapLit(entries) => entries.is_empty(),
+        ast::ExprKind::Ident(name) => name == "None",
+        ast::ExprKind::Variant { args, .. } => args.is_empty(),
+        ast::ExprKind::Call { args, .. } => args.is_empty(),
+        _ => false,
     }
 }
 
+/// The order to check values in when their types teach each other: the ones
+/// that cannot be typed alone come last, so that `f([], [1])` works.
+pub(crate) fn inference_order<'a>(values: impl Iterator<Item = &'a ast::Expr>) -> Vec<usize> {
+    let mut order: Vec<(bool, usize)> = values
+        .enumerate()
+        .map(|(i, e)| (needs_context(e), i))
+        .collect();
+    order.sort_unstable();
+    order.into_iter().map(|(_, i)| i).collect()
+}
+
+/// A name cut short when the types in it are long.
+pub(crate) fn cut(name: &str) -> String {
+    match name.char_indices().nth(80) {
+        Some((end, _)) => format!("{}..>", &name[..end]),
+        None => name.to_string(),
+    }
+}
+
+/// `name<Int, String>`.
+fn instance_name(key: &str, types: &[Type]) -> String {
+    let types: Vec<String> = types.iter().map(Type::to_string).collect();
+    cut(&format!("{}<{}>", display_fn(key), types.join(", ")))
+}
+
 impl Checker {
+    /// Too big to be a type argument.
+    pub(crate) fn too_large(&self, ty: &Type) -> bool {
+        type_size(ty, MAX_TYPE_SIZE) > MAX_TYPE_SIZE || ty.to_string().len() > MAX_TYPE_NAME
+    }
+
+    fn mentions_param(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Param(_) => true,
+            Type::List(t) | Type::Set(t) | Type::Option(t) | Type::Task(t) => {
+                self.mentions_param(t)
+            }
+            Type::Map(k, v) | Type::Result(k, v) => {
+                self.mentions_param(k) || self.mentions_param(v)
+            }
+            Type::Tuple(ts) => ts.iter().any(|t| self.mentions_param(t)),
+            Type::Struct(n) | Type::Enum(n) => self
+                .types
+                .made
+                .get(n)
+                .is_some_and(|m| m.args.iter().any(|a| self.mentions_param(a))),
+            _ => false,
+        }
+    }
+
+    /// Fill the type parameters of `pattern` with `types`; `None` while one of
+    /// them is still unknown.
+    pub(crate) fn substitute(
+        &mut self,
+        pattern: &Type,
+        types: &HashMap<String, Type>,
+        span: Span,
+    ) -> Option<Type> {
+        if !self.mentions_param(pattern) {
+            return Some(pattern.clone());
+        }
+        let one = |c: &mut Self, t: &Type| c.substitute(t, types, span).map(Box::new);
+        Some(match pattern {
+            Type::Param(p) => types.get(p)?.clone(),
+            Type::List(t) => Type::List(one(self, t)?),
+            Type::Set(t) => Type::Set(one(self, t)?),
+            Type::Option(t) => Type::Option(one(self, t)?),
+            Type::Task(t) => Type::Task(one(self, t)?),
+            Type::Map(k, v) => Type::Map(one(self, k)?, one(self, v)?),
+            Type::Result(k, v) => Type::Result(one(self, k)?, one(self, v)?),
+            Type::Tuple(ts) => Type::Tuple(
+                ts.iter()
+                    .map(|t| self.substitute(t, types, span))
+                    .collect::<Option<_>>()?,
+            ),
+            Type::Struct(n) | Type::Enum(n) => {
+                let made = &self.types.made[n];
+                let (base, args) = (made.base.clone(), made.args.clone());
+                let args = args
+                    .iter()
+                    .map(|a| self.substitute(a, types, span))
+                    .collect::<Option<_>>()?;
+                self.instantiate(&base, args, span)?
+            }
+            other => other.clone(),
+        })
+    }
+
+    /// Learn the type parameters of `pattern` from the type `actual`. `false`
+    /// if the two cannot be the same type.
+    pub(crate) fn unify(
+        &self,
+        pattern: &Type,
+        actual: &Type,
+        types: &mut HashMap<String, Type>,
+    ) -> bool {
+        match (pattern, actual) {
+            (Type::Param(p), _) => match types.get(p) {
+                Some(known) => known == actual,
+                None => {
+                    types.insert(p.clone(), actual.clone());
+                    true
+                }
+            },
+            (Type::List(a), Type::List(b))
+            | (Type::Set(a), Type::Set(b))
+            | (Type::Option(a), Type::Option(b))
+            | (Type::Task(a), Type::Task(b)) => self.unify(a, b, types),
+            (Type::Map(k, v), Type::Map(l, w)) | (Type::Result(k, v), Type::Result(l, w)) => {
+                self.unify(k, l, types) && self.unify(v, w, types)
+            }
+            (Type::Tuple(a), Type::Tuple(b)) if a.len() == b.len() => {
+                a.iter().zip(b).all(|(a, b)| self.unify(a, b, types))
+            }
+            (Type::Struct(a), Type::Struct(b)) | (Type::Enum(a), Type::Enum(b))
+                if self.mentions_param(pattern) =>
+            {
+                match (self.types.made.get(a), self.types.made.get(b)) {
+                    (Some(x), Some(y)) if x.base == y.base => x
+                        .args
+                        .iter()
+                        .zip(&y.args)
+                        .all(|(a, b)| self.unify(a, b, types)),
+                    _ => false,
+                }
+            }
+            _ => pattern == actual,
+        }
+    }
+
+    /// Check the value `e` given where `pattern` is declared. Returns it and
+    /// whether its type fits what has been learnt so far.
+    pub(crate) fn infer_value(
+        &mut self,
+        e: &ast::Expr,
+        pattern: &Type,
+        known: &mut HashMap<String, Type>,
+        hint: &HashMap<String, Type>,
+    ) -> Option<(hir::Expr, bool)> {
+        let mut guess = hint.clone();
+        guess.extend(known.iter().map(|(k, v)| (k.clone(), v.clone())));
+        let want = self.substitute(pattern, &guess, e.span);
+        let value = self.expr_with(e, want.as_ref())?;
+        let fits = self.unify(pattern, &value.ty, known);
+        Some((value, fits))
+    }
+
+    /// `pattern` with what is known filled in, for an error message.
+    pub(crate) fn shown(
+        &mut self,
+        pattern: &Type,
+        known: &HashMap<String, Type>,
+        span: Span,
+    ) -> Type {
+        self.substitute(pattern, known, span)
+            .unwrap_or_else(|| pattern.clone())
+    }
+
+    /// The type of each parameter in `names`, once every value has been seen.
+    /// `place` is where they are needed, as in "call of `f`".
+    pub(crate) fn inferred(
+        &mut self,
+        names: &[String],
+        known: &HashMap<String, Type>,
+        hint: &HashMap<String, Type>,
+        place: &str,
+        span: Span,
+    ) -> Option<Vec<Type>> {
+        let mut types = Vec::with_capacity(names.len());
+        for param in names {
+            let Some(ty) = known.get(param).or_else(|| hint.get(param)).cloned() else {
+                self.error(
+                    Diagnostic::error(
+                        format!("cannot tell which type `{param}` is in this {place}"),
+                        span,
+                    )
+                    .with_note("give the result a type, as in `let x: List<Int> = ..`"),
+                );
+                return None;
+            };
+            if ty == Type::Unit {
+                self.error(Diagnostic::error(
+                    format!("`{param}` cannot be `Unit`"),
+                    span,
+                ));
+                return None;
+            }
+            if self.too_large(&ty) {
+                self.error(
+                    Diagnostic::error(format!("the type given to `{param}` is too large"), span)
+                        .with_note(
+                            "a generic function that calls itself with a bigger type never ends",
+                        ),
+                );
+                return None;
+            }
+            types.push(ty);
+        }
+        Some(types)
+    }
+
     /// Check the `<..>` of `f`, the declaration at `decl`, and make its type
     /// parameters known while the signature is read. Returns the number of the
     /// generic function and whether the parameters were all valid.
@@ -142,10 +299,7 @@ impl Checker {
                 ok = false;
                 continue;
             }
-            if BUILTIN_TYPES.contains(&name.as_str())
-                || brique_types::Type::is_planned(name)
-                || self.is_user_type(name)
-            {
+            if self.is_type_name(name) {
                 self.error(Diagnostic::error(
                     format!("`{name}` is already a type: give the type parameter another name"),
                     p.name.span,
@@ -189,23 +343,21 @@ impl Checker {
     /// Every type parameter must be learnt from a call, so it has to appear in
     /// the signature.
     pub(crate) fn check_params_used(&mut self, f: &ast::FnDecl, sig: &[Type], ret: &Type) -> bool {
-        fn mentioned<'a>(t: &'a Type, out: &mut HashSet<&'a str>) {
+        let mut used = HashSet::new();
+        let mut todo: Vec<&Type> = sig.iter().chain([ret]).collect();
+        while let Some(t) = todo.pop() {
             match t {
                 Type::Param(p) => {
-                    out.insert(p);
+                    used.insert(p.clone());
                 }
-                Type::List(t) | Type::Set(t) | Type::Option(t) | Type::Task(t) => mentioned(t, out),
-                Type::Map(k, v) | Type::Result(k, v) => {
-                    mentioned(k, out);
-                    mentioned(v, out);
+                Type::List(t) | Type::Set(t) | Type::Option(t) | Type::Task(t) => todo.push(t),
+                Type::Map(k, v) | Type::Result(k, v) => todo.extend([&**k, &**v]),
+                Type::Tuple(ts) => todo.extend(ts),
+                Type::Struct(n) | Type::Enum(n) => {
+                    todo.extend(self.types.made.get(n).into_iter().flat_map(|m| &m.args));
                 }
-                Type::Tuple(ts) => ts.iter().for_each(|t| mentioned(t, out)),
                 _ => {}
             }
-        }
-        let mut used = HashSet::new();
-        for t in sig.iter().chain([ret]) {
-            mentioned(t, &mut used);
         }
         let mut ok = true;
         for p in &f.type_params {
@@ -223,15 +375,18 @@ impl Checker {
         ok
     }
 
-    fn is_user_type(&self, name: &str) -> bool {
-        let key = if self.cur_mod.is_empty() {
-            name.to_string()
-        } else {
-            format!("{}::{name}", self.cur_mod)
-        };
-        self.structs.contains_key(&key)
-            || self.enums.contains_key(&key)
-            || self.traits.contains_key(&key)
+    /// Is `name` the name of a type declared anywhere? A type parameter must
+    /// not take it: `Pair<T>` has to mean one thing only.
+    pub(crate) fn is_type_name(&self, name: &str) -> bool {
+        BUILTIN_TYPES.contains(&name)
+            || Type::is_planned(name)
+            || self
+                .struct_list
+                .iter()
+                .chain(&self.enum_list)
+                .chain(&self.trait_list)
+                .chain(self.types.templates.keys())
+                .any(|key| crate::short_name(key) == name)
     }
 
     /// Does `ty` offer the methods of the trait `key`?
@@ -326,80 +481,54 @@ impl Checker {
             (false, t) => t,
         };
         if let Some(t) = expected {
-            unify(&sig.ret, t, &mut hint);
+            self.unify(&sig.ret, t, &mut hint);
         }
         let mut known = HashMap::new();
         let mut good = true;
         if let Some(r) = &receiver {
-            unify(&sig.params[0], &r.ty, &mut known);
+            self.unify(&sig.params[0], &r.ty, &mut known);
         }
-        let mut hir_args: Vec<hir::Expr> = receiver.into_iter().collect();
-        for (i, (a, pattern)) in args.iter().zip(&sig.params[skip..]).enumerate() {
-            let mut guess = hint.clone();
-            guess.extend(
-                known
-                    .iter()
-                    .map(|(k, v): (&String, &Type)| (k.clone(), v.clone())),
-            );
-            let want = substitute(pattern, &guess);
-            let Some(value) = self.expr_with(a, want.as_ref()) else {
-                good = false;
-                continue;
-            };
-            if !unify(pattern, &value.ty, &mut known) {
-                let shown = substitute(pattern, &known).unwrap_or_else(|| pattern.clone());
-                self.error(
-                    Diagnostic::error(
-                        format!("mismatched types: expected `{shown}`, found `{}`", value.ty),
-                        value.span,
-                    )
-                    .with_note(format!("in argument {} of the call to `{name}`", i + 1)),
-                );
-                good = false;
-                continue;
+        let mut values: Vec<Option<hir::Expr>> = args.iter().map(|_| None).collect();
+        for i in inference_order(args.iter()) {
+            let (a, pattern) = (&args[i], &sig.params[skip + i]);
+            match self.infer_value(a, pattern, &mut known, &hint) {
+                Some((value, true)) => values[i] = Some(value),
+                Some((value, false)) => {
+                    let shown = self.shown(pattern, &known, value.span);
+                    self.error(
+                        Diagnostic::error(
+                            format!("mismatched types: expected `{shown}`, found `{}`", value.ty),
+                            value.span,
+                        )
+                        .with_note(format!("in argument {} of the call to `{name}`", i + 1)),
+                    );
+                    good = false;
+                }
+                None => good = false,
             }
-            hir_args.push(value);
         }
         if !good {
             return None;
         }
+        let mut hir_args: Vec<hir::Expr> = receiver.into_iter().collect();
+        hir_args.extend(values.into_iter().flatten());
 
         let params = self.generics.list[g].params.clone();
-        let mut types = Vec::with_capacity(params.len());
-        for (param, bounds) in &params {
-            let Some(ty) = known.get(param).or_else(|| hint.get(param)).cloned() else {
-                self.error(
-                    Diagnostic::error(
-                        format!("cannot tell which type `{param}` is in this call of `{name}`"),
-                        span,
-                    )
-                    .with_note("give the result a type, as in `let x: List<Int> = ..`"),
-                );
-                return None;
-            };
-            let problem = if ty == Type::Unit {
-                Some(format!("`{param}` cannot be `Unit`"))
-            } else if type_size(&ty, MAX_TYPE_SIZE) > MAX_TYPE_SIZE {
-                Some(format!("the type given to `{param}` is too large"))
-            } else if self.holds_task(&ty, &mut HashSet::new()) {
-                Some(format!(
-                    "`{param}` cannot be `{ty}`: a type parameter cannot hold task handles"
-                ))
-            } else {
-                None
-            };
-            if let Some(message) = problem {
-                let mut problem = Diagnostic::error(message, span);
-                if type_size(&ty, MAX_TYPE_SIZE) > MAX_TYPE_SIZE {
-                    problem = problem.with_note(
-                        "a generic function that calls itself with a bigger type never ends",
-                    );
-                }
-                self.error(problem);
+        let names: Vec<String> = params.iter().map(|(p, _)| p.clone()).collect();
+        let place = format!("call of `{name}`");
+        let types = self.inferred(&names, &known, &hint, &place, span)?;
+        for ((param, bounds), ty) in params.iter().zip(&types) {
+            if self.holds_task(ty, &mut HashSet::new()) {
+                self.error(Diagnostic::error(
+                    format!(
+                        "`{param}` cannot be `{ty}`: a type parameter cannot hold task handles"
+                    ),
+                    span,
+                ));
                 return None;
             }
             for key in bounds {
-                if !self.implements(&ty, key) {
+                if !self.implements(ty, key) {
                     self.error(
                         Diagnostic::error(format!("`{ty}` does not implement `{key}`"), span)
                             .with_note(format!("`{name}` requires `{param}: {key}`")),
@@ -407,14 +536,13 @@ impl Checker {
                     return None;
                 }
             }
-            types.push(ty);
         }
         let by_name: HashMap<String, Type> = params
             .iter()
             .map(|(p, _)| p.clone())
             .zip(types.iter().cloned())
             .collect();
-        let ret = substitute(&sig.ret, &by_name)?;
+        let ret = self.substitute(&sig.ret, &by_name, span)?;
 
         // In the check of a generic body itself, nothing is copied.
         let index = if self.bounds.is_empty() {
@@ -527,9 +655,14 @@ impl Checker {
             let Some(mut sig) = self.decl_sigs[decl].clone() else {
                 continue;
             };
-            let params: Option<Vec<Type>> =
-                sig.params.iter().map(|t| substitute(t, &by_name)).collect();
-            let (Some(params), Some(ret)) = (params, substitute(&sig.ret, &by_name)) else {
+            let span = funcs[decl].name.span;
+            let params: Option<Vec<Type>> = sig
+                .params
+                .iter()
+                .map(|t| self.substitute(t, &by_name, span))
+                .collect();
+            let (Some(params), Some(ret)) = (params, self.substitute(&sig.ret, &by_name, span))
+            else {
                 continue;
             };
             sig.params = params;

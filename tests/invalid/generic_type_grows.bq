@@ -1,0 +1,6 @@
+// error: this type is too large
+struct Bad<T> {
+    x: Option<Bad<(T, T)>>
+}
+
+let b: Bad<Int> = Bad { x: None };

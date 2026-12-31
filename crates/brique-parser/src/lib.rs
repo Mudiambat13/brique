@@ -45,6 +45,7 @@ pub fn parse_at(source: &str, base: usize) -> (Program, Vec<Diagnostic>) {
         no_struct: false,
         bare_arm: false,
         owner: None,
+        owner_args: Vec::new(),
     };
     let mut stmts = Vec::new();
     let mut funcs = Vec::new();
@@ -163,6 +164,8 @@ struct Parser {
     bare_arm: bool,
     /// The type of the `impl` block being parsed.
     owner: Option<String>,
+    /// Its type arguments, for a generic type.
+    owner_args: Vec<TypeRef>,
 }
 
 fn same_variant(a: &TokenKind, b: &TokenKind) -> bool {
@@ -719,6 +722,7 @@ impl Parser {
     /// or `impl Trait for Type { fn ... }`.
     fn impl_block(&mut self, funcs: &mut Vec<FnDecl>, impls: &mut Vec<TraitImpl>) -> PResult<()> {
         let start = self.advance().span.start; // `impl`
+        let generics = self.type_params()?;
         let mut name = self.ident("as the type name after `impl`")?;
         let (qname, qspan) = self.qualified_name(name.name, name.span);
         name = Ident {
@@ -739,8 +743,46 @@ impl Parser {
                     .with_note("an `impl` block belongs to the module that declares its type"),
             );
         }
+        // `impl<A, B> Pair<A, B>`: the type takes the block's parameters, in order.
+        let mut arguments = Vec::new();
+        if self.at(&TokenKind::Lt) {
+            self.advance();
+            loop {
+                arguments.push(self.type_ref()?);
+                if !self.at(&TokenKind::Comma) {
+                    break;
+                }
+                self.advance();
+            }
+            self.expect(TokenKind::Gt, " to close the type arguments")?;
+        }
+        if implemented.is_some() && !(generics.is_empty() && arguments.is_empty()) {
+            let span = name.span;
+            self.skip_braces();
+            return self.err(Diagnostic::error(
+                "a trait cannot be implemented for a generic type yet",
+                span,
+            ));
+        }
+        let same = arguments.len() == generics.len()
+            && arguments
+                .iter()
+                .zip(&generics)
+                .all(|(a, g)| !a.is_tuple && a.args.is_empty() && a.name == g.name.name);
+        if !same {
+            let span = name.span;
+            self.skip_braces();
+            return self.err(
+                Diagnostic::error(
+                    "the type of an `impl` block takes the block's type parameters, in order",
+                    span,
+                )
+                .with_note("write `impl<A, B> Pair<A, B> { .. }`"),
+            );
+        }
         self.expect(TokenKind::LBrace, " after the type name")?;
         self.owner = Some(name.name.clone());
+        self.owner_args = arguments;
         let mut methods = Vec::new();
         while !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Eof) && !self.too_many_errors() {
             let before = self.pos;
@@ -775,6 +817,8 @@ impl Parser {
                 Ok(mut f) => {
                     f.owner = Some(name.clone());
                     f.name.name = format!("{}.{}", name.name, f.name.name);
+                    f.owner_arity = generics.len();
+                    f.type_params.splice(0..0, generics.iter().cloned());
                     methods.push(f);
                 }
                 Err(()) => {
@@ -784,6 +828,7 @@ impl Parser {
             }
         }
         self.owner = None;
+        self.owner_args = Vec::new();
         self.expect(TokenKind::RBrace, " to close the `impl` block")?;
         match implemented {
             Some(trait_name) => impls.push(TraitImpl {
@@ -1002,6 +1047,7 @@ impl Parser {
             owner: None,
             name,
             type_params,
+            owner_arity: 0,
             params,
             ret,
             span: Span::new(start, self.prev_end()),
@@ -1045,6 +1091,19 @@ impl Parser {
         Ok(params)
     }
 
+    /// The `<..>` of a struct or enum, whose parameters take no bounds.
+    fn unbounded_type_params(&mut self) -> PResult<Vec<TypeParam>> {
+        let params = self.type_params()?;
+        if let Some(bound) = params.iter().find_map(|p| p.bounds.first()) {
+            self.diags.push(
+                Diagnostic::error("a type declaration takes no bounds", bound.span).with_note(
+                    "put the bound on the `impl` block or on the functions that need it",
+                ),
+            );
+        }
+        Ok(params)
+    }
+
     /// The type of the `self` parameter: the one of the `impl` block.
     fn receiver(&mut self, name: &Ident, first: bool) -> PResult<TypeRef> {
         if !first {
@@ -1059,7 +1118,7 @@ impl Parser {
         }
         Ok(TypeRef {
             name: self.owner.clone().unwrap_or_default(),
-            args: Vec::new(),
+            args: self.owner_args.clone(),
             is_tuple: false,
             span: name.span,
         })
@@ -1779,6 +1838,7 @@ impl Parser {
     fn enum_decl(&mut self, public: bool) -> PResult<EnumDecl> {
         let start = self.advance().span.start; // `enum`
         let name = self.ident("as the enum name")?;
+        let type_params = self.unbounded_type_params()?;
         self.expect(TokenKind::LBrace, " after the enum name")?;
         let mut variants = Vec::new();
         while !self.at(&TokenKind::RBrace) {
@@ -1810,6 +1870,7 @@ impl Parser {
         Ok(EnumDecl {
             public,
             name,
+            type_params,
             variants,
             span: Span::new(start, self.prev_end()),
         })
@@ -2106,6 +2167,7 @@ impl Parser {
     fn struct_decl(&mut self, public: bool) -> PResult<StructDecl> {
         let start = self.advance().span.start; // `struct`
         let name = self.ident("as the struct name")?;
+        let type_params = self.unbounded_type_params()?;
         self.expect(TokenKind::LBrace, " after the struct name")?;
         let mut fields = Vec::new();
         while !self.at(&TokenKind::RBrace) {
@@ -2123,6 +2185,7 @@ impl Parser {
         Ok(StructDecl {
             public,
             name,
+            type_params,
             fields,
             span: Span::new(start, self.prev_end()),
         })

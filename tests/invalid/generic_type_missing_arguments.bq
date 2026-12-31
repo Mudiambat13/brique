@@ -1,0 +1,6 @@
+// error: `P` takes 1 type argument, but 0 were supplied
+struct P<T> {
+    a: T
+}
+
+fn f(p: P) {}

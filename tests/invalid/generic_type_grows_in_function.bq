@@ -1,0 +1,12 @@
+// error: nests types too deeply
+struct W<T> {
+    v: T
+}
+
+fn f<T>(x: T, n: Int) {
+    if n > 0 {
+        f(W { v: x }, n - 1);
+    }
+}
+
+f(1, 3);

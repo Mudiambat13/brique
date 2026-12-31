@@ -1,0 +1,6 @@
+// error: expected `P<String>`, found `P<Int>`
+struct P<T> {
+    a: T
+}
+
+let x: P<String> = P { a: 1 };

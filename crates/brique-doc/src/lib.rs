@@ -124,14 +124,14 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
                 }
             }
             TokenKind::Impl if depth == 0 => {
-                // `impl Type` or `impl Trait for Type`
+                // `impl Type`, `impl<T> Type<T>` or `impl Trait for Type`
                 let header = tokens[i + 1..]
                     .iter()
                     .take_while(|t| !matches!(t.kind, TokenKind::LBrace | TokenKind::Eof));
                 let type_at = header
                     .enumerate()
                     .find(|(_, t)| t.kind == TokenKind::For)
-                    .map_or(i + 1, |(at, _)| i + 2 + at);
+                    .map_or_else(|| after_type_params(&tokens, i + 1), |(at, _)| i + 2 + at);
                 if let Some(TokenKind::Ident(n)) = tokens.get(type_at).map(|t| &t.kind) {
                     owner = Some((n.clone(), false));
                 }
@@ -214,6 +214,15 @@ pub fn document(name: &str, src: &str) -> ModuleDoc {
         i = next;
     }
     doc
+}
+
+/// The token after the `<..>` that starts at `at`, or `at` if none does.
+fn after_type_params(tokens: &[Token], at: usize) -> usize {
+    if tokens.get(at).is_none_or(|t| t.kind != TokenKind::Lt) {
+        return at;
+    }
+    let close = tokens[at..].iter().position(|t| t.kind == TokenKind::Gt);
+    close.map_or(at, |n| at + n + 1)
 }
 
 /// `extern` is not a keyword; it modifies only `fn` or a library name.

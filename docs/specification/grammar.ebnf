@@ -1,4 +1,4 @@
-(* BRIQUE 0.4.0-dev grammar. Notation: ISO-style EBNF; {x} zero or more, [x] optional. *)
+(* BRIQUE grammar. Notation: ISO-style EBNF; {x} zero or more, [x] optional. *)
 
 program        = { const_decl | function | struct_decl | enum_decl | trait_decl
                  | impl_block | statement } ;
@@ -7,9 +7,11 @@ trait_decl     = "trait" , identifier , "{" , { trait_method } , "}" ;
 trait_method   = "fn" , identifier , "(" , "self" , { "," , param } , [ "," ] , ")" ,
                  [ "->" , type ] , ( block | ";" ) ;
 
-impl_block     = "impl" , [ identifier , [ "::" , identifier ] , "for" ] , identifier ,
+impl_block     = "impl" , ( [ identifier , [ "::" , identifier ] , "for" ] , identifier
+                          | type_params , identifier , "<" , identifier , { "," , identifier } , ">" ) ,
                  "{" , { [ "pub" ] , method } , "}" ;
-                 (* with `for`: no "pub" and no "async" *)
+                 (* with `for`: no "pub" and no "async".
+                    `impl<A, B: Shape> Pair<A, B>` repeats the parameter names in order *)
 method         = [ "async" ] , "fn" , identifier , [ type_params ] , "(" , [ receiver_or_params ] , ")" ,
                  [ "->" , type ] , block ;
 receiver_or_params = ( "self" | param ) , { "," , param } , [ "," ] ;
@@ -17,11 +19,12 @@ receiver_or_params = ( "self" | param ) , { "," , param } , [ "," ] ;
 const_decl     = "const" , identifier , [ ":" , type ] , "=" , expression , ";" ;
                  (* also a statement; the value is computed by the compiler *)
 
-enum_decl      = "enum" , identifier , "{" , [ variant , { "," , variant } , [ "," ] ] , "}" ;
+enum_decl      = "enum" , identifier , [ type_names ] , "{" , [ variant , { "," , variant } , [ "," ] ] , "}" ;
 variant        = identifier , [ "(" , type , { "," , type } , [ "," ] , ")" ] ;
 
-struct_decl    = "struct" , identifier , "{" , [ param , { "," , param } , [ "," ] ] , "}" ;
+struct_decl    = "struct" , identifier , [ type_names ] , "{" , [ param , { "," , param } , [ "," ] ] , "}" ;
 
+type_names     = "<" , identifier , { "," , identifier } , [ "," ] , ">" ;    (* no bounds *)
 type_params    = "<" , type_param , { "," , type_param } , [ "," ] , ">" ;
 type_param     = identifier , [ ":" , bound , { "+" , bound } ] ;
 bound          = identifier , [ "::" , identifier ] ;       (* a trait *)
@@ -64,7 +67,8 @@ if_stmt        = "if" , expression , block ,
                  [ "else" , ( if_stmt | block ) ] ;
 block          = "{" , { statement } , "}" ;
 
-type           = identifier , [ "<" , type , { "," , type } , ">" ]   (* List<T> *)
+type           = identifier , [ "::" , identifier ] ,
+                 [ "<" , type , { "," , type } , ">" ]                     (* List<T>, Pair<A, B> *)
                | "(" , type , { "," , type } , ")" ;                    (* tuple, 2+ *)
                                          (* names: Int Float Float64 Bool String Unit List Map Set Task Result Option *)
 

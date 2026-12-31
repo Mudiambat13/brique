@@ -1,0 +1,12 @@
+// error: a trait cannot be implemented for a generic type yet
+trait S {
+    fn f(self);
+}
+
+struct P<T> {
+    a: T
+}
+
+impl<T> S for P<T> {
+    fn f(self) {}
+}

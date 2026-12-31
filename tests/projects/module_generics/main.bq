@@ -1,5 +1,6 @@
-// A generic function of a module works on a type of the caller.
+// Generic functions and types of a module work on a type of the caller.
 import shapes;
+import types;
 
 struct Dot {
     n: Int
@@ -14,3 +15,11 @@ impl shapes::Shape for Dot {
 print(shapes::total([Dot { n: 1 }, Dot { n: 2 }]));
 print(shapes::total([shapes::Square { side: 3 }]));
 print(shapes::twice(Dot { n: 7 }));
+
+let p: types::Pair<Int, Dot> = types::Pair::of(1, Dot { n: 2 });
+print(p.swap());
+print(types::Pair { first: "a", second: "b" });
+print(types::get(types::Maybe::Just(Dot { n: 3 }), Dot { n: 0 }));
+print(types::get(types::Maybe::Nothing, 7));
+print(types::read(types::Point { x: 9 }));
+print(types::left(types::Pair { first: 4, second: 5 }));

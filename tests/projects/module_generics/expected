@@ -1,3 +1,9 @@
 3
 9
 (Dot { n: 7 }, Dot { n: 7 })
+Pair { first: Dot { n: 2 }, second: 1 }
+Pair { first: "a", second: "b" }
+Dot { n: 3 }
+7
+9
+4

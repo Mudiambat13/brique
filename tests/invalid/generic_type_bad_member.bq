@@ -1,0 +1,7 @@
+// error: unknown type `Unknown`
+struct P<T> {
+    a: T,
+    b: Unknown
+}
+
+let x = P { a: 1, b: 2 };

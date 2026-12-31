@@ -1,0 +1,4 @@
+// error: is used by no field or variant
+struct P<T> {
+    a: Int
+}

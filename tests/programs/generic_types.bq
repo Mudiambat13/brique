@@ -1,0 +1,116 @@
+// Generic structs and enums: each set of types is a type of its own.
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+impl<A, B> Pair<A, B> {
+    fn swap(self) -> Pair<B, A> {
+        return Pair { first: self.second, second: self.first };
+    }
+    fn new(a: A, b: B) -> Pair<A, B> {
+        return Pair { first: a, second: b };
+    }
+    fn with<C>(self, c: C) -> (Pair<A, B>, C) {
+        return (self, c);
+    }
+}
+
+enum Tree<T> {
+    Leaf,
+    Node(Tree<T>, T, Tree<T>)
+}
+
+impl<T> Tree<T> {
+    fn size(self) -> Int {
+        match self {
+            Tree::Leaf => { return 0; }
+            Tree::Node(l, _, r) => { return l.size() + 1 + r.size(); }
+        }
+    }
+    fn items(self) -> List<T> {
+        var out: List<T> = [];
+        match self {
+            Tree::Leaf => {}
+            Tree::Node(l, v, r) => {
+                for x in l.items() { push(out, x); }
+                push(out, v);
+                for x in r.items() { push(out, x); }
+            }
+        }
+        return out;
+    }
+}
+
+fn insert_int(t: Tree<Int>, x: Int) -> Tree<Int> {
+    match t {
+        Tree::Leaf => { return Tree::Node(Tree::Leaf, x, Tree::Leaf); }
+        Tree::Node(l, v, r) => {
+            if x < v { return Tree::Node(insert_int(l, x), v, r); }
+            return Tree::Node(l, v, insert_int(r, x));
+        }
+    }
+}
+
+struct Stack<T> {
+    items: List<T>
+}
+
+impl<T> Stack<T> {
+    fn new() -> Stack<T> {
+        return Stack { items: [] };
+    }
+    fn push(self, x: T) -> Stack<T> {
+        var items = self.items;
+        push(items, x);
+        return Stack { items: items };
+    }
+    fn top(self) -> Option<T> {
+        if len(self.items) == 0 { return None; }
+        return Some(self.items[len(self.items) - 1]);
+    }
+}
+
+trait Shape {
+    fn area(self) -> Int;
+}
+struct Square { side: Int }
+impl Shape for Square {
+    fn area(self) -> Int { return self.side * self.side; }
+}
+struct Holder<T> { item: T }
+impl<T: Shape> Holder<T> {
+    fn area(self) -> Int { return self.item.area(); }
+}
+
+fn first_of<T>(p: Pair<T, T>) -> T { return p.first; }
+
+let p = Pair { first: 1, second: "one" };
+print(p);
+print(p.first + 1);
+print(p.swap());
+print(Pair::new(true, 2.5));
+print(p.with([1]));
+var t: Tree<Int> = Tree::Leaf;
+for x in [5, 3, 8, 1, 4] { t = insert_int(t, x); }
+print(t.size());
+print(t.items());
+let words: Tree<String> = Tree::Node(Tree::Leaf, "w", Tree::Leaf);
+print(words);
+print(Tree::Node(Tree::Leaf, 2.5, Tree::Leaf).items());
+var s: Stack<Int> = Stack::new();
+s = s.push(1).push(2);
+print(s.top());
+print(s);
+let strs: Stack<String> = Stack::new();
+print(strs.push("a").top());
+print(Holder { item: Square { side: 3 } }.area());
+let shape: Shape = Square { side: 2 };
+print(Holder { item: shape }.area());
+print(first_of(Pair { first: 7, second: 8 }));
+match p {
+    Pair { first, second } => print("{first} {second}")
+}
+let nested: Pair<Pair<Int, Int>, List<Stack<Bool>>> = Pair { first: Pair { first: 1, second: 2 }, second: [] };
+print(nested);
+print(nested.first == Pair { first: 1, second: 2 });

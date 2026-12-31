@@ -517,10 +517,48 @@ pair(1, "one")                    // A is Int, B is String
 * `T` cannot be `Unit`, nor a type that holds task handles; `List<Task<T>>`
   is fine as a parameter, since `T` is then the result.
 * Methods of `impl Type` may be generic. Methods of a trait, and `extern`
-  functions, may not. Generic structs and enums do not exist yet.
+  functions, may not.
 * Limits: 1000 copies and 4 MiB of copied source per program, and 64 types
   inside one type argument. A function that calls itself with an ever bigger
   type is rejected by the last one.
+
+### Generic structs and enums
+
+A struct or an enum may take types as parameters too.
+
+```
+struct Pair<A, B> { first: A, second: B }
+enum Tree<T> { Leaf, Node(Tree<T>, T, Tree<T>) }
+
+impl<A, B> Pair<A, B> {
+    fn swap(self) -> Pair<B, A> {
+        return Pair { first: self.second, second: self.first };
+    }
+}
+
+let p = Pair { first: 1, second: "one" };   // Pair<Int, String>
+let t: Tree<Int> = Tree::Leaf;
+print(p.swap());                            // Pair { first: "one", second: 1 }
+```
+
+* **Each set of types is a type of its own:** a `Pair<Int, Int>` is not accepted
+  where a `Pair<String, Int>` is expected. It is compiled like any other struct
+  or enum, and `print` shows its name without the type arguments.
+* **Type arguments are written in types** (`Pair<Int, String>`), and never at a
+  construction or a call: they are learnt from the values, then from the type
+  the context expects. If neither says, the call or construction is an error.
+* **Bounds are written on `impl` blocks and functions**, not on the
+  declaration: `impl<T: Shape> Holder<T> { .. }` gives its methods to the
+  `Holder<T>` whose `T` implements `Shape`.
+* `impl<..>` repeats all the parameters of the type, in order. There are no
+  methods for one particular set of types, and **a trait cannot be implemented
+  for a generic type yet**.
+* Patterns name the type alone: `Tree::Node(l, v, r)`, `Pair { first, .. }`.
+* Every parameter is used by a field or a variant. A type argument cannot be
+  `Unit`, nor hold task handles.
+* Limits: each set of types counts as one of the 1000 structs, enums and traits
+  of a program, their fields and variant values add up to at most 10000, and a
+  type whose name keeps growing (`Bad<Bad<..>>`) is rejected.
 
 ### Enums and `match`
 

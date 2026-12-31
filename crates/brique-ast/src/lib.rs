@@ -99,6 +99,8 @@ pub struct Param {
 pub struct StructDecl {
     pub public: bool,
     pub name: Ident,
+    /// `<A, B>`; empty for an ordinary struct.
+    pub type_params: Vec<TypeParam>,
     pub fields: Vec<Param>,
     pub span: Span,
 }
@@ -107,6 +109,8 @@ pub struct StructDecl {
 pub struct EnumDecl {
     pub public: bool,
     pub name: Ident,
+    /// `<T>`; empty for an ordinary enum.
+    pub type_params: Vec<TypeParam>,
     pub variants: Vec<VariantDecl>,
     pub span: Span,
 }
@@ -210,8 +214,11 @@ pub struct FnDecl {
     /// then `Type.name`, and a first parameter `self` has that type.
     pub owner: Option<Ident>,
     pub name: Ident,
-    /// `<T, U: Trait>`; empty for an ordinary function.
+    /// `<T, U: Trait>`; empty for an ordinary function. For a method of
+    /// `impl<..>`, the parameters of the block come first.
     pub type_params: Vec<TypeParam>,
+    /// How many of them belong to the `impl` block.
+    pub owner_arity: usize,
     pub params: Vec<Param>,
     /// `None` means the function returns `Unit`.
     pub ret: Option<TypeRef>,

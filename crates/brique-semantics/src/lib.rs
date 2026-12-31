@@ -14,6 +14,7 @@
 //! * Errors are collected; an expression that failed to type-check is
 //!   "poisoned" and silently propagates so one mistake yields one diagnostic.
 
+mod generic_types;
 mod generics;
 pub mod hir;
 
@@ -71,6 +72,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         synthetic: Vec::new(),
         synthetic_names: HashMap::new(),
         generics: generics::Generics::default(),
+        types: generic_types::Types::default(),
         type_params: HashMap::new(),
         bounds: HashMap::new(),
         decl_names: Vec::new(),
@@ -100,6 +102,8 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
         }
     }
     c.check_generics(&funcs);
+    let copies = c.new_copies();
+    c.check_shapes(copies);
     // Their table indices follow those of the functions above, in order.
     functions.append(&mut c.synthetic);
 
@@ -128,17 +132,9 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
                 },
             ]
             .into_iter()
-            .chain(c.enum_list.iter().map(|n| {
-                hir::EnumDef {
-                    name: short_name(n).to_string(),
-                    variants: c.enums[n]
-                        .variants
-                        .iter()
-                        .map(|(v, p)| (v.clone(), p.len() as u32))
-                        .collect(),
-                }
-            }))
+            .chain(c.enum_list.iter().map(|n| c.enum_def(n)))
             .chain(c.trait_list.iter().map(|n| c.trait_enum(n)))
+            .chain(c.types.enums.iter().map(|n| c.enum_def(n)))
             .collect(),
             structs: c
                 .struct_list
@@ -250,6 +246,7 @@ struct Checker {
     /// Their names, by table index.
     synthetic_names: HashMap<u32, String>,
     generics: generics::Generics,
+    types: generic_types::Types,
     /// What each type parameter in scope stands for.
     type_params: HashMap<String, Type>,
     /// Traits of each opaque type parameter; only filled while a generic body
@@ -551,12 +548,17 @@ const MAX_STRUCTS: usize = 1000;
 
 /// The module part of an item key: `a::b::f` -> `a::b`, `f` -> `""`.
 fn module_of(key: &str) -> &str {
-    key.rsplit_once("::").map_or("", |(m, _)| m)
+    plain(key).rsplit_once("::").map_or("", |(m, _)| m)
 }
 
 /// The last segment of an item key.
 fn short_name(key: &str) -> &str {
-    key.rsplit("::").next().unwrap_or(key)
+    plain(key).rsplit("::").next().unwrap_or(key)
+}
+
+/// A key without the type arguments of a copy of a generic type.
+fn plain(key: &str) -> &str {
+    key.split('<').next().unwrap_or(key)
 }
 const MAX_TYPE_DEPTH: usize = 64;
 
@@ -619,13 +621,17 @@ impl Checker {
         } else if self.structs.contains_key(&name.name)
             || self.enums.contains_key(&name.name)
             || self.traits.contains_key(&name.name)
+            || self.types.templates.contains_key(&name.name)
         {
             self.error(Diagnostic::error(
                 format!("type `{}` is already defined", name.name),
                 name.span,
             ));
             false
-        } else if self.struct_list.len() + self.enum_list.len() + self.trait_list.len()
+        } else if self.struct_list.len()
+            + self.enum_list.len()
+            + self.trait_list.len()
+            + self.types.templates.len()
             >= MAX_STRUCTS
         {
             self.error(Diagnostic::error(
@@ -645,6 +651,11 @@ impl Checker {
         let mut struct_ok = Vec::new();
         for d in structs {
             let ok = self.register_type_name("a struct", &d.name);
+            if ok && !d.type_params.is_empty() {
+                self.declare_template(generic_types::TypeDecl::Struct(d.clone()));
+                struct_ok.push(false); // only its copies are types
+                continue;
+            }
             if ok {
                 self.structs.insert(
                     d.name.name.clone(),
@@ -661,6 +672,11 @@ impl Checker {
         let mut enum_ok = Vec::new();
         for d in enums {
             let ok = self.register_type_name("an enum", &d.name);
+            if ok && !d.type_params.is_empty() {
+                self.declare_template(generic_types::TypeDecl::Enum(d.clone()));
+                enum_ok.push(false);
+                continue;
+            }
             if ok {
                 self.enums.insert(
                     d.name.name.clone(),
@@ -689,93 +705,18 @@ impl Checker {
             }
         }
         let linked = self.collect_impls(&program.impls);
+        self.check_templates();
         // Pass 2: resolve field and payload types.
         for (d, _) in structs.iter().zip(&struct_ok).filter(|(_, r)| **r) {
             self.cur_mod = module_of(&d.name.name).to_string();
-            let mut fields: Vec<(String, Type)> = Vec::new();
-            let mut ok = true;
-            if d.fields.is_empty() || d.fields.len() > 255 {
-                self.error(Diagnostic::error(
-                    format!(
-                        "struct `{}` must have between 1 and 255 fields",
-                        d.name.name
-                    ),
-                    d.name.span,
-                ));
-                ok = false;
-            }
-            for f in &d.fields {
-                if fields.iter().any(|(n, _)| *n == f.name.name) {
-                    self.error(Diagnostic::error(
-                        format!("field `{}` is declared more than once", f.name.name),
-                        f.name.span,
-                    ));
-                    ok = false;
-                    continue;
-                }
-                match self.resolve_type(&f.ty) {
-                    Some(t) if t.is_value() => fields.push((f.name.name.clone(), t)),
-                    Some(_) => {
-                        self.error(Diagnostic::error(
-                            "a field cannot have type `Unit`",
-                            f.ty.span,
-                        ));
-                        ok = false;
-                    }
-                    None => ok = false,
-                }
-            }
+            let (fields, ok) = self.struct_fields(d);
             let info = self.structs.get_mut(&d.name.name).expect("registered");
             info.fields = fields;
             info.ok = ok;
         }
         for (d, _) in enums.iter().zip(&enum_ok).filter(|(_, r)| **r) {
             self.cur_mod = module_of(&d.name.name).to_string();
-            let mut variants: Vec<(String, Vec<Type>)> = Vec::new();
-            let mut ok = true;
-            if d.variants.is_empty() || d.variants.len() > 255 {
-                self.error(Diagnostic::error(
-                    format!(
-                        "enum `{}` must have between 1 and 255 variants",
-                        d.name.name
-                    ),
-                    d.name.span,
-                ));
-                ok = false;
-            }
-            for v in &d.variants {
-                if variants.iter().any(|(n, _)| *n == v.name.name) {
-                    self.error(Diagnostic::error(
-                        format!("variant `{}` is declared more than once", v.name.name),
-                        v.name.span,
-                    ));
-                    ok = false;
-                    continue;
-                }
-                if v.payload.len() > 255 {
-                    self.error(Diagnostic::error(
-                        "a variant can carry at most 255 values",
-                        v.name.span,
-                    ));
-                    ok = false;
-                    continue;
-                }
-                let mut payload = Vec::new();
-                for t in &v.payload {
-                    match self.resolve_type(t) {
-                        Some(t) if t.is_value() => payload.push(t),
-                        Some(_) => {
-                            self.error(Diagnostic::error(
-                                "a variant payload cannot have type `Unit`",
-                                t.span,
-                            ));
-                            ok = false;
-                        }
-                        None => ok = false,
-                    }
-                }
-                variants.push((v.name.name.clone(), payload));
-            }
+            let (variants, ok) = self.enum_variants(d);
             let info = self.enums.get_mut(&d.name.name).expect("registered");
             info.variants = variants;
             info.ok = ok;
@@ -784,8 +725,7 @@ impl Checker {
         // Pass 3: no type may contain itself (a value of it could never be
         // built, and unbounded nesting would be unbounded recursion at run
         // time), and nesting stays shallow.
-        let mut memo: HashMap<String, Option<usize>> = HashMap::new();
-        let names: Vec<(String, Span, bool)> = structs
+        let mut names: Vec<(String, Span, bool)> = structs
             .iter()
             .zip(&struct_ok)
             .filter(|(_, r)| **r)
@@ -798,6 +738,102 @@ impl Checker {
                     .map(|(d, _)| (d.name.name.clone(), d.name.span, false)),
             )
             .collect();
+        names.extend(self.new_copies());
+        self.check_shapes(names);
+        linked
+    }
+
+    /// The fields of a struct, and whether they were all valid.
+    fn struct_fields(&mut self, d: &ast::StructDecl) -> (Vec<(String, Type)>, bool) {
+        let mut fields: Vec<(String, Type)> = Vec::new();
+        let mut ok = true;
+        if d.fields.is_empty() || d.fields.len() > 255 {
+            self.error(Diagnostic::error(
+                format!(
+                    "struct `{}` must have between 1 and 255 fields",
+                    d.name.name
+                ),
+                d.name.span,
+            ));
+            ok = false;
+        }
+        for f in &d.fields {
+            if fields.iter().any(|(n, _)| *n == f.name.name) {
+                self.error(Diagnostic::error(
+                    format!("field `{}` is declared more than once", f.name.name),
+                    f.name.span,
+                ));
+                ok = false;
+                continue;
+            }
+            match self.resolve_type(&f.ty) {
+                Some(t) if t.is_value() => fields.push((f.name.name.clone(), t)),
+                Some(_) => {
+                    self.error(Diagnostic::error(
+                        "a field cannot have type `Unit`",
+                        f.ty.span,
+                    ));
+                    ok = false;
+                }
+                None => ok = false,
+            }
+        }
+        (fields, ok)
+    }
+
+    /// The variants of an enum with their payloads, and whether all were valid.
+    fn enum_variants(&mut self, d: &ast::EnumDecl) -> (Vec<(String, Vec<Type>)>, bool) {
+        let mut variants: Vec<(String, Vec<Type>)> = Vec::new();
+        let mut ok = true;
+        if d.variants.is_empty() || d.variants.len() > 255 {
+            self.error(Diagnostic::error(
+                format!(
+                    "enum `{}` must have between 1 and 255 variants",
+                    d.name.name
+                ),
+                d.name.span,
+            ));
+            ok = false;
+        }
+        for v in &d.variants {
+            if variants.iter().any(|(n, _)| *n == v.name.name) {
+                self.error(Diagnostic::error(
+                    format!("variant `{}` is declared more than once", v.name.name),
+                    v.name.span,
+                ));
+                ok = false;
+                continue;
+            }
+            if v.payload.len() > 255 {
+                self.error(Diagnostic::error(
+                    "a variant can carry at most 255 values",
+                    v.name.span,
+                ));
+                ok = false;
+                continue;
+            }
+            let mut payload = Vec::new();
+            for t in &v.payload {
+                match self.resolve_type(t) {
+                    Some(t) if t.is_value() => payload.push(t),
+                    Some(_) => {
+                        self.error(Diagnostic::error(
+                            "a variant payload cannot have type `Unit`",
+                            t.span,
+                        ));
+                        ok = false;
+                    }
+                    None => ok = false,
+                }
+            }
+            variants.push((v.name.name.clone(), payload));
+        }
+        (variants, ok)
+    }
+
+    /// Depth and inhabitedness of the types in `names`.
+    fn check_shapes(&mut self, names: Vec<(String, Span, bool)>) {
+        let mut memo: HashMap<String, Option<usize>> = HashMap::new();
         let spans: Vec<(String, Span)> = names.iter().map(|(n, s, _)| (n.clone(), *s)).collect();
         for (name, span, is_struct) in names {
             let usable = if is_struct {
@@ -816,13 +852,18 @@ impl Checker {
             let depth = named_depth(&name, &env, &mut memo, &mut visiting);
             let problem = match depth {
                 Some(d) if d > MAX_TYPE_DEPTH => Some(Diagnostic::error(
-                    format!("type `{name}` nests types too deeply (limit is {MAX_TYPE_DEPTH})"),
+                    format!(
+                        "type `{}` nests types too deeply (limit is {MAX_TYPE_DEPTH})",
+                        generics::cut(&name)
+                    ),
                     span,
                 )),
                 _ => None,
             };
             if let Some(d) = problem {
-                self.error(d);
+                if self.first_shape_error(&name) {
+                    self.error(d);
+                }
                 if is_struct {
                     self.structs.get_mut(&name).expect("registered").ok = false;
                 } else {
@@ -831,7 +872,6 @@ impl Checker {
             }
         }
         self.check_inhabited(&spans);
-        linked
     }
 
     /// Which types implement which traits.
@@ -860,6 +900,13 @@ impl Checker {
             } else {
                 format!("{}::{}", d.module, owner.name)
             };
+            if self.types.templates.contains_key(&type_key) {
+                self.error(Diagnostic::error(
+                    "a trait cannot be implemented for a generic type yet",
+                    owner.span,
+                ));
+                continue;
+            }
             if !self.structs.contains_key(&type_key) && !self.enums.contains_key(&type_key) {
                 self.error(
                     Diagnostic::error(
@@ -1305,6 +1352,17 @@ impl Checker {
     }
 
     /// The hidden enum of a trait, for the module's enum table.
+    fn enum_def(&self, key: &str) -> hir::EnumDef {
+        hir::EnumDef {
+            name: short_name(key).to_string(),
+            variants: self.enums[key]
+                .variants
+                .iter()
+                .map(|(v, p)| (v.clone(), p.len() as u32))
+                .collect(),
+        }
+    }
+
     fn trait_enum(&self, key: &str) -> hir::EnumDef {
         let mut variants: Vec<(String, u32)> = self.traits[key]
             .impls
@@ -1383,12 +1441,17 @@ impl Checker {
             let usable = self.structs.get(name).is_some_and(|i| i.ok)
                 || self.enums.get(name).is_some_and(|i| i.ok);
             if usable && !done.contains(name) {
-                self.error(
-                    Diagnostic::error(format!("type `{name}` has no finite values"), *span)
+                if self.first_shape_error(name) {
+                    self.error(
+                        Diagnostic::error(
+                            format!("type `{}` has no finite values", generics::cut(name)),
+                            *span,
+                        )
                         .with_note(
                             "it contains itself with no way to stop; add an enum variant without the recursive part (like `Nil`), or hold it in a `List`",
                         ),
-                );
+                    );
+                }
                 if let Some(i) = self.structs.get_mut(name) {
                     i.ok = false;
                 }
@@ -1455,6 +1518,7 @@ impl Checker {
             || self.structs.contains_key(&key)
             || self.enums.contains_key(&key)
             || self.traits.contains_key(&key)
+            || self.types.templates.contains_key(&key)
             || self.consts.contains_key(&key);
         if known && module_of(&key) != self.cur_mod && !self.public.contains(&key) {
             self.error(
@@ -1473,7 +1537,7 @@ impl Checker {
             let name = &f.name.name;
             self.cur_mod = module_of(name).to_string();
             if let Some(owner) = &f.owner {
-                if !self.check_owner(owner, name) {
+                if !self.check_owner(owner, name, f.owner_arity) {
                     self.decl_sigs.push(None);
                     continue;
                 }
@@ -1696,13 +1760,14 @@ impl Checker {
 
     /// `impl Type` needs a struct or enum of the same module, and a method of
     /// an enum cannot be named like one of its variants.
-    fn check_owner(&mut self, owner: &ast::Ident, function: &str) -> bool {
+    fn check_owner(&mut self, owner: &ast::Ident, function: &str, arity: usize) -> bool {
         let key = if self.cur_mod.is_empty() {
             owner.name.clone()
         } else {
             format!("{}::{}", self.cur_mod, owner.name)
         };
-        if !self.structs.contains_key(&key) && !self.enums.contains_key(&key) {
+        let generic = self.types.templates.contains_key(&key);
+        if !generic && !self.structs.contains_key(&key) && !self.enums.contains_key(&key) {
             self.error(
                 Diagnostic::error(
                     format!("there is no struct or enum named `{}` here", owner.name),
@@ -1712,10 +1777,31 @@ impl Checker {
             );
             return false;
         }
+        let params = self.template_params(&key);
+        if params.len() != arity {
+            let problem = if generic {
+                let params = params.join(", ");
+                Diagnostic::error(
+                    format!(
+                        "`impl` must name the type parameters of `{}`: write `impl<{params}> {}<{params}>`",
+                        owner.name, owner.name
+                    ),
+                    owner.span,
+                )
+            } else {
+                Diagnostic::error(
+                    format!("type `{}` takes no type arguments", owner.name),
+                    owner.span,
+                )
+            };
+            self.error(problem);
+            return false;
+        }
         let method = function.rsplit('.').next().unwrap_or(function);
+        let layout = if generic { self.opaque_key(&key) } else { key };
         let clash = self
             .enums
-            .get(&key)
+            .get(&layout)
             .is_some_and(|e| e.variants.iter().any(|(v, _)| v == method));
         if clash {
             self.error(Diagnostic::error(
@@ -1738,7 +1824,7 @@ impl Checker {
         let receiver = self.expr(base);
         let found = match receiver.as_ref().map(|r| &r.ty) {
             Some(Type::Struct(key) | Type::Enum(key) | Type::Trait(key)) => {
-                let fkey = format!("{key}.{}", method.name);
+                let fkey = format!("{}.{}", self.base_key(key), method.name);
                 match self.fns.get(&fkey) {
                     Some(sig) => Some((fkey, sig.clone())),
                     None => {
@@ -1816,12 +1902,18 @@ impl Checker {
     ) -> Option<Option<hir::Expr>> {
         let (tname, fname) = (&path.enum_name, &path.variant);
         let key = self.resolve_item(&tname.name, tname.span);
-        let is_struct = self.structs.contains_key(&key);
+        let is_struct = self.structs.contains_key(&key) || self.is_struct_template(&key);
+        let is_enum = self.enums.contains_key(&key) || self.is_enum_template(&key);
+        let layout = if self.types.templates.contains_key(&key) {
+            self.opaque_key(&key)
+        } else {
+            key.clone()
+        };
         let is_variant = self
             .enums
-            .get(&key)
+            .get(&layout)
             .is_some_and(|e| e.variants.iter().any(|(v, _)| *v == fname.name));
-        if is_variant || !(is_struct || self.enums.contains_key(&key)) {
+        if is_variant || !(is_struct || is_enum) {
             return None;
         }
         let fkey = format!("{key}.{}", fname.name);
@@ -2317,7 +2409,13 @@ impl Checker {
             }
             P::Variant { path, args } => {
                 let (ename, vname) = (&path.enum_name, &path.variant);
-                let ekey = self.resolve_item(&ename.name, ename.span);
+                let mut ekey = self.resolve_item(&ename.name, ename.span);
+                if self.is_enum_template(&ekey) {
+                    match ty {
+                        Type::Enum(k) if self.base_key(k) == ekey => ekey = k.clone(),
+                        _ => return mismatch(self, &format!("a variant of enum `{}`", ename.name)),
+                    }
+                }
                 let Some(info) = self.enums.get(&ekey) else {
                     let problem = if self.traits.contains_key(&ekey) {
                         Diagnostic::error(format!("`{}` is a trait", ename.name), ename.span)
@@ -2938,7 +3036,9 @@ impl Checker {
             ));
             return None;
         };
-        if *tname != sp.name.name {
+        // inside a module, `Point` in a pattern is that module's `Point`
+        let wanted = self.resolve_item(&sp.name.name, sp.name.span);
+        if self.base_key(tname) != wanted {
             self.error(Diagnostic::error(
                 format!(
                     "mismatched types: expected a `{tname}`, found a pattern for `{}`",
@@ -3547,6 +3647,37 @@ impl Checker {
         })
     }
 
+    /// `Pair<Int, String>` written as a type.
+    fn generic_type(&mut self, t: &ast::TypeRef, key: &str) -> Option<Type> {
+        let wanted = self.template_params(key).len();
+        if t.args.len() != wanted {
+            let plural = if wanted == 1 { "" } else { "s" };
+            self.error(Diagnostic::error(
+                format!(
+                    "`{}` takes {wanted} type argument{plural}, but {} {} supplied",
+                    t.name,
+                    t.args.len(),
+                    if t.args.len() == 1 { "was" } else { "were" }
+                ),
+                t.span,
+            ));
+            return None;
+        }
+        let mut args = Vec::with_capacity(wanted);
+        for a in &t.args {
+            let arg = self.resolve_type(a)?;
+            if !arg.is_value() {
+                self.error(Diagnostic::error(
+                    "a type argument cannot be `Unit`",
+                    a.span,
+                ));
+                return None;
+            }
+            args.push(arg);
+        }
+        self.instantiate(key, args, t.span)
+    }
+
     fn resolve_type(&mut self, t: &ast::TypeRef) -> Option<Type> {
         if t.is_tuple {
             let mut members = Vec::new();
@@ -3673,6 +3804,9 @@ impl Checker {
             return self.resolve_collection_type(t);
         }
         let tkey = self.resolve_item(&t.name, t.span);
+        if self.types.templates.contains_key(&tkey) {
+            return self.generic_type(t, &tkey);
+        }
         if self.traits.contains_key(&tkey) {
             if !t.args.is_empty() {
                 self.error(Diagnostic::error(
@@ -5318,84 +5452,7 @@ impl Checker {
                 return self.variant_value(path, args, *parens, expected, span)
             }
             AE::StructLit { name, fields } => {
-                let skey = self.resolve_item(&name.name, name.span);
-                let Some(info) = self.structs.get(&skey) else {
-                    for (_, e) in fields {
-                        self.expr(e);
-                    }
-                    self.error(
-                        Diagnostic::error(format!("unknown struct `{}`", name.name), name.span)
-                            .with_note("structs are declared with `struct Name { field: Type }`"),
-                    );
-                    return None;
-                };
-                let (def, ok) = (info.index, info.ok);
-                let decl: Vec<(String, Type)> = info.fields.clone();
-                let mut slots: Vec<Option<hir::Expr>> = vec![None; decl.len()];
-                let mut good = ok;
-                for (fname, fexpr) in fields {
-                    let Some(pos) = decl.iter().position(|(n, _)| *n == fname.name) else {
-                        self.expr(fexpr);
-                        if ok {
-                            self.error(Diagnostic::error(
-                                format!("struct `{}` has no field `{}`", name.name, fname.name),
-                                fname.span,
-                            ));
-                        }
-                        good = false;
-                        continue;
-                    };
-                    let Some(v) = self.expr_with(fexpr, Some(&decl[pos].1)) else {
-                        good = false;
-                        continue;
-                    };
-                    if slots[pos].is_some() {
-                        self.error(Diagnostic::error(
-                            format!("field `{}` is given more than once", fname.name),
-                            fname.span,
-                        ));
-                        good = false;
-                    } else if v.ty != decl[pos].1 {
-                        self.error(Diagnostic::error(
-                            format!(
-                                "mismatched types: field `{}` has type `{}`, found `{}`",
-                                fname.name, decl[pos].1, v.ty
-                            ),
-                            v.span,
-                        ));
-                        good = false;
-                    } else {
-                        slots[pos] = Some(v);
-                    }
-                }
-                if good {
-                    let missing: Vec<&str> = decl
-                        .iter()
-                        .zip(&slots)
-                        .filter(|(_, s)| s.is_none())
-                        .map(|((n, _), _)| n.as_str())
-                        .collect();
-                    if !missing.is_empty() {
-                        self.error(Diagnostic::error(
-                            format!(
-                                "missing field{} in `{}`: {}",
-                                if missing.len() == 1 { "" } else { "s" },
-                                name.name,
-                                missing.join(", ")
-                            ),
-                            span,
-                        ));
-                        good = false;
-                    }
-                }
-                if !good {
-                    return None;
-                }
-                let exprs = slots.into_iter().flatten().collect();
-                (
-                    hir::ExprKind::StructNew { def, fields: exprs },
-                    Type::Struct(skey),
-                )
+                return self.struct_value(name, fields, expected, span)
             }
             AE::Field { base, name } => {
                 let base = self.expr(base)?;
@@ -5634,6 +5691,141 @@ impl Checker {
         Some(hir::Expr { kind, ty, span })
     }
 
+    /// `Name { field: value, .. }`. For a generic struct the type arguments
+    /// are learnt from the values.
+    #[inline(never)]
+    fn struct_value(
+        &mut self,
+        name: &ast::Ident,
+        fields: &[(ast::Ident, ast::Expr)],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let skey = self.resolve_item(&name.name, name.span);
+        let generic = self.is_struct_template(&skey);
+        let layout = if generic {
+            self.opaque_key(&skey)
+        } else {
+            skey.clone()
+        };
+        let Some(info) = self.structs.get(&layout) else {
+            for (_, e) in fields {
+                self.expr(e);
+            }
+            // a broken generic struct has reported its own errors
+            if !generic {
+                self.error(
+                    Diagnostic::error(format!("unknown struct `{}`", name.name), name.span)
+                        .with_note("structs are declared with `struct Name { field: Type }`"),
+                );
+            }
+            return None;
+        };
+        let (mut def, ok) = (info.index, info.ok);
+        let decl: Vec<(String, Type)> = info.fields.clone();
+        let hint = match expected {
+            Some(Type::Struct(k)) if generic => self.copy_arguments(&skey, k),
+            _ => HashMap::new(),
+        };
+        let mut known = HashMap::new();
+        let mut slots: Vec<Option<hir::Expr>> = vec![None; decl.len()];
+        let mut good = ok;
+        let order = if generic {
+            generics::inference_order(fields.iter().map(|(_, e)| e))
+        } else {
+            (0..fields.len()).collect()
+        };
+        for (fname, fexpr) in order.into_iter().map(|i| &fields[i]) {
+            let Some(pos) = decl.iter().position(|(n, _)| *n == fname.name) else {
+                self.expr(fexpr);
+                if ok {
+                    self.error(Diagnostic::error(
+                        format!("struct `{}` has no field `{}`", name.name, fname.name),
+                        fname.span,
+                    ));
+                }
+                good = false;
+                continue;
+            };
+            let want = &decl[pos].1;
+            let value = if generic && ok {
+                self.infer_value(fexpr, want, &mut known, &hint)
+            } else {
+                self.expr_with(fexpr, Some(want)).map(|v| {
+                    let fits = generic || v.ty == *want;
+                    (v, fits)
+                })
+            };
+            let Some((v, fits)) = value else {
+                good = false;
+                continue;
+            };
+            if slots[pos].is_some() {
+                self.error(Diagnostic::error(
+                    format!("field `{}` is given more than once", fname.name),
+                    fname.span,
+                ));
+                good = false;
+            } else if !fits {
+                let shown = self.shown(want, &known, v.span);
+                self.error(Diagnostic::error(
+                    format!(
+                        "mismatched types: field `{}` has type `{shown}`, found `{}`",
+                        fname.name, v.ty
+                    ),
+                    v.span,
+                ));
+                good = false;
+            } else {
+                slots[pos] = Some(v);
+            }
+        }
+        if good {
+            let missing: Vec<&str> = decl
+                .iter()
+                .zip(&slots)
+                .filter(|(_, s)| s.is_none())
+                .map(|((n, _), _)| n.as_str())
+                .collect();
+            if !missing.is_empty() {
+                self.error(Diagnostic::error(
+                    format!(
+                        "missing field{} in `{}`: {}",
+                        if missing.len() == 1 { "" } else { "s" },
+                        name.name,
+                        missing.join(", ")
+                    ),
+                    span,
+                ));
+                good = false;
+            }
+        }
+        if !good {
+            return None;
+        }
+        let mut ty = Type::Struct(skey.clone());
+        if generic {
+            let names = self.template_params(&skey);
+            let place = format!("`{}`", name.name);
+            let args = self.inferred(&names, &known, &hint, &place, span)?;
+            ty = self.instantiate(&skey, args, span)?;
+            let Type::Struct(key) = &ty else {
+                return None;
+            };
+            let info = &self.structs[key];
+            if !info.ok {
+                return None;
+            }
+            def = info.index;
+        }
+        let exprs = slots.into_iter().flatten().collect();
+        Some(hir::Expr {
+            kind: hir::ExprKind::StructNew { def, fields: exprs },
+            ty,
+            span,
+        })
+    }
+
     /// `Enum::Variant`, `Type::function(..)` and the built-in variants. Kept
     /// out of `expr_with`, which recurses once per nesting level, so that its
     /// stack frame stays small.
@@ -5680,9 +5872,18 @@ impl Checker {
             return call;
         }
         let ekey = self.resolve_item(&ename.name, ename.span);
-        let Some(info) = self.enums.get(&ekey) else {
+        let generic = self.is_enum_template(&ekey);
+        let layout = if generic {
+            self.opaque_key(&ekey)
+        } else {
+            ekey.clone()
+        };
+        let Some(info) = self.enums.get(&layout) else {
             for a in args {
                 self.expr(a);
+            }
+            if generic {
+                return None; // the declaration's own errors are reported
             }
             if self.traits.contains_key(&ekey) {
                 self.error(
@@ -5697,7 +5898,7 @@ impl Checker {
             );
             return None;
         };
-        let (def, ok) = (info.index, info.ok);
+        let (mut def, ok) = (info.index, info.ok);
         let Some(vi) = info.variants.iter().position(|(n, _)| *n == vname.name) else {
             for a in args {
                 self.expr(a);
@@ -5715,6 +5916,9 @@ impl Checker {
             for a in args {
                 self.expr(a);
             }
+            if generic && !ok {
+                return None; // the declaration's own errors are reported
+            }
             self.error(Diagnostic::error(
                 format!(
                     "variant `{}::{}` takes {} value{}, but {} {} supplied",
@@ -5729,31 +5933,67 @@ impl Checker {
             ));
             return None;
         }
+        let hint = match expected {
+            Some(Type::Enum(k)) if generic => self.copy_arguments(&ekey, k),
+            _ => HashMap::new(),
+        };
+        let mut known = HashMap::new();
         let mut good = true;
-        let mut fields = Vec::with_capacity(args.len());
-        for (a, want) in args.iter().zip(&payload) {
-            match self.expr_with(a, Some(want)) {
-                Some(v) if v.ty == *want => fields.push(v),
-                Some(v) => {
+        let mut fields: Vec<Option<hir::Expr>> = args.iter().map(|_| None).collect();
+        let order = if generic {
+            generics::inference_order(args.iter())
+        } else {
+            (0..args.len()).collect()
+        };
+        for i in order {
+            let (a, want) = (&args[i], &payload[i]);
+            let value = if generic && ok {
+                self.infer_value(a, want, &mut known, &hint)
+            } else {
+                self.expr_with(a, Some(want)).map(|v| {
+                    let fits = generic || v.ty == *want;
+                    (v, fits)
+                })
+            };
+            match value {
+                Some((v, true)) => fields[i] = Some(v),
+                Some((v, false)) => {
                     good = false;
+                    let shown = self.shown(want, &known, v.span);
                     self.error(Diagnostic::error(
-                        format!("mismatched types: expected `{want}`, found `{}`", v.ty),
+                        format!("mismatched types: expected `{shown}`, found `{}`", v.ty),
                         v.span,
                     ));
                 }
                 None => good = false,
             }
         }
-        if !good {
+        if !good || !ok && generic {
             return None;
         }
+        let mut ty = Type::Enum(ekey.clone());
+        if generic {
+            let names = self.template_params(&ekey);
+            let place = format!("`{}::{}`", ename.name, vname.name);
+            let args = self.inferred(&names, &known, &hint, &place, span)?;
+            ty = self.instantiate(&ekey, args, span)?;
+            let Type::Enum(key) = &ty else {
+                return None;
+            };
+            let info = &self.enums[key];
+            if !info.ok {
+                return None;
+            }
+            def = info.index;
+        }
+        let fields = fields.into_iter().flatten().collect();
         Some(hir::Expr {
             kind: hir::ExprKind::EnumNew {
                 def,
                 variant: vi as u32,
                 fields,
             },
-            ty: Type::Enum(ekey),
+            ty,
             span,
         })
     }
@@ -7047,6 +7287,22 @@ mod tests {
         let e = errors(&format!("fn f<A, B>(a: A, b: B) {{}} {types}{calls}"));
         assert_eq!(e.len(), 1, "{e:?}");
         assert!(e[0].contains("too many different types"), "{e:?}");
+
+        // and as many copies of a generic struct
+        let values: String = (0..1600)
+            .map(|n| format!("let p{n} = P {{ a: v{}, b: v{} }}; ", n / 40, n % 40))
+            .collect();
+        let e = errors(&format!("struct P<A, B> {{ a: A, b: B }} {types}{values}"));
+        assert!(
+            e[0].contains("generic types are used with too many"),
+            "{e:?}"
+        );
+        assert_eq!(
+            e.iter().filter(|m| m.contains("too many")).count(),
+            1,
+            "{:?}",
+            &e[..3]
+        );
     }
 
     #[test]

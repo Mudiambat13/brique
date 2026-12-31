@@ -1,0 +1,8 @@
+// error: type `P` takes no type arguments
+struct P {
+    a: Int
+}
+
+impl<T> P<T> {
+    fn f(self) {}
+}

@@ -1,0 +1,9 @@
+// error: a variant of enum `E`, but the matched value has type `Int`
+enum E<T> {
+    V(T)
+}
+
+match 1 {
+    E::V(s) => {}
+    _ => {}
+}

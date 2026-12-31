@@ -1,0 +1,8 @@
+// error: takes the block's type parameters, in order
+struct P<T> {
+    a: T
+}
+
+impl<T> P<Int> {
+    fn f(self) {}
+}

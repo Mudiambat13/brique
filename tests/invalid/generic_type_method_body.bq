@@ -1,0 +1,10 @@
+// error: operator `+` cannot be applied to `T` and `Int`
+struct P<T> {
+    a: T
+}
+
+impl<T> P<T> {
+    fn f(self) -> Int {
+        return self.a + 1;
+    }
+}

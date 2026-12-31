@@ -13,7 +13,10 @@ recompiled.
 - Generic functions: `fn largest<T: Shape>(items: List<T>) -> Option<T>`.
   Type arguments are inferred, the body is checked once where it is written,
   and each set of types gets its own typed copy (at most 1000 per program).
-  Generic structs and enums do not exist yet.
+- Generic structs and enums: `struct Pair<A, B>`, `enum Tree<T>`, and their
+  methods in `impl<A, B> Pair<A, B>`, with bounds if needed. Each set of types
+  is a type of its own, inferred from the values or the context. A trait cannot
+  be implemented for a generic type yet.
 - Traits: `trait Shape { fn area(self) -> Int; .. }` with default methods, and
   `impl Shape for Type`. A trait name is a type: a value of an implementing type
   is accepted where it is expected, and its methods are chosen at run time.

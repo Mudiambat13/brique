@@ -1,0 +1,7 @@
+// error: cannot tell which type `T` is
+enum E<T> {
+    V(T),
+    W
+}
+
+let x = E::W;

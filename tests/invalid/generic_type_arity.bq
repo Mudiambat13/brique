@@ -1,0 +1,7 @@
+// error: `P` takes 2 type arguments, but 1 was supplied
+struct P<A, B> {
+    a: A,
+    b: B
+}
+
+fn f(p: P<Int>) {}

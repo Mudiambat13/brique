@@ -1,0 +1,8 @@
+// error: type `A` has no finite values
+struct P<T> {
+    v: T
+}
+
+struct A {
+    p: P<A>
+}

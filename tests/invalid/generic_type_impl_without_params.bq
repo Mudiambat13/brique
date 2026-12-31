@@ -1,0 +1,8 @@
+// error: `impl` must name the type parameters of `P`
+struct P<T> {
+    a: T
+}
+
+impl P {
+    fn f(self) {}
+}

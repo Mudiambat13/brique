@@ -187,6 +187,40 @@ fn ends_value(k: &TokenKind, generic_close: bool) -> bool {
         )
 }
 
+/// Is the `<` at `open` followed by a list of types, its `>`, and something
+/// that may follow a type? A comparison never has that shape: in
+/// `f(a < b, c > d)` a value follows the `>`.
+fn closes_type_arguments(tokens: &[Token], open: usize) -> bool {
+    use TokenKind as T;
+    let mut depth = 0usize;
+    for (j, t) in tokens.iter().enumerate().skip(open) {
+        match t.kind {
+            T::Lt => depth += 1,
+            T::Gt => {
+                depth -= 1;
+                if depth == 0 {
+                    return tokens.get(j + 1).is_none_or(|next| {
+                        matches!(
+                            next.kind,
+                            T::RParen
+                                | T::Comma
+                                | T::LBrace
+                                | T::RBrace
+                                | T::Assign
+                                | T::Semi
+                                | T::Gt
+                                | T::Eof
+                        )
+                    });
+                }
+            }
+            T::Ident(_) | T::ColonColon | T::Comma | T::LParen | T::RParen => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// What the previous token on the line was, for spacing decisions.
 struct Prev {
     kind: TokenKind,
@@ -379,16 +413,26 @@ pub fn format(source: &str) -> Result<String, FormatError> {
         let mut generic_open = false;
         let mut generic_close = false;
         if let (TokenKind::Lt, Some(p)) = (kind, &prev) {
-            if let TokenKind::Ident(n) = &p.kind {
-                // a built-in container, or the type parameters of `fn name<..>`
-                if matches!(
-                    n.as_str(),
-                    "List" | "Map" | "Set" | "Task" | "Result" | "Option"
-                ) || (idx >= 2 && tokens[idx - 2].kind == TokenKind::Fn)
-                {
-                    generic_open = true;
-                    generic_depth += 1;
+            let opens = match &p.kind {
+                TokenKind::Impl => true,
+                // a built-in container, the parameters of a declaration, or
+                // the arguments of a generic type
+                TokenKind::Ident(n) => {
+                    matches!(
+                        n.as_str(),
+                        "List" | "Map" | "Set" | "Task" | "Result" | "Option"
+                    ) || (idx >= 2
+                        && matches!(
+                            tokens[idx - 2].kind,
+                            TokenKind::Fn | TokenKind::Struct | TokenKind::Enum
+                        ))
+                        || closes_type_arguments(&tokens, idx)
                 }
+                _ => false,
+            };
+            if opens {
+                generic_open = true;
+                generic_depth += 1;
             }
         } else if matches!(kind, TokenKind::Gt) && generic_depth > 0 {
             generic_close = true;
@@ -544,6 +588,16 @@ mod tests {
             f("fn big < T : Shape+Named , U > (x:T,y:List<U>)->Option<T>{return Some(x);}\n"),
             "fn big<T: Shape + Named, U>(x: T, y: List<U>) -> Option<T> { return Some(x); }\n"
         );
+    }
+
+    #[test]
+    fn generic_types_stay_tight() {
+        assert_eq!(
+            f("struct Pair < A,B >{first:A,second:B}\nimpl < A,B > Pair < A,B >{fn get(self)->m::Pair < A,B >{return self;}}\n"),
+            "struct Pair<A, B> { first: A, second: B }\nimpl<A, B> Pair<A, B> { fn get(self) -> m::Pair<A, B> { return self; } }\n"
+        );
+        // comparisons keep their spaces
+        assert_eq!(f("f(a<b,c>d);\n"), "f(a < b, c > d);\n");
     }
 
     #[test]

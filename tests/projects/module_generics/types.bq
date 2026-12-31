@@ -1,0 +1,44 @@
+pub struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+impl<A, B> Pair<A, B> {
+    pub fn swap(self) -> Pair<B, A> {
+        return Pair { first: self.second, second: self.first };
+    }
+    pub fn of(a: A, b: B) -> Pair<A, B> {
+        return Pair { first: a, second: b };
+    }
+    fn hidden(self) -> Int {
+        return 1;
+    }
+}
+
+pub enum Maybe<T> {
+    Just(T),
+    Nothing
+}
+
+pub fn get<T>(m: Maybe<T>, other: T) -> T {
+    match m {
+        Maybe::Just(v) => { return v; }
+        Maybe::Nothing => { return other; }
+    }
+}
+
+pub struct Point {
+    x: Int
+}
+
+pub fn read(p: Point) -> Int {
+    match p {
+        Point { x } => { return x; }
+    }
+}
+
+pub fn left<T>(p: Pair<T, T>) -> T {
+    match p {
+        Pair { first, .. } => { return first; }
+    }
+}

@@ -26,6 +26,7 @@ Du code écrit d'après le cahier échouait, ou se comportait autrement :
 | Méthodes et fonctions associées | `impl Point { fn norm(self) -> Int { .. } }` |
 | `Option` | `Some(1)`, `None`, `?`, `match` |
 | Traits | `impl Shape for Circle { .. }`, `List<Shape>` |
+| Génériques | `struct Pair<A, B>`, `fn f<T: Shape>(..)` |
 
 Incompatibilité : `Option` ne peut plus nommer un type à vous. `const`, `impl`
 et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
@@ -59,7 +60,8 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | `Array`, itérateurs | ❌ | |
 | `if`/`else if`, `for`, `while`, `loop`, `break`, `continue` | ✅ | |
 | Fonctions, retours, récursion | ✅ | |
-| Fonctions génériques, fermetures, surcharge | ❌ | surcharge facultative, fermetures prévues plus tard |
+| Fonctions génériques | ✅ | types déduits, jamais écrits à l'appel |
+| Fermetures, surcharge | ❌ | surcharge facultative, fermetures prévues plus tard |
 | Structures : construction et champs | ✅ | |
 | Méthodes | ✅ | |
 | `impl` | ✅ | sur les structures et les enums |
@@ -74,11 +76,11 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 
 | Exigence | État | Remarque |
 |---|---|---|
-| EBNF, parseur de Pratt, reprise après erreur | ✅ | sans génériques |
+| EBNF, parseur de Pratt, reprise après erreur | ✅ | génériques compris |
 | Inférence, annotations, signatures, retours, portées, exhaustivité | ✅ | |
 | Aucune conversion implicite | ✅ | `1 + 2.0` est refusé ; seule exception, spécifiée : d’un type vers un trait qu’il implémente |
-| Types génériques | 🟡 | conteneurs intégrés, `Result` et `Option` seulement |
-| Contraintes génériques | ❌ | |
+| Types génériques | ✅ | structures et enums ; pas encore de trait implémenté sur un type générique |
+| Contraintes génériques | ✅ | `T: Forme + Autre`, sur les fonctions et les blocs `impl` |
 | Constantes de compilation | ✅ | pas d’appels de fonctions dans une constante |
 | Sûreté face à `null` | ✅ | pas de `null` ; l'absence s'écrit `Option` |
 | `unsafe` isolé, commenté et testé | ✅ | deux crates |
@@ -168,5 +170,5 @@ passent. Les tags 0.5.0 à 0.9.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Le cœur du langage : les génériques.
-2. BPM, puis les exécutables natifs.
+1. BPM (dépendances et lockfile).
+2. Les exécutables natifs.
