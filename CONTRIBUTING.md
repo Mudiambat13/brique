@@ -22,5 +22,6 @@
 
 1. Set the version in `Cargo.toml` and `editors/vscode/package.json`, and give the
    changelog a part `## [X.Y.Z] - DATE`.
-2. Once CI is green on `main`, push the tag `vX.Y.Z`. `release.yml` builds and tries
+2. Once CI is green on `main`, push the tag `vX.Y.Z`, or create the release
+   with that new tag on the Releases page. `release.yml` builds and tries
    the programs on each system, tries the installers, and then publishes.
