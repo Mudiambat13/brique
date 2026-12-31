@@ -138,6 +138,7 @@ fn an_executable_has_no_instruction_limit() {
     assert_eq!(got, ("1100000000\n".into(), String::new(), 0));
 }
 
+#[cfg(target_os = "linux")] // where `ulimit -v` works
 #[test]
 fn text_made_in_a_loop_is_freed() {
     // two gigabytes of text in all: this needs the memory to be given back

@@ -86,9 +86,24 @@ EXIT CODES:
     3 runtime error   4 I/O or package error   5 invalid bytecode   6 not supported natively
 ";
 
+/// Stack for the compiler, which follows the nesting of the source. The main
+/// thread has only 1 MiB on Windows; what is not used takes no memory.
+const STACK_SIZE: usize = 64 * 1024 * 1024;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    ExitCode::from(dispatch(&args))
+    let worker = std::thread::Builder::new()
+        .stack_size(STACK_SIZE)
+        .spawn(move || dispatch(&args));
+    match worker.map(|t| t.join()) {
+        Ok(Ok(code)) => ExitCode::from(code),
+        // a panic has already been reported
+        Ok(Err(_)) => ExitCode::from(101),
+        Err(e) => {
+            errln!("error: cannot start: {e}");
+            ExitCode::from(EXIT_IO)
+        }
+    }
 }
 
 fn usage_error(msg: &str) -> u8 {

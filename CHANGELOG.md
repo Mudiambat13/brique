@@ -82,6 +82,7 @@ recompiled.
   `{{` and `}}` for literal braces.
 
 ### Fixed
+- `brique` crashed on Windows on deeply nested code instead of reporting it.
 - `run --native` crashed on deep recursion of functions with hundreds of
   variables; compiled code now has a stack sized for the call-depth limit.
 - The `brique` command no longer panics (exit code 101) when its output pipe is

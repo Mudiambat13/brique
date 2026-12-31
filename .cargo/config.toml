@@ -1,0 +1,5 @@
+# Test threads get the stack that `brique` gives itself (see `main.rs`): code
+# nested up to the parser's limit needs more than the default 2 MiB on some
+# systems, in unoptimized builds.
+[env]
+RUST_MIN_STACK = "67108864"
