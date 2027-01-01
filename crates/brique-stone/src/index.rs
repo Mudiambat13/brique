@@ -502,7 +502,9 @@ pub fn publish(dir: &Path) -> Result<Publication, String> {
     }
     let address = public_address(&git::origin(dir)?);
     manifest::valid_url(&address)?;
-    let published = git::remote_tag(&address, &tag)?;
+    let published = git::remote_tag(&address, &tag).map_err(|e| {
+        format!("{address} cannot be read: does this repository exist, and is it public? ({e})")
+    })?;
     if published.as_deref() != Some(&head) {
         return Err(format!(
             "{address} does not have this version: run `git push origin {tag}`"

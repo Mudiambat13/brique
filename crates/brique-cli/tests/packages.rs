@@ -648,6 +648,9 @@ fn publishing_says_what_to_add() {
     a.fails(&["publish"], "git tag v1.0.0");
     a.git("app", &["tag", "-a", "-m", "the first", "v1.0.0"]);
     a.fails(&["publish"], "git remote add origin");
+    a.git("app", &["remote", "add", "origin", &a.url("nowhere")]);
+    a.fails(&["publish"], "does this repository exist");
+    a.git("app", &["remote", "remove", "origin"]);
     fs::create_dir_all(a.0.join("public")).unwrap();
     a.git("public", &["init", "-q", "--bare"]);
     a.git("app", &["remote", "add", "origin", &a.url("public")]);
