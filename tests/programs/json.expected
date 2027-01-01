@@ -1,0 +1,35 @@
+Ok(21.0)
+Ok(21.5)
+Err("`now` is a List: `t` is not a number")
+Err("`now` has no `t`")
+Err("`now.t` is a Text, not a Float")
+Err("not correct JSON, line 1, column 7: expected `:`, found the end")
+Err("not correct JSON, line 1, column 1: expected a value, found the end")
+Json::List([Json::Int(1), Json::Float(2.5), Json::Text("a"), Json::Null, Json::Object({"k": Json::List([Json::Bool(true), Json::Int(9)])})])
+int 1
+float 2.5
+text a
+nothing
+object of 1
+Ok(Json::List([Json::Bool(true), Json::Int(9)]))
+Ok(true)
+Ok(9)
+Ok("a")
+Err("`1` is a Float, not an Int")
+Err("the value has 5 elements: there is no 5")
+Err("`0` is an Int: it has no `x`")
+Err("the value is a List: `x` is not a number")
+{"Ada":36,"Éva \"E\"":[null,"a\n\tb\\"]}
+{
+  "Ada": 36,
+  "Éva \"E\"": [
+    null,
+    "a\n\tb\\"
+  ]
+}
+true
+true
+null
+[]{}
+Ok(Json::List([Json::Int(9223372036854775807), Json::Float(9.223372036854776e18), Json::Float(1000.0), Json::Float(-0.5)]))
+Ok(Json::Object({"a": Json::Text("🧱")}))

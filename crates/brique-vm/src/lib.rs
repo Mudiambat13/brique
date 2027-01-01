@@ -803,6 +803,7 @@ impl Frame<'_> {
                     {}
                 Op::Num(f) => self.library(at, bounds, |s| s.num_call(f))?,
                 Op::Math(f) => self.library(at, bounds, |s| s.math_call(f))?,
+                Op::Json(f, def) => self.library(at, bounds, |s| s.json_call(f, def))?,
                 Op::CallExtern(i) => self.extern_call(module, i, at, limits, ffi)?,
                 Op::Io(f) => self.library(at, bounds, |s| s.io_call(f, out))?,
                 Op::IoStart(f) => return Ok(Exit::IoStart(f)),

@@ -258,6 +258,12 @@ pub enum ExprKind {
         f: brique_types::IoFn,
         args: Vec<Expr>,
     },
+    /// A function about JSON; `def` is the definition of the enum `Json`.
+    JsonCall {
+        f: brique_types::JsonFn,
+        def: u32,
+        args: Vec<Expr>,
+    },
     MathCall {
         f: brique_types::MathFn,
         args: Vec<Expr>,

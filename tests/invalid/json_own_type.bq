@@ -1,0 +1,5 @@
+// error: `json_text` needs the built-in type `Json`
+struct Json {
+    n: Int,
+}
+print(json_text(Json { n: 1 }));

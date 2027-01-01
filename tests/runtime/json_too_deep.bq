@@ -1,0 +1,6 @@
+// runtime-error: more than 200 lists or objects deep
+var j = Json::Null;
+for i in 0..100000 {
+    j = Json::List([j]);
+}
+print(json_text(j));

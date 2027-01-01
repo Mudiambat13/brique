@@ -15,6 +15,21 @@ const fn b(name: &'static str, signature: &'static str, doc: &'static str) -> Bu
     }
 }
 
+/// The variants of the built-in enum `Json`.
+pub const JSON: &[Builtin] = &[
+    b("Null", "Json::Null", "`null` in JSON."),
+    b("Bool", "Json::Bool(Bool)", "`true` or `false`."),
+    b(
+        "Int",
+        "Json::Int(Int)",
+        "A whole number that fits in an `Int`.",
+    ),
+    b("Float", "Json::Float(Float)", "Any other number."),
+    b("Text", "Json::Text(String)", "A text."),
+    b("List", "Json::List(List<Json>)", "A list."),
+    b("Object", "Json::Object(Map<String, Json>)", "Named values."),
+];
+
 pub fn find(name: &str) -> Option<&'static Builtin> {
     FUNCTIONS.iter().chain(TYPES).find(|f| f.name == name)
 }
@@ -297,6 +312,15 @@ pub const FUNCTIONS: &[Builtin] = &[
     b("url_encode", "url_encode(text: String) -> String", "A text made safe inside a URL: `\"a b\"` gives `\"a%20b\"`."),
     b("url_decode", "url_decode(text: String) -> Result<String, String>", "The opposite of `url_encode`."),
     b("url_query", "url_query(query: String) -> Map<String, String>", "The values in a query or a form, as in `a=1&b=2`."),
+    b("json_parse", "json_parse(text: String) -> Result<Json, String>", "Reads a JSON text, such as the answer of an online service."),
+    b("json_text", "json_text(value: Json) -> String", "Writes JSON on one line. `Float` has no infinity in JSON: it becomes `null`."),
+    b("json_pretty", "json_pretty(value: Json) -> String", "Writes JSON on several lines, for people."),
+    b("json_get", "json_get(value: Json, path: String) -> Result<Json, String>", "What is at a path: `\"list.0.name\"` is the `name` of the first element of `list`."),
+    b("json_bool", "json_bool(value: Json, path: String) -> Result<Bool, String>", "The `Bool` at a path."),
+    b("json_int", "json_int(value: Json, path: String) -> Result<Int, String>", "The `Int` at a path."),
+    b("json_float", "json_float(value: Json, path: String) -> Result<Float, String>", "The `Float` at a path; an `Int` is converted."),
+    b("json_string", "json_string(value: Json, path: String) -> Result<String, String>", "The text at a path."),
+    b("json_list", "json_list(value: Json, path: String) -> Result<List<Json>, String>", "The list at a path."),
     b("Ok", "Ok(value: T) -> Result<T, E>", "A success."),
     b("Err", "Err(error: E) -> Result<T, E>", "A failure."),
     b("Some", "Some(value: T) -> Option<T>", "A value that is there."),
@@ -358,6 +382,11 @@ pub const TYPES: &[Builtin] = &[
     b("Option", "Option<T>", "`Some(T)` or `None`."),
     b("Connection", "Connection", "A TCP connection."),
     b("Listener", "Listener", "Waits for TCP connections."),
+    b(
+        "Json",
+        "Json",
+        "A JSON value: `Null`, `Bool`, `Int`, `Float`, `Text`, `List` or `Object`.",
+    ),
     b("UdpSocket", "UdpSocket", "Sends and receives UDP messages."),
     b(
         "Task",

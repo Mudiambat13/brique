@@ -88,6 +88,7 @@ remaining input are rejected.
 | PUSH_UINT | B4 | u64 (8 bytes LE) | → v |
 | MAKE_CLOSURE | B5 | u32 function index, u8 n | v₁ … vₙ → closure |
 | IO_START | B7 | u8 function | like `IO`, for a function that waits: a₀ … aₙ₋₁ → task handle, which ends with the result. Only functions for which `IoFn::can_wait` is true |
+| JSON | B8 | u8 function · u32 enum index | like STR for JSON: Parse 0, Text 1, Pretty 2, Get 3, Bool 4, Int 5, Float 6, String 7, List 8. The enum is `Json`, and the verifier checks its variants |
 | CALL_VALUE | B6 | u8 n | closure, a₀ … aₙ₋₁ → result |
 | LIST | AC | u8 function | like STR for lists: Sort 0, Reverse 1, SumInt 2, SumFloat 3, MinInt 4, MaxInt 5, MinFloat 6, MaxFloat 7, Range 8, Slice 9 |
 | STR | AB | u8 function | pops the function's arguments (first one deepest), pushes the result: Len 0, Contains 1, StartsWith 2, EndsWith 3, Find 4, Substr 5, ToUpper 6, ToLower 7, Trim 8, Replace 9, Split 10, Join 11, IntToStr 12, FloatToStr 13, BoolToStr 14, ParseInt 15 (pushes a `Result`), IsInt 16, chars 17, bytes 18, from_chars 19 |
@@ -105,7 +106,7 @@ comparisons, `NEG` and `NOT` (never an operation that would fail at run time).
 Because the step limit counts
 executed instructions, optimized code uses fewer steps than unoptimized code.
 The VM predecodes each function once into an instruction array. Versions 7 to 10
-files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`, 16 `UNWRAP`, the `Result` enum and `IO` returning it, 17 `STR` ParseInt returning it, 18 `SHOW` and the globals, 19 the system functions of `IO`, 20 `IO_START`).
+files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`, 16 `UNWRAP`, the `Result` enum and `IO` returning it, 17 `STR` ParseInt returning it, 18 `SHOW` and the globals, 19 the system functions of `IO`, 20 `IO_START`, 21 `JSON`).
 
 Enums have a table like structs (name, and variants with payload sizes), placed
 between the struct table and the function table. Payload values are read with

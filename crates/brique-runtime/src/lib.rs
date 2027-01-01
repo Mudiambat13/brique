@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::rc::Rc;
 
-use brique_types::{IoFn, ListFn, MathFn, NumFn, StrFn};
+use brique_types::{IoFn, JsonFn, ListFn, MathFn, NumFn, StrFn};
 use brique_values::library::{self, Fault};
 pub use tasks::{rt_await, rt_yield};
 
@@ -100,6 +100,8 @@ pub mod op {
     pub const SPAWN: i64 = 19;
     /// A function for which `await` waits; gives its task.
     pub const IO_START: i64 = 20;
+    /// The definition of the enum `Json` is above 40 bits.
+    pub const JSON: i64 = 21;
 
     pub const MEMBER_SHIFT: u32 = 8;
     pub const VARIANT_SHIFT: u32 = 40;
@@ -626,7 +628,7 @@ fn operation(ctx: &mut Ctx<'_>, what: i64, mut stack: Vec<Value>) -> Result<Valu
     let code = member as u8;
     let unknown = || library::mismatch("unknown operation");
     match family {
-        op::STRING | op::LIST | op::MATH | op::IO | op::NUM => {
+        op::STRING | op::LIST | op::MATH | op::IO | op::NUM | op::JSON => {
             let mut s = Stack {
                 stack: &mut stack,
                 bounds: ctx.bounds,
@@ -635,6 +637,10 @@ fn operation(ctx: &mut Ctx<'_>, what: i64, mut stack: Vec<Value>) -> Result<Valu
                 op::STRING => s.str_call(StrFn::from_code(code).ok_or_else(unknown)?)?,
                 op::LIST => s.list_call(ListFn::from_code(code).ok_or_else(unknown)?)?,
                 op::NUM => s.num_call(NumFn::from_code(code).ok_or_else(unknown)?)?,
+                op::JSON => s.json_call(
+                    JsonFn::from_code(code).ok_or_else(unknown)?,
+                    (what >> op::VARIANT_SHIFT) as u32,
+                )?,
                 op::MATH => s.math_call(MathFn::from_code(code).ok_or_else(unknown)?)?,
                 _ => s.io_call(IoFn::from_code(code).ok_or_else(unknown)?, &mut ctx.out)?,
             }

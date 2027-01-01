@@ -677,7 +677,7 @@ impl Walker<'_> {
                     self.index.uses.push((name.span, Target::Item(i)));
                 }
             }
-            None if matches!(owner.name.as_str(), "Result" | "Option") => {
+            None if matches!(owner.name.as_str(), "Result" | "Option" | "Json") => {
                 self.index.uses.push((name.span, Target::Builtin));
             }
             None => {}

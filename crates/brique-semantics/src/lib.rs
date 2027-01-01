@@ -42,6 +42,52 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Vec<Diagnostic>> {
     check_with(program, None).0
 }
 
+/// The declaration of the built-in enum `Json`. The compiler adds it to the
+/// programs that name it and have no type `Json` of their own.
+pub fn json_type() -> ast::EnumDecl {
+    let nowhere = Span::new(0, 0);
+    let ident = |name: &str| ast::Ident {
+        name: name.to_string(),
+        span: nowhere,
+    };
+    let ty = |name: &str, args: Vec<ast::TypeRef>| ast::TypeRef {
+        name: name.to_string(),
+        args,
+        is_tuple: false,
+        is_fn: false,
+        span: nowhere,
+    };
+    let json = || ty(JSON, Vec::new());
+    let holds = |variant: &str| match variant {
+        "Null" => Vec::new(),
+        "Text" => vec![ty("String", Vec::new())],
+        "List" => vec![ty("List", vec![json()])],
+        "Object" => vec![ty("Map", vec![ty("String", Vec::new()), json()])],
+        // `Bool`, `Int` and `Float` hold the type of the same name
+        other => vec![ty(other, Vec::new())],
+    };
+    ast::EnumDecl {
+        public: true,
+        name: ident(JSON),
+        type_params: Vec::new(),
+        variants: brique_types::JSON_VARIANTS
+            .iter()
+            .map(|(v, _)| ast::VariantDecl {
+                name: ident(v),
+                payload: holds(v),
+            })
+            .collect(),
+        span: nowhere,
+    }
+}
+
+const JSON: &str = "Json";
+
+/// Is this the declaration of [`json_type`], not one of the program?
+pub fn is_json_type(e: &ast::EnumDecl) -> bool {
+    e.name.name == JSON && e.span == Span::new(0, 0)
+}
+
 /// The type of each expression, and of each variable at its declaration, by
 /// source range. In a generic function they are written with its parameters.
 pub type TypeTable = HashMap<(usize, usize), Type>;
@@ -111,8 +157,10 @@ fn check_with(
         bounds: HashMap::new(),
         decl_names: Vec::new(),
         decl_sizes: Vec::new(),
+        json: false,
         noted,
     };
+    c.json = program.enums.iter().any(is_json_type);
     c.collect_imports(program);
     let linked = c.collect_types(program);
     let funcs = c.all_functions(program, &linked);
@@ -293,6 +341,8 @@ struct Checker {
     /// Name and source length of each function declaration.
     decl_names: Vec<String>,
     decl_sizes: Vec<usize>,
+    /// Was the built-in enum `Json` added to the program?
+    json: bool,
     /// Types found, if someone wants them.
     noted: Option<TypeTable>,
     /// Bytes of constant strings copied into their uses so far.
@@ -1627,6 +1677,10 @@ impl Checker {
             || self.traits.contains_key(&key)
             || self.types.templates.contains_key(&key)
             || self.consts.contains_key(&key);
+        // the same in every module
+        if !known && name == JSON && self.json {
+            return name.to_string();
+        }
         if known && module_of(&key) != self.cur_mod && !self.public.contains(&key) {
             self.error(
                 Diagnostic::error(
@@ -6949,6 +7003,24 @@ impl Checker {
             "url_query" => (F::UrlQuery, vec![Type::String], headers()),
             _ => return None,
         };
+        let Some(args) = self.library_args(name, checked, &params, span) else {
+            return Some(None);
+        };
+        Some(Some(hir::Expr {
+            kind: hir::ExprKind::IoCall { f, args },
+            ty: ret,
+            span,
+        }))
+    }
+
+    /// The arguments of the library function `name`; `None` after an error.
+    fn library_args(
+        &mut self,
+        name: &str,
+        checked: &mut Vec<Option<hir::Expr>>,
+        params: &[Type],
+        span: Span,
+    ) -> Option<Vec<hir::Expr>> {
         if checked.len() != params.len() {
             self.error(Diagnostic::error(
                 format!(
@@ -6960,13 +7032,11 @@ impl Checker {
                 ),
                 span,
             ));
-            return Some(None);
+            return None;
         }
         let mut args = Vec::with_capacity(params.len());
-        for (i, (arg, want)) in checked.drain(..).zip(&params).enumerate() {
-            let Some(arg) = arg else {
-                return Some(None);
-            };
+        for (i, (arg, want)) in checked.drain(..).zip(params).enumerate() {
+            let arg = arg?;
             if arg.ty != *want {
                 self.error(Diagnostic::error(
                     format!(
@@ -6976,13 +7046,63 @@ impl Checker {
                     ),
                     arg.span,
                 ));
-                return Some(None);
+                return None;
             }
             args.push(arg);
         }
+        Some(args)
+    }
+
+    /// The functions about JSON. Same conventions as [`Self::string_lib`].
+    fn json_lib(
+        &mut self,
+        name: &str,
+        checked: &mut Vec<Option<hir::Expr>>,
+        user_defined: bool,
+        span: Span,
+    ) -> Option<Option<hir::Expr>> {
+        use brique_types::JsonFn as F;
+        if user_defined {
+            return None;
+        }
+        let json = Type::Enum(JSON.to_string());
+        let at = vec![json.clone(), Type::String]; // a value, and a path in it
+        let (f, params, gives) = match name {
+            "json_parse" => (F::Parse, vec![Type::String], json.clone()),
+            "json_text" => (F::Text, vec![json.clone()], Type::String),
+            "json_pretty" => (F::Pretty, vec![json.clone()], Type::String),
+            "json_get" => (F::Get, at, json.clone()),
+            "json_bool" => (F::Bool, at, Type::Bool),
+            "json_int" => (F::Int, at, Type::Int),
+            "json_float" => (F::Float, at, Type::Float),
+            "json_string" => (F::String, at, Type::String),
+            "json_list" => (F::List, at, Type::List(Box::new(json.clone()))),
+            _ => return None,
+        };
+        let def = match self.enums.get(JSON) {
+            Some(info) if self.json => info.index,
+            _ => {
+                self.error(
+                    Diagnostic::error(
+                        format!("`{name}` needs the built-in type `Json`, but the program declares its own"),
+                        span,
+                    )
+                    .with_note("give the type of the program another name"),
+                );
+                return Some(None);
+            }
+        };
+        let Some(args) = self.library_args(name, checked, &params, span) else {
+            return Some(None);
+        };
+        let ty = if f.returns_result() {
+            Type::Result(Box::new(gives), Box::new(Type::String))
+        } else {
+            gives
+        };
         Some(Some(hir::Expr {
-            kind: hir::ExprKind::IoCall { f, args },
-            ty: ret,
+            kind: hir::ExprKind::JsonCall { f, def, args },
+            ty,
             span,
         }))
     }
@@ -7320,6 +7440,9 @@ impl Checker {
             return r;
         }
         if let Some(r) = self.io_lib(&callee.name, &mut checked, sig.is_some(), span) {
+            return r;
+        }
+        if let Some(r) = self.json_lib(&callee.name, &mut checked, sig.is_some(), span) {
             return r;
         }
         if sig.is_none() {

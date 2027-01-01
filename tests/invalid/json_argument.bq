@@ -1,0 +1,2 @@
+// error: argument 1 of `json_text` expects `Json`, found `Int`
+print(json_text(5));

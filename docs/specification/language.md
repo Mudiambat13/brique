@@ -375,6 +375,44 @@ These need no permission.
 | `url_decode(text)` | String → Result<String, String> | |
 | `url_query(query)` | String → Map<String, String> | `"a=1&b=x+y"`, as in an address or a form; the first value of a repeated name |
 
+### JSON
+
+JSON is the format in which most online services answer. A JSON value is a `Json`, a
+built-in `enum`:
+
+| Variant | In JSON |
+|---|---|
+| `Json::Null` | `null` |
+| `Json::Bool(Bool)` | `true`, `false` |
+| `Json::Int(Int)` | a whole number that fits in an `Int` |
+| `Json::Float(Float)` | any other number |
+| `Json::Text(String)` | `"text"` |
+| `Json::List(List<Json>)` | `[1, 2]` |
+| `Json::Object(Map<String, Json>)` | `{"name": 1}` |
+
+`match` works on it as on any `enum`. These functions need no permission:
+
+| Function | Type | Notes |
+|---|---|---|
+| `json_parse(text)` | String → Result<Json, String> | the `Err` says where the text is wrong |
+| `json_text(j)` | Json → String | on one line, names in alphabetical order |
+| `json_pretty(j)` | Json → String | on several lines |
+| `json_get(j, path)` | Json, String → Result<Json, String> | |
+| `json_bool`, `json_int`, `json_string` | Json, String → Result<Bool, String>, … | an `Err` if it is something else |
+| `json_float(j, path)` | Json, String → Result<Float, String> | also accepts an `Int` |
+| `json_list(j, path)` | Json, String → Result<List<Json>, String> | |
+
+A path is made of names and positions separated by dots: `"results.0.name"`. An empty
+path is the value itself. A name that contains a dot is reached with `match`.
+
+In a string of BRIQUE, a brace is written twice: `"{{\"a\": 1}}"`. A name given twice
+keeps its last value. Lists and objects can be 200 deep: beyond, `json_parse` gives an
+`Err` and `json_text` stops the program. JSON has no infinity: `json_text` writes `null`.
+
+A program that declares its own type `Json` keeps it, and cannot use these functions.
+
+`examples/weather.bq` asks an online service for the weather.
+
 ### Permissions
 
 | Option | Allows |
@@ -548,7 +586,7 @@ match p { shapes::Point { x, .. } => { print(x); } }
   accepted to state what a file uses and change nothing: `math`, `strings`,
   `collections` (also `collections.List`, `.Map`, `.Set`), `io`, `filesystem`,
   `system.files`, `system`, `paths`, `time`,
-  `random` and `networking`. A module of yours with the same name takes precedence
+  `random`, `networking` and `json`. A module of yours with the same name takes precedence
   (a script, with statements at top level, does not count).
 * Qualified names work wherever a name does: functions (`b::f(x)`), struct
   literals and types (`b::P { .. }`, `x: b::P`), enums (`b::E::V(..)`) and

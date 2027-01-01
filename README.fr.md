@@ -98,7 +98,7 @@ Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installatio
 | `Result`, `Option` et `?` | ✅ |
 | Tâches `async` coopératives | ✅ un seul fil ; ni minuteurs ni canaux |
 | Appels C | ✅ nombres seulement |
-| Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps, TCP, UDP, HTTP, et `https` pour interroger |
+| Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps, TCP, UDP, HTTP, JSON, et `https` pour interroger |
 | Code natif et exécutables | 🟡 tout le langage ; pas de compilation croisée |
 | Paquets (Stone) | 🟡 locaux et git ; pas de registre |
 | Serveur de langage | ✅ erreurs, complétion, survol, définitions, utilisations, renommage, plan, mise en forme |
@@ -318,6 +318,34 @@ site web :
 
 ```sh
 brique run --allow-net examples/server.bq    # puis ouvrez http://127.0.0.1:8080
+```
+
+La plupart des services en ligne répondent en JSON. C'est un `enum` comme un autre :
+`match` marche dessus, et des fonctions vont droit à une valeur.
+
+```rust bq
+fn temperature(reponse: String) -> Result<Float, String> {
+    let meteo = json_parse(reponse)?;
+    return json_float(meteo, "maintenant.temperature");
+}
+
+print(temperature("{{\"maintenant\": {{\"temperature\": 27.5}}}}"));
+print(temperature("{{\"maintenant\": {{}}}}"));
+
+let commande = Json::Object({"article": Json::Text("brique"), "nombre": Json::Int(200)});
+print(json_text(commande));
+```
+
+```text
+Ok(27.5)
+Err("`maintenant` has no `temperature`")
+{"article":"brique","nombre":200}
+```
+
+[`examples/weather.bq`](examples/weather.bq) demande la météo à un vrai service :
+
+```sh
+brique run --allow-net examples/weather.bq Kinshasa
 ```
 
 ## Projets et paquets

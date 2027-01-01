@@ -896,7 +896,8 @@ sont définitives pour ce fichier.
   les types génériques et les tâches.
 - [Stone](stone.md) : utiliser et partager des paquets.
 - [L'extension VS Code](vscode.md) : voir les erreurs pendant que vous écrivez.
-- [`examples/`](../../examples) : d'autres programmes complets.
+- [`examples/`](../../examples) : d'autres programmes complets, dont `weather.bq`, qui
+  demande la météo à un service en ligne.
 
 Une phrase de ce guide n'est pas claire ? Ouvrez un ticket sur
 [GitHub](https://github.com/Mudiambat13/brique/issues) : c'est le guide qu'il faut

@@ -1,0 +1,57 @@
+// reading, looking inside, changing and writing JSON
+import json;
+
+fn show(j: Json) -> String {
+    return match j {
+        Json::Null => "nothing",
+        Json::Bool(b) => "bool {b}",
+        Json::Int(n) => "int {n}",
+        Json::Float(x) => "float {x}",
+        Json::Text(t) => "text {t}",
+        Json::List(l) => "list of {len(l)}",
+        Json::Object(m) => "object of {len(m)}",
+    };
+}
+
+fn temperature(text: String) -> Result<Float, String> {
+    let j = json_parse(text)?;
+    return json_float(j, "now.t");
+}
+
+print(temperature("{{\"now\": {{\"t\": 21}}}}"));
+print(temperature("{{\"now\": {{\"t\": 21.5}}}}"));
+print(temperature("{{\"now\": []}}"));
+print(temperature("{{\"now\": {{}}}}"));
+print(temperature("{{\"now\": {{\"t\": \"hot\"}}}}"));
+print(temperature("{{\"now\""));
+print(temperature(""));
+
+let j = unwrap(json_parse("[1, 2.5, \"a\", null, {{\"k\": [true, 9]}}]"));
+print(j);
+for x in unwrap(json_list(j, "")) {
+    print(show(x));
+}
+print(json_get(j, "4.k"));
+print(json_bool(j, "4.k.0"));
+print(json_int(j, "4.k.1"));
+print(json_string(j, "2"));
+print(json_int(j, "1"));
+print(json_int(j, "5"));
+print(json_int(j, "0.x"));
+print(json_int(j, "x"));
+
+// a value made here
+var people = {"Ada": Json::Int(36)};
+people["Éva \"E\""] = Json::List([Json::Null, Json::Text("a\n\tb\\")]);
+let all = Json::Object(people);
+print(json_text(all));
+print(json_pretty(all));
+print(unwrap(json_parse(json_text(all))) == all);
+print(unwrap(json_parse(json_pretty(all))) == all);
+print(json_text(Json::Float(1.0 / 0.0)));
+print(json_pretty(Json::List([])) + json_text(Json::Object({})));
+
+// numbers stay exact as long as they fit
+print(json_parse("[9223372036854775807, 9223372036854775808, 1e3, -0.5]"));
+// the last one of the same name wins; characters beyond \uFFFF take two
+print(json_parse("{{\"a\": 1, \"a\": \"\\ud83e\\uddf1\"}}"));

@@ -1,0 +1,10 @@
+// a program may have its own `Json`, and functions named like the built-in ones
+enum Json {
+    Number(Int),
+}
+
+fn json_parse(text: String) -> Json {
+    return Json::Number(len(text));
+}
+
+print(json_parse("four"));

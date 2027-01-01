@@ -1400,6 +1400,12 @@ impl Gen<'_, '_> {
                 let what = op::LIST | i64::from(f.code()) << op::MEMBER_SHIFT;
                 return self.library(what, args, &e.ty, line);
             }
+            ExprKind::JsonCall { f, def, args } => {
+                let what = op::JSON
+                    | i64::from(f.code()) << op::MEMBER_SHIFT
+                    | i64::from(*def) << op::VARIANT_SHIFT;
+                return self.library(what, args, &e.ty, line);
+            }
             ExprKind::MathCall { f, args } => {
                 let what = op::MATH | i64::from(f.code()) << op::MEMBER_SHIFT;
                 return self.library(what, args, &e.ty, line);

@@ -204,8 +204,12 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                     }
                 }
             }
+            // What it makes must fit the enum, which is also the one it reads.
+            Op::Json(_, def) if !is_json(module, def) => {
+                return Err((Some(pc), format!("enum {def} is not `Json`")));
+            }
             // These push values of enum 0, which must be shaped like `Result`.
-            Op::Io(..) | Op::IoStart(..) | Op::Str(..) if pushes_result(op) => {
+            Op::Io(..) | Op::IoStart(..) | Op::Str(..) | Op::Json(..) if pushes_result(op) => {
                 let ok = module.enums.first().is_some_and(|d| {
                     d.variants.len() == 2 && d.variants.iter().all(|v| v.arity == 1)
                 });
@@ -327,11 +331,24 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
     Ok(())
 }
 
+/// Has this enum the variants of `Json`?
+fn is_json(module: &Module, def: u32) -> bool {
+    use brique_types::JSON_VARIANTS as WANTED;
+    module.enums.get(def as usize).is_some_and(|d| {
+        d.variants.len() == WANTED.len()
+            && d.variants
+                .iter()
+                .zip(WANTED)
+                .all(|(v, (_, arity))| v.arity == arity)
+    })
+}
+
 /// Library instructions that construct a `Result` (a value of enum 0).
 fn pushes_result(op: Op) -> bool {
     match op {
         Op::Io(f) | Op::IoStart(f) => f.returns_result(),
         Op::Str(f) => f.returns_result(),
+        Op::Json(f, _) => f.returns_result(),
         _ => false,
     }
 }
@@ -443,6 +460,11 @@ mod tests {
         ]);
         let text = vec![Const::Str("A".into())];
         assert!(err(module_with(code, 0, text)).contains("`Option` enum"));
+        for f in [brique_types::JsonFn::Parse, brique_types::JsonFn::Text] {
+            let code = build(&[Op::PushString(0), Op::Json(f, 2), Op::Pop, Op::Halt]);
+            let text = vec![Const::Str("1".into())];
+            assert!(err(module_with(code, 0, text)).contains("enum 2 is not `Json`"));
+        }
     }
 
     #[test]

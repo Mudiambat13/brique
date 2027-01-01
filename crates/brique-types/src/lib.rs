@@ -347,6 +347,75 @@ impl ListFn {
     }
 }
 
+/// The variants of the built-in enum `Json`, with how many values each holds.
+pub const JSON_VARIANTS: [(&str, u8); 7] = [
+    ("Null", 0),
+    ("Bool", 1),
+    ("Int", 1),
+    ("Float", 1),
+    ("Text", 1),
+    ("List", 1),
+    ("Object", 1),
+];
+
+/// Functions about JSON, one bytecode family (`JSON <code> <enum>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum JsonFn {
+    /// `json_parse(String) -> Result<Json, String>`
+    Parse = 0,
+    /// `json_text(Json) -> String`
+    Text = 1,
+    /// `json_pretty(Json) -> String`, on several lines
+    Pretty = 2,
+    /// `json_get(Json, String) -> Result<Json, String>`: what is at a path
+    Get = 3,
+    /// `json_bool(Json, String) -> Result<Bool, String>`
+    Bool = 4,
+    /// `json_int(Json, String) -> Result<Int, String>`
+    Int = 5,
+    /// `json_float(Json, String) -> Result<Float, String>`, also from an `Int`
+    Float = 6,
+    /// `json_string(Json, String) -> Result<String, String>`
+    String = 7,
+    /// `json_list(Json, String) -> Result<List<Json>, String>`
+    List = 8,
+}
+
+impl JsonFn {
+    pub const ALL: [JsonFn; 9] = [
+        JsonFn::Parse,
+        JsonFn::Text,
+        JsonFn::Pretty,
+        JsonFn::Get,
+        JsonFn::Bool,
+        JsonFn::Int,
+        JsonFn::Float,
+        JsonFn::String,
+        JsonFn::List,
+    ];
+
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_code(code: u8) -> Option<JsonFn> {
+        JsonFn::ALL.get(usize::from(code)).copied()
+    }
+
+    pub fn arity(self) -> u32 {
+        match self {
+            JsonFn::Parse | JsonFn::Text | JsonFn::Pretty => 1,
+            _ => 2,
+        }
+    }
+
+    /// Does the function push a `Result` value?
+    pub fn returns_result(self) -> bool {
+        !matches!(self, JsonFn::Text | JsonFn::Pretty)
+    }
+}
+
 /// Math functions, one bytecode family (`MATH <code>`). Floats follow IEEE 754;
 /// two-argument `min`/`max` on floats use the IEEE total order like the list
 /// versions.
@@ -893,6 +962,11 @@ mod tests {
             assert_eq!(MathFn::from_code(f.code()), Some(*f));
         }
         assert_eq!(MathFn::from_code(16), None);
+        for (i, f) in JsonFn::ALL.iter().enumerate() {
+            assert_eq!(f.code() as usize, i);
+            assert_eq!(JsonFn::from_code(f.code()), Some(*f));
+        }
+        assert_eq!(JsonFn::from_code(9), None);
     }
 
     #[test]

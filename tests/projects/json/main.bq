@@ -1,0 +1,7 @@
+// the same `Json` in every module; one with its own keeps it
+import own;
+import reading;
+
+let j: Json = reading::total("[1, 2, 3]");
+print(j);
+print(own::make());

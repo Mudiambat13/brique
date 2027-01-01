@@ -398,6 +398,48 @@ Ces fonctions ne demandent pas de permission.
 | `url_decode(texte)` | String → Result<String, String> | |
 | `url_query(paramètres)` | String → Map<String, String> | `"a=1&b=x+y"`, comme dans une adresse ou un formulaire ; la première valeur d'un nom répété |
 
+### JSON
+
+Le JSON est le format des réponses de la plupart des services en ligne. Une valeur
+JSON est un `Json`, un `enum` fourni par BRIQUE :
+
+| Variante | En JSON |
+|---|---|
+| `Json::Null` | `null` |
+| `Json::Bool(Bool)` | `true`, `false` |
+| `Json::Int(Int)` | un nombre entier qui tient dans un `Int` |
+| `Json::Float(Float)` | tout autre nombre |
+| `Json::Text(String)` | `"texte"` |
+| `Json::List(List<Json>)` | `[1, 2]` |
+| `Json::Object(Map<String, Json>)` | `{"nom": 1}` |
+
+`match` s'utilise dessus comme sur tout `enum`. Ces fonctions ne demandent aucune
+permission :
+
+| Fonction | Type | Remarque |
+|---|---|---|
+| `json_parse(texte)` | String → Result<Json, String> | l'`Err` dit où le texte est faux |
+| `json_text(j)` | Json → String | sur une ligne, les noms par ordre alphabétique |
+| `json_pretty(j)` | Json → String | sur plusieurs lignes |
+| `json_get(j, chemin)` | Json, String → Result<Json, String> | |
+| `json_bool`, `json_int`, `json_string` | Json, String → Result<Bool, String>, … | un `Err` si c'est autre chose |
+| `json_float(j, chemin)` | Json, String → Result<Float, String> | accepte aussi un `Int` |
+| `json_list(j, chemin)` | Json, String → Result<List<Json>, String> | |
+
+Un chemin est fait de noms et de positions séparés par des points :
+`"results.0.name"`. Un chemin vide désigne la valeur elle-même. Un nom qui contient
+un point s'atteint avec `match`.
+
+Dans un texte de BRIQUE, une accolade s'écrit deux fois : `"{{\"a\": 1}}"`. Un nom donné
+deux fois garde sa dernière valeur. Listes et objets peuvent s'emboîter 200 fois :
+au-delà, `json_parse` donne un `Err` et `json_text` arrête le programme. Le JSON n'a pas
+d'infini : `json_text` écrit `null`.
+
+Un programme qui déclare son propre type `Json` le garde, et ne peut pas utiliser ces
+fonctions.
+
+`examples/weather.bq` demande la météo à un service en ligne.
+
 ### Permissions
 
 | Option | Permet |
@@ -571,7 +613,7 @@ match p { formes::Point { x, .. } => { print(x); } }
   sont acceptés pour dire ce qu'un fichier utilise, et ne changent rien : `math`,
   `strings`, `collections` (et `collections.List`, `.Map`, `.Set`), `io`,
   `filesystem`, `system.files`, `system`, `paths`, `time`,
-  `random` et `networking`. Un module à vous du même nom passe avant (un
+  `random`, `networking` et `json`. Un module à vous du même nom passe avant (un
   script, avec des instructions au premier niveau, ne compte pas).
 * Un nom préfixé marche partout : fonctions (`b::f(x)`), structures et types
   (`b::P { .. }`, `x: b::P`), énumérations (`b::E::V(..)`) et motifs. Dans le

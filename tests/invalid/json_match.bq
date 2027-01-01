@@ -1,0 +1,5 @@
+// error: non-exhaustive `match`
+let j = Json::Null;
+match j {
+    Json::Null => { print(1); }
+}

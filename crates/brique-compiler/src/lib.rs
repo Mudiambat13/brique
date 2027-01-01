@@ -35,6 +35,7 @@ pub const STANDARD_MODULES: &[&str] = &[
     "time",
     "random",
     "networking",
+    "json",
 ];
 
 fn read_text(path: &Path) -> Result<String, String> {
@@ -345,7 +346,24 @@ fn merge(file: &SourceFile) -> (brique_ast::Program, Vec<Diagnostic>) {
         merged.imports.append(&mut prog.imports);
         merged.stmts.append(&mut prog.stmts);
     }
+    add_json(&mut merged, file.text());
     (merged, diags)
+}
+
+/// Declare the built-in enum `Json` in a program that may use it. A program that
+/// does not stays as small as before, and one with a `Json` of its own keeps it.
+fn add_json(program: &mut brique_ast::Program, text: &str) {
+    let json = brique_semantics::json_type();
+    let used = text.contains("Json") || text.contains("json_");
+    let taken = {
+        let mut names = (program.enums.iter().map(|d| &d.name.name))
+            .chain(program.structs.iter().map(|d| &d.name.name))
+            .chain(program.traits.iter().map(|d| &d.name.name));
+        names.any(|n| *n == json.name.name)
+    };
+    if used && !taken {
+        program.enums.insert(0, json);
+    }
 }
 
 /// What an editor needs to know about a program, even one with errors.
@@ -362,8 +380,10 @@ pub struct Analysis {
 }
 
 pub fn analyze(file: &SourceFile) -> Analysis {
-    let (program, syntax) = merge(file);
+    let (mut program, syntax) = merge(file);
     let (result, types) = brique_semantics::check_and_note(&program);
+    // it is nowhere in the text
+    program.enums.retain(|e| !brique_semantics::is_json_type(e));
     let syntax_errors = syntax.len();
     let diagnostics = if !syntax.is_empty() {
         syntax // what follows from a missing part is noise

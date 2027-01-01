@@ -100,6 +100,7 @@ pub mod opcode {
     pub const MAKE_CLOSURE: u8 = 0xB5;
     pub const CALL_VALUE: u8 = 0xB6;
     pub const IO_START: u8 = 0xB7;
+    pub const JSON: u8 = 0xB8;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -279,6 +280,9 @@ pub enum Op {
     /// Like `Io`, for a function that waits: pushes the task that will end
     /// with its result.
     IoStart(brique_types::IoFn),
+    /// A function about JSON; same stack convention as `Str`. The operand is the
+    /// definition of the enum `Json`.
+    Json(brique_types::JsonFn, u32),
     /// Call the foreign function `externs[i]`: pops its parameters, pushes
     /// its result (`Unit` for `void`).
     CallExtern(u32),
@@ -300,6 +304,7 @@ pub enum DecodeOpError {
     BadStrFn(u8),
     BadListFn(u8),
     BadMathFn(u8),
+    BadJsonFn(u8),
     BadNumFn(u8),
     BadIoFn(u8),
 }
@@ -312,6 +317,7 @@ impl fmt::Display for DecodeOpError {
             DecodeOpError::BadBool(b) => write!(f, "invalid boolean operand {b}"),
             DecodeOpError::BadStrFn(b) => write!(f, "invalid string function code {b}"),
             DecodeOpError::BadListFn(b) => write!(f, "invalid list function code {b}"),
+            DecodeOpError::BadJsonFn(b) => write!(f, "invalid JSON function code {b}"),
             DecodeOpError::BadMathFn(b) => write!(f, "invalid math function code {b}"),
             DecodeOpError::BadNumFn(b) => write!(f, "invalid numeric function code {b}"),
             DecodeOpError::BadIoFn(b) => write!(f, "invalid io function code {b}"),
@@ -379,7 +385,7 @@ impl Op {
             | Op::Num(_)
             | Op::Io(_)
             | Op::IoStart(_) => 2,
-            Op::MakeStruct(..) | Op::MakeClosure(..) | Op::FieldSet(..) => 6,
+            Op::MakeStruct(..) | Op::MakeClosure(..) | Op::FieldSet(..) | Op::Json(..) => 6,
             Op::SwapGlobal(..) => 9,
             Op::MakeVariant(..) => 7,
             Op::IsVariant(_) => 2,
@@ -466,6 +472,11 @@ impl Op {
             Op::Io(f) => {
                 out.push(IO);
                 out.push(f.code());
+            }
+            Op::Json(f, def) => {
+                out.push(JSON);
+                out.push(f.code());
+                out.extend_from_slice(&def.to_le_bytes());
             }
             Op::IoStart(f) => {
                 out.push(IO_START);
@@ -606,6 +617,11 @@ impl Op {
             IO => {
                 let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
                 Op::Io(brique_types::IoFn::from_code(c).ok_or(DecodeOpError::BadIoFn(c))?)
+            }
+            JSON => {
+                let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
+                let f = brique_types::JsonFn::from_code(c).ok_or(DecodeOpError::BadJsonFn(c))?;
+                Op::Json(f, u32_at(code, pc + 2)?)
             }
             IO_START => {
                 let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
@@ -757,6 +773,7 @@ impl Op {
             Op::Str(f) => (f.arity(), 1),
             Op::ListFn(f) => (f.arity(), 1),
             Op::Math(f) => (f.arity(), 1),
+            Op::Json(f, _) => (f.arity(), 1),
             Op::Num(f) => (f.arity(), 1),
             Op::Io(f) | Op::IoStart(f) => (f.arity(), 1),
             Op::FieldSet(..) => (1, 0),
@@ -888,6 +905,7 @@ mod tests {
             Op::Io(brique_types::IoFn::ReadLine),
             Op::Io(brique_types::IoFn::WriteFile),
             Op::IoStart(brique_types::IoFn::HttpRead),
+            Op::Json(brique_types::JsonFn::List, 7),
             Op::Math(brique_types::MathFn::Exp),
             Op::ListFn(brique_types::ListFn::Slice),
             Op::Str(brique_types::StrFn::Replace),

@@ -386,6 +386,36 @@ meanwhile. `https` works to ask other servers, not to be one. [`examples/server.
 brique run --allow-net examples/server.bq    # then open http://127.0.0.1:8080
 ```
 
+### JSON
+
+Most online services answer in JSON. It is an `enum` like any other: `match` works on
+it, and some functions go straight to a value.
+
+```rust bq
+fn temperature(answer: String) -> Result<Float, String> {
+    let weather = json_parse(answer)?;
+    return json_float(weather, "now.temperature");
+}
+
+print(temperature("{{\"now\": {{\"temperature\": 27.5}}}}"));
+print(temperature("{{\"now\": {{}}}}"));
+
+let order = Json::Object({"item": Json::Text("brick"), "count": Json::Int(200)});
+print(json_text(order));
+```
+
+```text
+Ok(27.5)
+Err("`now` has no `temperature`")
+{"count":200,"item":"brick"}
+```
+
+[`examples/weather.bq`](examples/weather.bq) asks a real service for the weather:
+
+```sh
+brique run --allow-net examples/weather.bq Kinshasa
+```
+
 ### Calling C
 
 `extern fn` declares a C function on `Int`, `Int32`, `Float` or `Unit`.
@@ -545,7 +575,7 @@ examples of this page are run by the tests.
 | 0.13.0 | Renaming in editors, servers for several visitors, a tutorial in English | ✅ |
 | 1.0.0 | Stable language | Planned |
 
-Next: JSON, and more examples.
+Next: more examples.
 
 ## Documentation
 

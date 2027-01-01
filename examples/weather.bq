@@ -1,0 +1,73 @@
+//! The weather in a city, asked to an online service, Open-Meteo.
+//!
+//!     brique run --allow-net examples/weather.bq Kinshasa
+//!
+//! The service is free without an account for non-commercial use:
+//! https://open-meteo.com
+
+const PLACES: String = "https://geocoding-api.open-meteo.com";
+const WEATHER: String = "https://api.open-meteo.com";
+
+struct Place {
+    name: String,
+    country: String,
+    latitude: Float,
+    longitude: Float,
+}
+
+/// Asks a service and reads its answer.
+fn ask(url: String) -> Result<Json, String> {
+    let (status, body) = http_get(url)?;
+    if status != 200 {
+        return Err("the service answered {status}");
+    }
+    return json_parse(body);
+}
+
+fn find_place(city: String) -> Result<Place, String> {
+    let answer = ask("{PLACES}/v1/search?name={url_encode(city)}&count=1")?;
+    match json_get(answer, "results.0") {
+        Ok(found) => {
+            return Ok(Place {
+                name: json_string(found, "name")?,
+                // some places have no country
+                country: unwrap_or(json_string(found, "country"), "?"),
+                latitude: json_float(found, "latitude")?,
+                longitude: json_float(found, "longitude")?,
+            });
+        }
+        Err(_) => { return Err("no place is called {city}"); }
+    }
+}
+
+fn show_weather(city: String) -> Result<Unit, String> {
+    let place = find_place(city)?;
+    let position = "latitude={place.latitude}&longitude={place.longitude}";
+    let now = "current=temperature_2m,wind_speed_10m";
+    let days = "daily=temperature_2m_min,temperature_2m_max&forecast_days=3&timezone=auto";
+    let answer = ask("{WEATHER}/v1/forecast?{position}&{now}&{days}")?;
+
+    let temperature = json_float(answer, "current.temperature_2m")?;
+    let wind = json_float(answer, "current.wind_speed_10m")?;
+    print("{place.name}, {place.country}");
+    print("Now: {temperature} °C, wind {wind} km/h");
+    for i in 0..len(json_list(answer, "daily.time")?) {
+        let day = json_string(answer, "daily.time.{i}")?;
+        let low = json_float(answer, "daily.temperature_2m_min.{i}")?;
+        let high = json_float(answer, "daily.temperature_2m_max.{i}")?;
+        print("{day}: {low} to {high} °C");
+    }
+    return Ok();
+}
+
+if len(args()) == 0 {
+    print("Usage: weather CITY");
+    exit(2);
+}
+match show_weather(join(args(), " ")) {
+    Ok(_) => {}
+    Err(why) => {
+        print("No weather: {why}");
+        exit(1);
+    }
+}

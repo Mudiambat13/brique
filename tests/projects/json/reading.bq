@@ -1,0 +1,7 @@
+pub fn total(text: String) -> Json {
+    var sum = 0;
+    for x in unwrap(json_list(unwrap(json_parse(text)), "")) {
+        sum += unwrap(json_int(x, ""));
+    }
+    return Json::Int(sum);
+}

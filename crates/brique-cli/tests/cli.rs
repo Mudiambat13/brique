@@ -1619,6 +1619,56 @@ fn http_client() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// With answers written like those of the service, from this machine.
+#[test]
+fn the_weather_example() {
+    let port = http_server(|request, _| {
+        let path = request.split(' ').nth(1).unwrap_or("");
+        let body = if path == "/v1/search?name=Saint%20Denis&count=1" {
+            r#"{"results":[{"id":1,"name":"Saint-Denis","latitude":48.93564,"longitude":2.35387,
+                "country":"France"}],"generationtime_ms":0.6}"#
+        } else if path.starts_with("/v1/forecast?latitude=48.93564&longitude=2.35387&current=temp")
+        {
+            r#"{"latitude":48.94,"longitude":2.35,"utc_offset_seconds":3600,
+                "current":{"time":"2027-01-01T12:00","temperature_2m":5,"wind_speed_10m":11.2},
+                "daily":{"time":["2027-01-01","2027-01-02"],
+                "temperature_2m_min":[1.5,-2.0],"temperature_2m_max":[6.1,3]}}"#
+        } else if path.contains("Broken") {
+            "<html>"
+        } else {
+            r#"{"generationtime_ms":0.2}"#
+        };
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    });
+    let dir = new_dir("weather");
+    let here = format!("http://127.0.0.1:{port}");
+    let src = fs::read_to_string(root().join("examples/weather.bq")).unwrap();
+    let src = src
+        .replace("https://geocoding-api.open-meteo.com", &here)
+        .replace("https://api.open-meteo.com", &here);
+    let ask = |words: &[&str]| three_ways(&dir, &src, &["--allow-net"], words);
+    let (out, err, code) = ask(&["Saint", "Denis"]);
+    assert_eq!(
+        out,
+        "Saint-Denis, France\nNow: 5.0 °C, wind 11.2 km/h\n\
+         2027-01-01: 1.5 to 6.1 °C\n2027-01-02: -2.0 to 3.0 °C\n"
+    );
+    assert_eq!((err.as_str(), code), ("", 0));
+    let (out, _, code) = ask(&["Atlantis"]);
+    assert_eq!(out, "No weather: no place is called Atlantis\n");
+    assert_eq!(code, 1);
+    let (out, _, _) = ask(&["Broken"]);
+    assert!(
+        out.starts_with("No weather: not correct JSON, line 1, column 1"),
+        "{out}"
+    );
+    assert_eq!(ask(&[]).2, 2);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn the_server_example() {
     use std::io::{BufRead, BufReader, Read, Write};

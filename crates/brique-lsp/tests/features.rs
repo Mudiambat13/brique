@@ -426,6 +426,27 @@ fn every_name_of_the_test_programs_leads_somewhere() {
 }
 
 #[test]
+fn the_type_json() {
+    let variants = ["Null", "Bool", "Int", "Float", "Text", "List", "Object"];
+    assert_eq!(labels("let j = Json::§;\n"), variants);
+    assert_eq!(
+        labels("let j: Js§\n")
+            .iter()
+            .filter(|l| *l == "Json")
+            .count(),
+        1
+    );
+    assert!(hover("let j: Js§on = Json::Null;\n").contains("JSON value"));
+    assert!(hover("let j = Json::In§t(1);\n").contains("Json::Int(Int)"));
+    let arm =
+        "let j = Json::Null;\nmatch j {\n    Json::Te§xt(t) => { print(t); }\n    _ => {}\n}\n";
+    assert!(hover(arm).contains("Json::Text(String)"));
+    // one of the program is an ordinary type
+    let own = "enum Json {\n    Mine,\n}\nlet j = Json::§;\n";
+    assert_eq!(labels(own), ["Mine"]);
+}
+
+#[test]
 fn every_builtin_function_is_described() {
     for name in brique_semantics::builtin_functions() {
         let h = hover(&format!("{name}§(1);\n"));

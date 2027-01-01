@@ -668,6 +668,13 @@ impl Emitter<'_> {
                 self.mark(e.span);
                 self.op(Op::IoStart(*f));
             }
+            ExprKind::JsonCall { f, def, args } => {
+                for a in args {
+                    self.expr(a);
+                }
+                self.mark(e.span);
+                self.op(Op::Json(*f, *def));
+            }
             ExprKind::MathCall { f, args } => {
                 for a in args {
                     self.expr(a);

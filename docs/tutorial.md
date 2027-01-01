@@ -888,7 +888,8 @@ this file.
   traits, generic types and tasks.
 - [Stone](stone.md): using and sharing packages.
 - [The VS Code extension](../editors/vscode/README.md): seeing mistakes as you write.
-- [`examples/`](../examples): other complete programs.
+- [`examples/`](../examples): other complete programs, such as `weather.bq`, which
+  asks an online service for the weather.
 
 Is a sentence of this guide not clear? Open an issue on
 [GitHub](https://github.com/Mudiambat13/brique/issues): it is the guide that needs

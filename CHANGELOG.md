@@ -6,10 +6,16 @@ release may change the language.
 
 ## [Unreleased]
 
+The bytecode format is now version 21: `.bbc` files from 0.13.0 must be recompiled.
+
 ### Added
 - `https` addresses for `http_get` and `http_request`, in `brique run` and in
   executables, with certificates always checked. Executables that do not use these
   functions stay as small as before, except on Windows.
+- JSON: the built-in `enum` `Json`, `json_parse`, `json_text`, `json_pretty`, and
+  `json_get`, `json_int`, `json_string`… to go straight to a value such as
+  `"results.0.name"`.
+- `examples/weather.bq`, which asks an online service for the weather.
 - `THIRD-PARTY.txt` in the archives: the licenses of the libraries inside BRIQUE.
 
 ### Changed

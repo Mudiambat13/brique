@@ -354,6 +354,10 @@ impl Project {
                 .map(|i| self.item_completion(i))
                 .collect();
         }
+        if path == "Json" {
+            let all = builtins::JSON.iter();
+            return all.map(|b| builtin_completion(b, kind::VARIANT)).collect();
+        }
         let of_builtin: &[&str] = match path {
             "Result" => &["Ok", "Err"],
             "Option" => &["Some", "None"],
@@ -500,7 +504,11 @@ impl Document {
             Target::Module(i) => markdown(&format!("import {};", p.file.parts()[i].module), ""),
             Target::Builtin => {
                 let name = self.text[span.start..span.end].rsplit("::").next()?;
-                let b = builtins::find(name.trim())?;
+                let of_json = self.text[..span.start].trim_end().strip_suffix("::");
+                let b = match of_json.map(|t| t.trim_end().ends_with("Json")) {
+                    Some(true) => builtins::JSON.iter().find(|b| b.name == name.trim())?,
+                    _ => builtins::find(name.trim())?,
+                };
                 markdown(b.signature, b.doc)
             }
         };
