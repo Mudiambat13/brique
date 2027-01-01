@@ -3,13 +3,14 @@
 //! The program runs in this process, in the VM, on a thread of its own. It sends
 //! its output, and answers by itself the questions asked while it is paused;
 //! the other messages are answered here. Breakpoints, steps, calls in progress,
-//! variables and run-time errors are supported. Conditions on breakpoints and
-//! changing a variable are not.
+//! variables, run-time errors and conditions on breakpoints are supported.
+//! Changing a variable is not.
 
+mod calc;
 mod program;
 mod values;
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,17 +20,21 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use brique_diagnostics::SourceFile;
 use brique_lsp::{read_message, write_message, Json};
 use brique_vm::Limits;
+use calc::Expression;
 use program::Launch;
 
 /// Stack of the program's thread, which also compiles nothing deeper than what
 /// was already compiled. What is not used takes no memory.
 const STACK_SIZE: usize = 64 * 1024 * 1024;
 
+/// The breakpoints of a file, by line: each one with its condition.
+type Breakpoints = BTreeMap<u32, Vec<Option<Arc<Expression>>>>;
+
 /// What the program's thread and this one both use.
 struct Shared {
     output: Mutex<(Box<dyn Write + Send>, usize)>,
-    /// Lines with a breakpoint, by file.
-    breakpoints: Mutex<HashMap<usize, BTreeSet<u32>>>,
+    /// By file.
+    breakpoints: Mutex<HashMap<usize, Breakpoints>>,
     /// They are not those the program knows.
     changed: AtomicBool,
     /// The user wants the program to stop.
@@ -163,6 +168,24 @@ pub fn serve(mut input: impl BufRead, output: impl Write + Send + 'static) -> u8
     }
 }
 
+/// The line where a breakpoint will be, and its condition; or why it is refused.
+fn place(
+    program: &Loaded,
+    part: Option<usize>,
+    line: u32,
+    condition: &str,
+) -> Result<(u32, Option<Arc<Expression>>), String> {
+    let part = part.ok_or("the program does not use this file")?;
+    // a line without a statement means the next one that has one
+    let found = program.lines[part].range(line..).next();
+    let line = *found.ok_or("no statement starts here")?;
+    if condition.trim().is_empty() {
+        return Ok((line, None));
+    }
+    let condition = Expression::read(condition).map_err(|why| format!("condition: {why}"))?;
+    Ok((line, Some(Arc::new(condition))))
+}
+
 impl Session {
     fn handle(&mut self, request: Json) {
         let empty = Json::obj([]);
@@ -170,6 +193,7 @@ impl Session {
         let result = match request.get("command").and_then(Json::str).unwrap_or("") {
             "initialize" => Ok(Json::obj([
                 ("supportsConfigurationDoneRequest", Json::Bool(true)),
+                ("supportsConditionalBreakpoints", Json::Bool(true)),
                 ("supportsEvaluateForHovers", Json::Bool(true)),
                 ("supportsExceptionInfoRequest", Json::Bool(true)),
             ])),
@@ -323,45 +347,38 @@ impl Session {
     fn set_breakpoints(&mut self, arguments: &Json) -> Result<Json, String> {
         let source = arguments.get("source").and_then(|s| s.get("path"));
         let path = same_file(Path::new(source.and_then(Json::str).unwrap_or("")));
-        let wanted = arguments.get("breakpoints").and_then(Json::arr);
-        let wanted: Vec<u32> = wanted
-            .unwrap_or_default()
-            .iter()
-            .map(|b| match b.get("line") {
-                Some(Json::Num(n)) => *n as u32,
-                _ => 0,
-            })
-            .collect();
         let program = self.program.as_ref().ok_or("there is no program yet")?;
         let part = program.files.iter().position(|f| *f == path);
-        // a line without a statement means the next one that has one
-        let placed: Vec<Option<u32>> = wanted
-            .iter()
-            .map(|line| program.lines[part?].range(line..).next().copied())
-            .collect();
+        let wanted = arguments.get("breakpoints").and_then(Json::arr);
+        let mut breakpoints = Breakpoints::new();
+        let mut answers = Vec::new();
+        for b in wanted.unwrap_or_default() {
+            let line = match b.get("line") {
+                Some(Json::Num(n)) => *n as u32,
+                _ => 0,
+            };
+            let condition = b.get("condition").and_then(Json::str).unwrap_or("");
+            let placed = place(program, part, line, condition);
+            let (verified, line) = match &placed {
+                Ok((line, _)) => (true, *line),
+                Err(_) => (false, line),
+            };
+            let mut answer = vec![
+                ("verified", Json::Bool(verified)),
+                ("line", Json::int(line as usize)),
+            ];
+            match placed {
+                Ok((line, condition)) => breakpoints.entry(line).or_default().push(condition),
+                Err(why) => answer.push(("message", Json::Str(why))),
+            }
+            let answer = answer.into_iter().map(|(k, v)| (k.to_string(), v));
+            answers.push(Json::Obj(answer.collect()));
+        }
         if let Some(part) = part {
-            let lines = placed.iter().flatten().copied().collect();
-            lock(&self.shared.breakpoints).insert(part, lines);
+            lock(&self.shared.breakpoints).insert(part, breakpoints);
             self.shared.changed.store(true, Ordering::SeqCst);
         }
-        let answer = placed.iter().zip(wanted).map(|(line, wanted)| match line {
-            Some(line) => Json::obj([
-                ("verified", Json::Bool(true)),
-                ("line", Json::int(*line as usize)),
-            ]),
-            None => Json::obj([
-                ("verified", Json::Bool(false)),
-                ("line", Json::int(wanted as usize)),
-                (
-                    "message",
-                    Json::text(match part {
-                        Some(_) => "no statement starts here",
-                        None => "the program does not use this file",
-                    }),
-                ),
-            ]),
-        });
-        Ok(Json::obj([("breakpoints", Json::Arr(answer.collect()))]))
+        Ok(Json::obj([("breakpoints", Json::Arr(answers))]))
     }
 
     fn start(&mut self) {

@@ -154,6 +154,21 @@ impl Editor {
             .collect()
     }
 
+    /// One breakpoint with a condition; gives what the debugger says of it.
+    fn breakpoint_if(&mut self, file: &std::path::Path, line: usize, condition: &str) -> Json {
+        let breakpoint = Json::obj([
+            ("line", Json::int(line)),
+            ("condition", Json::text(condition)),
+        ]);
+        let source = Json::obj([("path", Json::text(&file.to_string_lossy()))]);
+        let arguments = Json::obj([
+            ("source", source),
+            ("breakpoints", Json::Arr(vec![breakpoint])),
+        ]);
+        let all = self.ask("setBreakpoints", arguments).unwrap();
+        all.get("breakpoints").and_then(Json::arr).unwrap()[0].clone()
+    }
+
     fn start(&mut self) {
         self.ask("configurationDone", Json::obj([])).unwrap();
     }
@@ -290,25 +305,43 @@ fn values_open_and_can_be_asked() {
         ("items[1].name", "\"sand\""),
         (" count ; ", "2"),
         ("stock[\"a\"][0].price", "2.5"),
-        ("stock[\"z\"]", "`stock` has no `[\"z\"]`"),
-        ("items[2]", "`items` has no `[2]`"),
-        ("items[1].colour", "`items[1]` has no `.colour`"),
+        ("stock[\"z\"]", "there is no key \"z\""),
+        ("items[2]", "index 2 is out of range for a list of length 2"),
+        ("items[1].colour", "Item has no field `colour`"),
         ("nothing", "there is no variable `nothing` here"),
     ] {
         assert_eq!(e.value(asked), answer, "{asked}");
     }
-    for wrong in [
-        "",
-        "1",
-        "count + 1",
-        "items[",
-        "items[\"]",
-        "bump(1)",
-        "é[",
-        ".",
-    ] {
+    for wrong in ["", "items[", "items[\"]", "bump(1)", "é[", "."] {
         assert!(e.evaluate(wrong).is_err(), "{wrong}");
     }
+    for (asked, answer) in [
+        ("count + 1", "3"),
+        ("count * 10 - 1 == 19 && !false", "true"),
+        ("items[count - 1].price / 4.0", "2.5"),
+        ("items[0].price > 2.0 || items[9].price > 0.0", "true"),
+        ("len(items) + len(\"été\")", "5"),
+        ("contains(stock, \"a\")", "true"),
+        ("contains(doubled, 5)", "false"),
+        ("contains(items[0].name, \"ric\")", "true"),
+        ("q + \"!\"", "\"two!\""),
+        ("\"{p} and {q}\" // both", "\"1 and two\""),
+        ("(p, q) == (1, \"two\")", "true"),
+        ("-count % 3", "-2"),
+        // the rules of the language
+        ("count + 1.5", "`+` does not work on Int and Float"),
+        ("count && true", "`&&` does not work on Int"),
+        ("count / 0", "division by zero"),
+        ("9223372036854775807 + 1", "the number is too large"),
+        ("1; 2", "only one expression can be written here"),
+        (
+            "bump(1)",
+            "`bump` cannot be called here: only `len` and `contains` can",
+        ),
+    ] {
+        assert_eq!(e.value(asked), answer, "{asked}");
+    }
+    assert_eq!(e.value("count"), "2");
     // opened little by little, as in the panel
     let stock = e.evaluate("stock").unwrap();
     assert_eq!(text(&stock, &["type"]), "Map, 2 elements");
@@ -319,6 +352,93 @@ fn values_open_and_can_be_asked() {
     let brick = e.inside(number(&items[0], "variablesReference"));
     assert_eq!(text(&brick[1], &["evaluateName"]), "stock[\"a\"][0].price");
     assert_eq!(text(&brick[1], &["type"]), "Float");
+}
+
+#[test]
+fn breakpoints_with_conditions() {
+    let src = "enum Size {
+    Small,
+    Other(Int),
+}
+struct Item {
+    price: Int,
+    weight: UInt,
+    size: Size,
+    note: Option<String>,
+}
+fn check(i: Item) {
+    print(i.price);
+}
+for n in 1..6 {
+    var size = Size::Other(n);
+    if n == 2 { size = Size::Small; }
+    var note: Option<String> = None;
+    if n == 4 { note = Some(\"last\"); }
+    check(Item { price: n * 500, weight: to_uint(n), size: size, note: note });
+}
+";
+    let file = written("conditions", src);
+    // the prices at which the program stops
+    let prices = |condition: &str| {
+        let mut e = Editor::launch(file.clone(), vec![]);
+        let b = e.breakpoint_if(&file, 12, condition);
+        assert_eq!(b.get("verified"), Some(&Json::Bool(true)), "{b:?}");
+        e.start();
+        let mut prices = Vec::new();
+        loop {
+            let m = if e.events.is_empty() {
+                e.message()
+            } else {
+                e.events.remove(0)
+            };
+            match text(&m, &["event"]) {
+                "terminated" => return (prices.join(" "), e.console.clone()),
+                "stopped" => {
+                    assert_eq!(text(&m, &["body", "reason"]), "breakpoint");
+                    prices.push(e.value("i.price"));
+                    e.ask("continue", Json::obj([])).unwrap();
+                }
+                _ => {}
+            }
+        }
+    };
+    for (condition, want) in [
+        ("", "500 1000 1500 2000 2500"),
+        ("i.price > 1000", "1500 2000 2500"),
+        ("i.price > 1000 && i.price < 2500;", "1500 2000"),
+        ("i.weight >= 4", "2000 2500"),
+        ("i.size == Size::Small", "1000"),
+        ("i.size == Size::Other(3)", "1500"),
+        ("i.note == Some(\"last\")", "2000"),
+        ("i.note != None", "2000"),
+        ("false", ""),
+    ] {
+        assert_eq!(prices(condition).0, want, "{condition}");
+    }
+    // one that means nothing stops the program, and says why
+    for (condition, why) in [
+        ("i.colour == 1", "Item has no field `colour`"),
+        ("i.price", "must be a Bool, not Int"),
+        ("j > 1", "there is no variable `j` here"),
+    ] {
+        let (stops, console) = prices(condition);
+        assert_eq!(stops, "500 1000 1500 2000 2500", "{condition}");
+        assert!(console.contains(why), "{console}");
+    }
+    // and one that is not correct is refused at once
+    let mut e = Editor::launch(file.clone(), vec![]);
+    for (condition, why) in [
+        ("i.price >", "expected expression"),
+        ("check(i)", "cannot be called"),
+        ("i.price = 3", "condition: "),
+    ] {
+        let b = e.breakpoint_if(&file, 12, condition);
+        assert_eq!(b.get("verified"), Some(&Json::Bool(false)), "{b:?}");
+        assert!(text(&b, &["message"]).contains(why), "{b:?}");
+    }
+    e.start();
+    e.ends(0);
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 
 #[test]

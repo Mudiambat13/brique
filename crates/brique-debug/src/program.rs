@@ -1,7 +1,7 @@
 //! The thread of the program: it runs, stops, and answers while it is stopped.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -15,7 +15,8 @@ use brique_lsp::Json;
 use brique_values::{Defs, RuntimeError, RuntimeErrorKind, Value};
 use brique_vm::{FrameView, Limits, Paused, Watch};
 
-use crate::{lock, values, Shared};
+use crate::calc::{Expression, Names};
+use crate::{lock, values, Breakpoints, Shared};
 
 pub(crate) struct Launch {
     pub module: brique_compiler::VerifiedModule,
@@ -95,13 +96,41 @@ enum Reference {
     Inside(Value, String),
 }
 
+/// The names that the code of a call can use.
+struct Visible<'a> {
+    info: &'a DebugInfo,
+    at: &'a Paused<'a>,
+    frame: Option<FrameView<'a>>,
+}
+
+impl Names for Visible<'_> {
+    fn variable(&self, name: &str) -> Option<Value> {
+        let local = self.frame.as_ref().and_then(|f| {
+            let all = &self.info.functions[f.function].variables;
+            let exists = |v: &&brique_compiler::debug::Variable| {
+                v.name == name && (v.start..v.end).contains(&f.offset)
+            };
+            match all.iter().rev().find(exists)?.place {
+                Place::Local(i) => f.locals.get(i as usize),
+                Place::Global(i) => self.at.globals.get(i as usize),
+            }
+        });
+        let global = || {
+            let i = self.info.globals.iter().position(|n| n == name)?;
+            // a later statement gives it its value
+            self.at.globals.get(i).filter(|v| !matches!(v, Value::Unit))
+        };
+        local.or_else(global).cloned()
+    }
+}
+
 struct Debugger {
     shared: Arc<Shared>,
     questions: Receiver<Json>,
     info: DebugInfo,
     statements: Vec<Vec<(u32, u32)>>,
     files: Vec<PathBuf>,
-    breakpoints: HashMap<usize, BTreeSet<u32>>,
+    breakpoints: HashMap<usize, Breakpoints>,
     goal: Goal,
     only_run: bool,
     first: bool,
@@ -171,19 +200,13 @@ impl Watch for Debugger {
             self.breakpoints = lock(&self.shared.breakpoints).clone();
         }
         let entry = std::mem::take(&mut self.first);
-        let here = || {
-            let function = at.frames().next()?.function;
-            let lines = self
-                .breakpoints
-                .get(&self.info.functions.get(function)?.part)?;
-            Some(lines.contains(&line))
-        };
+        let breakpoint = self.breakpoint(at, line);
         let reached = match self.goal {
             Goal::Nowhere => false,
             Goal::Anywhere => true,
             Goal::Depth { task, most } => at.task == task && at.depth() <= most,
         };
-        let reason = if here() == Some(true) {
+        let reason = if breakpoint {
             "breakpoint"
         } else if self.shared.pause.load(Ordering::SeqCst) {
             "pause"
@@ -220,6 +243,37 @@ fn number(arguments: &Json, key: &str) -> Option<usize> {
 }
 
 impl Debugger {
+    /// Is there a breakpoint here, whose condition is true? One that cannot be
+    /// calculated stops the program too: nobody would know otherwise.
+    fn breakpoint(&self, at: &Paused, line: u32) -> bool {
+        let Some(frame) = at.frames().next() else {
+            return false;
+        };
+        let part = self.info.functions[frame.function].part;
+        let Some(conditions) = self.breakpoints.get(&part).and_then(|b| b.get(&line)) else {
+            return false;
+        };
+        let names = self.names(at, 0);
+        conditions.iter().any(|c| {
+            let Some(c) = c else {
+                return true;
+            };
+            c.holds(at.defs, &names).unwrap_or_else(|why| {
+                let text = format!("the condition of the breakpoint on line {line}: {why}\n");
+                self.shared.console("stderr", &text);
+                true
+            })
+        })
+    }
+
+    fn names<'a>(&'a self, at: &'a Paused<'a>, frame: usize) -> Visible<'a> {
+        Visible {
+            info: &self.info,
+            at,
+            frame: at.frames().nth(frame),
+        }
+    }
+
     /// Answer questions until the user goes on.
     fn stop(&mut self, at: &Paused, reason: &str) {
         self.output.0.borrow_mut().send();
@@ -432,15 +486,15 @@ impl Debugger {
         let written = arguments.get("expression").and_then(Json::str);
         let written = written.unwrap_or("").trim().trim_end_matches(';').trim();
         let frame = number(arguments, "frameId").unwrap_or(1).saturating_sub(1);
-        let find = |name: &str| {
-            let locals = self.locals(at, frame);
-            let all = locals.into_iter().chain(self.globals(at));
-            let mut named = all.filter(|(n, _)| n == name);
-            named.next().map(|(_, v)| v)
-        };
-        let v = values::find(written, at.defs, find)?;
+        let expression = Expression::read(written)?;
+        let v = expression.value(at.defs, &self.names(at, frame))?;
         let mut fields = vec![("result".to_string(), Json::Str(values::text(&v, at.defs)))];
-        fields.extend(self.describe(at.defs, &v, written));
+        let path = if expression.is_place() {
+            written.to_string()
+        } else {
+            format!("({written})")
+        };
+        fields.extend(self.describe(at.defs, &v, &path));
         Ok(Json::Obj(fields))
     }
 }

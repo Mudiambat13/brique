@@ -10,6 +10,8 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+brique-ast.workspace = true
+brique-parser.workspace = true
 brique-compiler.workspace = true
 brique-diagnostics.workspace = true
 brique-lsp.workspace = true
