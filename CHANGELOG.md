@@ -6,6 +6,11 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.13.0] - 2027-01-01
+
+Names can be renamed across a project from the editor, servers answer several
+visitors at once, and the tutorial exists in English.
+
 The bytecode format is now version 20: `.bbc` files from 0.12.0 must be recompiled.
 
 ### Added

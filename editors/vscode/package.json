@@ -2,7 +2,7 @@
   "name": "brique",
   "displayName": "BRIQUE",
   "description": "Syntax highlighting and language server support for the BRIQUE programming language (.bq)",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "publisher": "brique",
   "license": "MIT",
   "icon": "icon.png",

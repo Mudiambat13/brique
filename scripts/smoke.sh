@@ -70,4 +70,12 @@ if [ -n "${EXAMPLES:-}" ]; then
     brique run --allow-fs -- vendre Savon 3
     brique run --allow-fs -- liste | grep "Savon : 7"
     echo "ok: the shop"
+
+    cp -r "$EXAMPLES/shop" "$dir/shop"
+    cd "$dir/shop"
+    brique test
+    brique build --release --allow-fs --allow-net
+    ./build/shop add Soap 10 500
+    ./build/shop list | grep "Soap: 10"
+    echo "ok: the English shop"
 fi
