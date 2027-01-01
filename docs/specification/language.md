@@ -123,6 +123,28 @@ A user function with one of these names (or `Ok`, `Err`) takes precedence;
 `Result::Ok` always constructs. `Result` cannot be used as the name of a struct
 or enum.
 
+#### `attempt`: going on after a run-time error
+
+A run-time error, such as an index out of range, stops the program. `attempt(f)` calls `f`,
+which takes nothing, and gives `Ok` of its value, or an `Err` that says what would have
+stopped the program, and where:
+
+```
+match attempt(|| prices[place]) {
+    Ok(price) => { print(price); }
+    Err(why) => { print("no price: {why}"); }
+}
+```
+
+* Its type is `Result<T, String>` for a function that gives a `T`. What `f` already did
+  stays done.
+* It suits a program that must go on whatever happens, such as a server that answers other
+  visitors. For a failure that is expected, prefer functions that give a `Result`.
+* `exit` still ends the program, and so does the instruction limit. An error in another
+  task stops the program as before: write `attempt` inside the task.
+* In an executable and with `--native`, the memory that `f` used when it failed is only
+  freed at the end of the program.
+
 ### Options
 
 `Option<T>` is a built-in type for a value that may be missing: it holds either
@@ -329,6 +351,7 @@ server can answer several clients at once: see [Waiting](#waiting-without-stoppi
 | `http_request(method, url, headers, body)` | String, String, Map<String, String>, String → Result<(Int, Map<String, String>, String), String> |
 | `http_read(c)` | Connection → Result<(String, String, String, Map<String, String>, String), String> |
 | `http_reply(c, status, headers, body)` | Connection, Int, Map<String, String>, String → Result<Unit, String> |
+| `http_send_file(c, status, headers, path)` | Connection, Int, Map<String, String>, String → Result<Unit, String> |
 
 `http_get` gives the status and the body, and follows up to 10 redirections.
 `http_request` gives the status, headers and body, and follows none. A status such
@@ -361,6 +384,10 @@ loop {
     }
 }
 ```
+
+`http_send_file` answers with a file as it is, such as an image, and needs `--allow-fs`
+too. Give its `Content-Type`. An `Err` because of the file leaves the connection open, to
+answer something else.
 
 `examples/server.bq` is a complete site.
 
@@ -412,6 +439,19 @@ keeps its last value. Lists and objects can be 200 deep: beyond, `json_parse` gi
 A program that declares its own type `Json` keeps it, and cannot use these functions.
 
 `examples/weather.bq` asks an online service for the weather.
+
+### Passwords and secrets
+
+| Function | Type | Notes |
+|---|---|---|
+| `password_hash(password)` | String → Result<String, String> | the text to keep instead of the password |
+| `password_check(password, kept)` | String, String → Result<Bool, String> | `Err` if `kept` does not come from `password_hash` |
+| `secret_token()` | → Result<String, String> | 64 letters and digits that nobody can guess, from the system |
+
+Never keep a password itself. `password_hash` uses PBKDF2-HMAC-SHA256 with 600,000 rounds
+and a random salt: two hashes of one password are different, and finding it again takes
+years. Both functions are slow on purpose, a fraction of a second: with `await`, the other
+tasks run meanwhile.
 
 ### Permissions
 
@@ -515,7 +555,8 @@ loop {
 
 * These functions are `sleep`, `read_line`, `run_command`, `tcp_connect`,
   `tcp_accept`, `tcp_read`, `tcp_read_line`, `tcp_write`, `udp_send`,
-  `udp_receive`, `http_get`, `http_request`, `http_read` and `http_reply`.
+  `udp_receive`, `http_get`, `http_request`, `http_read`, `http_reply`, `http_send_file`,
+  `password_hash` and `password_check`.
 * `await http_read(c)?` means `(await http_read(c))?`.
 * Your code is still run by one thread, and another task only takes over at an
   `await` or a `yield_now()`: between two of them, nobody changes your variables.

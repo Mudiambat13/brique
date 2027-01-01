@@ -7049,6 +7049,23 @@ impl Checker {
             "url_encode" => (F::UrlEncode, vec![Type::String], Type::String),
             "url_decode" => (F::UrlDecode, vec![Type::String], result(Type::String)),
             "url_query" => (F::UrlQuery, vec![Type::String], headers()),
+            "http_send_file" => (
+                F::HttpSendFile,
+                vec![
+                    Type::Socket(K::Connection),
+                    Type::Int,
+                    headers(),
+                    Type::String,
+                ],
+                result(Type::Unit),
+            ),
+            "password_hash" => (F::PasswordHash, vec![Type::String], result(Type::String)),
+            "password_check" => (
+                F::PasswordCheck,
+                vec![Type::String, Type::String],
+                result(Type::Bool),
+            ),
+            "secret_token" => (F::SecretToken, vec![], result(Type::String)),
             _ => return None,
         };
         let Some(args) = self.library_args(name, checked, &params, span) else {

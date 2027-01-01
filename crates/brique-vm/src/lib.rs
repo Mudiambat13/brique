@@ -106,6 +106,7 @@ pub fn run_watched<W: Write, D: Watch>(
         locals: vec![Value::Unit; entry.local_count as usize],
         pc: 0,
         seen: 0,
+        guarded: false,
     }];
     let defs = Defs {
         structs: m
@@ -158,6 +159,11 @@ pub fn run_watched<W: Write, D: Watch>(
         let exit = match exit {
             Ok(exit) => exit,
             Err(e) => {
+                let taken = frames.iter().rposition(|f| f.guarded);
+                if let Some(at) = taken.filter(|_| e.kind.can_be_taken()) {
+                    take_error(&mut frames, &mut globals, at, &e);
+                    continue;
+                }
                 if D::ON {
                     watch.failed(&e, &Paused::new(&frames, &globals, &defs, sched.current));
                 }
@@ -178,30 +184,32 @@ pub fn run_watched<W: Write, D: Watch>(
                 seen = true;
             }
             Exit::Halt => return Ok(()),
-            Exit::Call(index) => {
+            Exit::Call(index) | Exit::Attempt(index) => {
                 let at = top.pc - 1; // instruction index
-                if depth >= limits.max_call_depth {
-                    return Err(top.fail(
-                        at,
-                        RuntimeErrorKind::CallDepthExceeded,
-                        format!(
-                            "call stack too deep (limit is {} nested calls)",
-                            limits.max_call_depth
-                        ),
-                    ));
-                }
-                if depth + sched.parked_frames >= limits.max_total_frames {
-                    return Err(top.fail(
-                        at,
-                        RuntimeErrorKind::CallDepthExceeded,
-                        format!(
-                            "too many call frames across tasks (limit is {})",
-                            limits.max_total_frames
-                        ),
-                    ));
+                let problem = if depth >= limits.max_call_depth {
+                    Some(format!(
+                        "call stack too deep (limit is {} nested calls)",
+                        limits.max_call_depth
+                    ))
+                } else if depth + sched.parked_frames >= limits.max_total_frames {
+                    Some(format!(
+                        "too many call frames across tasks (limit is {})",
+                        limits.max_total_frames
+                    ))
+                } else {
+                    None
+                };
+                if let Some(why) = problem {
+                    let e = top.fail(at, RuntimeErrorKind::CallDepthExceeded, why);
+                    if let Some(taken) = frames.iter().rposition(|f| f.guarded) {
+                        take_error(&mut frames, &mut globals, taken, &e);
+                        continue;
+                    }
+                    return Err(e);
                 }
                 let i = index as usize; // verified in range
-                let callee = top.callee_frame(&m.functions[i], &decoded[i], &mut spare, at)?;
+                let mut callee = top.callee_frame(&m.functions[i], &decoded[i], &mut spare, at)?;
+                callee.guarded = matches!(exit, Exit::Attempt(_));
                 frames.push(callee);
             }
             Exit::Spawn(index) => {
@@ -220,7 +228,11 @@ pub fn run_watched<W: Write, D: Watch>(
                 top.stack.push(Value::Task(handle));
             }
             Exit::Return(value) => {
+                let mut value = value;
                 if let Some(mut done) = frames.pop() {
+                    if done.guarded {
+                        value = library::result(Ok(value));
+                    }
                     done.stack.clear();
                     done.locals.clear();
                     spare.push(done.stack);
@@ -283,6 +295,43 @@ pub fn run_watched<W: Write, D: Watch>(
                 }
             }
         }
+    }
+}
+
+/// The function at `taken` in `frames` was called by `attempt`: forget it and
+/// those it called, and give the error to its caller.
+fn take_error(
+    frames: &mut Vec<Frame<'_>>,
+    globals: &mut [Value],
+    taken: usize,
+    error: &RuntimeError,
+) {
+    if let Some(top) = frames.last_mut() {
+        // the instruction that failed had the value of a global in a local one
+        let before = top.pc.checked_sub(2).and_then(|i| top.dec.ops.get(i));
+        let failed = top.pc.checked_sub(1).and_then(|i| top.dec.ops.get(i));
+        if let (Some(Op::SwapGlobal(g, slot)), false) =
+            (before, matches!(failed, Some(Op::SwapGlobal(..))))
+        {
+            let changes = matches!(
+                failed,
+                Some(
+                    Op::ListPush(s)
+                        | Op::ListSet(s)
+                        | Op::MapSet(s)
+                        | Op::SetAdd(s)
+                        | Op::Remove(s)
+                        | Op::FieldSet(s, _)
+                ) if s == slot
+            );
+            if changes {
+                std::mem::swap(&mut globals[*g as usize], &mut top.locals[*slot as usize]);
+            }
+        }
+    }
+    frames.truncate(taken);
+    if let Some(caller) = frames.last_mut() {
+        caller.stack.push(library::result(Err(error.summary())));
     }
 }
 
@@ -448,6 +497,8 @@ enum Exit {
     Statement,
     Halt,
     Call(u32),
+    /// A call whose errors go to the caller.
+    Attempt(u32),
     Return(Value),
     Spawn(u32),
     Await(usize),
@@ -558,6 +609,7 @@ impl<'a> Frame<'a> {
             locals,
             pc: 0,
             seen: 0,
+            guarded: false,
         })
     }
 }
@@ -570,6 +622,8 @@ struct Frame<'a> {
     pc: usize,
     /// For [`Watch`]: the last statement, as an instruction index, plus one.
     seen: u32,
+    /// Called by `attempt`, which takes its errors.
+    guarded: bool,
 }
 
 impl Frame<'_> {
@@ -868,6 +922,16 @@ impl Frame<'_> {
                         return Err(self.mismatch(at, "wrong number of arguments"));
                     }
                     return Ok(Exit::Call(func));
+                }
+                Op::Attempt => {
+                    let Some(Value::Closure(c)) = self.stack.last() else {
+                        return Err(self.mismatch(at, "expected a function"));
+                    };
+                    let func = c.func;
+                    if module.functions[func as usize].arity != 1 {
+                        return Err(self.mismatch(at, "wrong number of arguments"));
+                    }
+                    return Ok(Exit::Attempt(func));
                 }
                 Op::Spawn(i) => return Ok(Exit::Spawn(i)),
                 Op::Await => match self.pop(at)? {

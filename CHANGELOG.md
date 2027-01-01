@@ -6,6 +6,15 @@ release may change the language.
 
 ## [Unreleased]
 
+The bytecode format is now version 22: `.bbc` files from 0.16.0 must be recompiled.
+
+### Added
+- `attempt(|| ..)` gives a run-time error as an `Err`, and the program goes on: a server
+  can answer "error 500" and serve the others.
+- `password_hash` and `password_check` to keep passwords safely, and `secret_token` for
+  sessions and keys.
+- `http_send_file` answers with a file of any kind, such as an image.
+
 ## [0.16.0] - 2027-01-01
 
 Packages have a name that everybody can use: `stone add couleurs`.

@@ -815,6 +815,11 @@ impl Emitter<'_> {
                 let n = u8::try_from(captures.len()).unwrap_or(u8::MAX);
                 self.op(Op::MakeClosure(*func, n));
             }
+            ExprKind::Attempt(f) => {
+                self.expr(f);
+                self.mark(e.span);
+                self.op(Op::Attempt);
+            }
             ExprKind::CallValue { callee, args } => {
                 self.expr(callee);
                 for a in args {

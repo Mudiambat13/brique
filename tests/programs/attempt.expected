@@ -1,0 +1,18 @@
+Ok(2)
+Err("index 5 is out of range for a list of length 2 (in `at`, line 3)")
+Err("division by zero (in `closure`, line 8)")
+Err("called `unwrap` on an `Err`: cannot parse \"x\" as Int (in `closure`, line 9)")
+Ok()
+Err("index 9 is out of range for a list of length 3 (in `change`, line 14)")
+[10, 2, 3]
+Err("key \"b\" is not in the map (in `closure`, line 20)")
+{"a": 1, "b": 2}
+Ok("went on")
+Ok(Err("index 0 is out of range for a list of length 0 (in `at`, line 3)"))
+Ok(Point { x: 1, y: "a" })
+Ok(1.5)
+Ok(10)
+Err("index 7 is out of range for a list of length 2 (in `at`, line 3)")
+Ok(20)
+10000
+Ok([])

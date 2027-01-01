@@ -485,6 +485,24 @@ pub unsafe extern "C" fn rt_unwrap(
     give(ctx.check(r, Value::Unit, line, func))
 }
 
+/// The end of `attempt(f)`: the value that `f` gave in an `Ok`, or its error in an
+/// `Err`. What `f` used when it failed is not freed: see the crate's documentation.
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_attempt(ctx: *mut Ctx<'static>, bits: u64, value_kind: i64) -> u64 {
+    let ctx = unsafe { &mut *ctx };
+    let result = match &ctx.failure {
+        None => Ok(unsafe { take(bits, value_kind) }),
+        // it goes on to the end of the program
+        Some(e) if !e.kind.can_be_taken() => return 0,
+        Some(e) => Err(e.summary()),
+    };
+    ctx.failure = None;
+    ctx.error = 0;
+    give(library::result(result))
+}
+
 /// `s.k = value`
 /// # Safety
 /// See the crate documentation.

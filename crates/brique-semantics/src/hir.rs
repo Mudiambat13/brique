@@ -290,6 +290,9 @@ pub enum ExprKind {
         captures: Vec<Expr>,
     },
     /// Call of a closure; `callee` is evaluated first.
+    /// `attempt(f)`: call `f`, which takes nothing; its value in an `Ok`, or what
+    /// stopped it in an `Err`.
+    Attempt(Box<Expr>),
     CallValue {
         callee: Box<Expr>,
         args: Vec<Expr>,

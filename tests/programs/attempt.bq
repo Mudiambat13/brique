@@ -1,0 +1,68 @@
+// an error at run time becomes a value
+fn at(xs: List<Int>, i: Int) -> Int {
+    return xs[i];
+}
+
+print(attempt(|| at([1, 2], 1)));
+print(attempt(|| at([1, 2], 5)));
+print(attempt(|| 1 / to_int(0.0)));
+print(attempt(|| unwrap(parse_int("x"))));
+
+// everything that the program had is still there
+var kept = [1, 2, 3];
+fn change(i: Int) {
+    kept[i] = 10;
+}
+print(attempt(|| change(0)));
+print(attempt(|| change(9)));
+print(kept);
+var names = {"a": 1};
+print(attempt(|| names["b"] + 1));
+names["b"] = 2;
+print(names);
+
+// one in another: the nearest takes it
+fn deep(n: Int) -> Int {
+    return deep(n + 1) + 1;
+}
+let inside = || -> String {
+    let r = attempt(|| deep(0));
+    assert(is_err(r));
+    return "went on";
+};
+print(attempt(inside));
+print(attempt(|| attempt(|| at([], 0))));
+
+// the value has any type, and the function can wait
+struct Point {
+    x: Int,
+    y: String,
+}
+print(attempt(|| Point { x: 1, y: "a" }));
+let waits = || -> Float {
+    await sleep(1);
+    yield_now();
+    return 1.5;
+};
+print(attempt(waits));
+async fn work(i: Int) -> Result<Int, String> {
+    yield_now();
+    let r = attempt(|| at([10, 20], i));
+    yield_now();
+    return r;
+}
+let tasks = [work(0), work(7), work(1)];
+for t in tasks {
+    print(await t);
+}
+
+var failures = 0;
+for i in 0..20000 {
+    match attempt(|| at([0], i % 2)) {
+        Ok(_) => {}
+        Err(_) => { failures += 1; }
+    }
+}
+print(failures);
+let typed: Result<List<Int>, String> = attempt(|| []);
+print(typed);

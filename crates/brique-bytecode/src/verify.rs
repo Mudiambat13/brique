@@ -209,7 +209,9 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                 return Err((Some(pc), format!("enum {def} is not `Json`")));
             }
             // These push values of enum 0, which must be shaped like `Result`.
-            Op::Io(..) | Op::IoStart(..) | Op::Str(..) | Op::Json(..) if pushes_result(op) => {
+            Op::Io(..) | Op::IoStart(..) | Op::Str(..) | Op::Json(..) | Op::Attempt
+                if pushes_result(op) =>
+            {
                 let ok = module.enums.first().is_some_and(|d| {
                     d.variants.len() == 2 && d.variants.iter().all(|v| v.arity == 1)
                 });
@@ -349,6 +351,7 @@ fn pushes_result(op: Op) -> bool {
         Op::Io(f) | Op::IoStart(f) => f.returns_result(),
         Op::Str(f) => f.returns_result(),
         Op::Json(f, _) => f.returns_result(),
+        Op::Attempt => true,
         _ => false,
     }
 }

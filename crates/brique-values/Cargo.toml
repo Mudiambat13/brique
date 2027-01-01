@@ -12,3 +12,6 @@ workspace = true
 # All of this also goes into each executable that `brique build` makes.
 [dependencies]
 brique-types.workspace = true
+getrandom = { version = "0.2", default-features = false }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = { version = "0.10", default-features = false }

@@ -6,6 +6,7 @@
 pub mod json;
 pub mod library;
 mod net;
+mod secret;
 mod system;
 mod wait;
 
@@ -73,6 +74,26 @@ impl fmt::Display for RuntimeError {
 }
 
 impl std::error::Error for RuntimeError {}
+
+impl RuntimeErrorKind {
+    /// Can `attempt` continue after it? Not after `exit`, nor after the limit that
+    /// stops a program without an end.
+    pub fn can_be_taken(&self) -> bool {
+        !matches!(
+            self,
+            RuntimeErrorKind::Exit(_) | RuntimeErrorKind::StepLimitExceeded
+        )
+    }
+}
+
+impl RuntimeError {
+    /// What `attempt` gives: why, and where.
+    pub fn summary(&self) -> String {
+        let text = self.to_string();
+        let text = text.strip_prefix("runtime error: ").unwrap_or(&text);
+        text.to_string()
+    }
+}
 
 /// Not `Eq`: `Float` follows IEEE 754 (`NaN != NaN`).
 #[derive(Debug, Clone)]

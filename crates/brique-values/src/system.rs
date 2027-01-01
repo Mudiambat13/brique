@@ -41,7 +41,14 @@ pub fn with_journal<T>(journal: &mut Journal, f: impl FnOnce() -> T) -> T {
 pub(crate) fn journaled(f: IoFn) -> bool {
     matches!(
         f,
-        IoFn::ReadLine | IoFn::Now | IoFn::Clock | IoFn::Sleep | IoFn::Random | IoFn::RandomInt
+        IoFn::ReadLine
+            | IoFn::Now
+            | IoFn::Clock
+            | IoFn::Sleep
+            | IoFn::Random
+            | IoFn::RandomInt
+            | IoFn::PasswordHash
+            | IoFn::SecretToken
     )
 }
 
@@ -277,6 +284,15 @@ impl Stack<'_> {
                     ]))
                 })
             }
+            IoFn::PasswordHash => {
+                let password = self.pop_str()?.to_string();
+                Box::new(move || crate::secret::hash(&password).map(Answer::Text))
+            }
+            IoFn::PasswordCheck => {
+                let kept = self.pop_str()?.to_string();
+                let password = self.pop_str()?.to_string();
+                Box::new(move || crate::secret::check(&password, &kept).map(Answer::Bool))
+            }
             _ => self.job(f)?,
         })
     }
@@ -373,7 +389,11 @@ impl Stack<'_> {
                     fields: value.into_iter().collect(),
                 }))
             }
-            IoFn::ReadLine | IoFn::RunCommand => {
+            IoFn::SecretToken => {
+                self.push_result(crate::secret::token().map(|t| Value::Str(Rc::from(t))));
+                return Ok(());
+            }
+            IoFn::ReadLine | IoFn::RunCommand | IoFn::PasswordHash | IoFn::PasswordCheck => {
                 let job = self.system_job(f)?;
                 // what was printed must be visible before a wait
                 flush(out)?;

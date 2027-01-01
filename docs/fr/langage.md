@@ -136,6 +136,29 @@ Une fonction à vous qui porte un de ces noms (ou `Ok`, `Err`) passe avant ;
 `Result::Ok` construit toujours. Ni une structure ni une énumération ne peut
 s'appeler `Result`.
 
+#### `attempt` : continuer après une erreur d'exécution
+
+Une erreur à l'exécution, comme un index hors limites, arrête le programme. `attempt(f)`
+appelle `f`, qui ne prend rien, et donne `Ok` de sa valeur, ou un `Err` qui dit ce qui
+aurait arrêté le programme, et où :
+
+```
+match attempt(|| prix[place]) {
+    Ok(p) => { print(p); }
+    Err(raison) => { print("pas de prix : {raison}"); }
+}
+```
+
+* Son type est `Result<T, String>` pour une fonction qui donne un `T`. Ce que `f` a déjà
+  fait reste fait.
+* C'est utile à un programme qui doit continuer quoi qu'il arrive, comme un serveur qui
+  répond à d'autres visiteurs. Pour un échec prévisible, préférez une fonction qui donne
+  un `Result`.
+* `exit` termine toujours le programme, et la limite d'instructions aussi. Une erreur dans
+  une autre tâche arrête le programme comme avant : écrivez `attempt` dans la tâche.
+* Dans un exécutable et avec `--native`, la mémoire que `f` utilisait au moment de
+  l'erreur n'est libérée qu'à la fin du programme.
+
 ### `Option`
 
 `Option<T>` est un type intégré pour une valeur qui peut manquer : `Some(valeur)`
@@ -349,6 +372,7 @@ tâches : un serveur peut répondre à plusieurs clients à la fois. Voir
 | `http_request(méthode, url, en_têtes, corps)` | String, String, Map<String, String>, String → Result<(Int, Map<String, String>, String), String> |
 | `http_read(c)` | Connection → Result<(String, String, String, Map<String, String>, String), String> |
 | `http_reply(c, statut, en_têtes, corps)` | Connection, Int, Map<String, String>, String → Result<Unit, String> |
+| `http_send_file(c, statut, en_têtes, chemin)` | Connection, Int, Map<String, String>, String → Result<Unit, String> |
 
 `http_get` donne le statut et le corps, et suit jusqu'à 10 redirections.
 `http_request` donne le statut, les en-têtes et le corps, et n'en suit aucune. Un
@@ -439,6 +463,23 @@ Un programme qui déclare son propre type `Json` le garde, et ne peut pas utilis
 fonctions.
 
 `examples/weather.bq` demande la météo à un service en ligne.
+
+### Mots de passe et secrets
+
+| Fonction | Type | Remarque |
+|---|---|---|
+| `password_hash(mot_de_passe)` | String → Result<String, String> | le texte à garder à la place du mot de passe |
+| `password_check(mot_de_passe, gardé)` | String, String → Result<Bool, String> | `Err` si `gardé` ne vient pas de `password_hash` |
+| `secret_token()` | → Result<String, String> | 64 lettres et chiffres impossibles à deviner, venus du système |
+
+Ne gardez jamais un mot de passe lui-même. `password_hash` utilise PBKDF2-HMAC-SHA256,
+avec 600 000 tours et un sel au hasard : deux résultats pour le même mot de passe sont
+différents, et le retrouver prendrait des années. Ces deux fonctions sont lentes exprès,
+une fraction de seconde : avec `await`, les autres tâches travaillent pendant ce temps.
+
+`http_send_file` répond avec un fichier tel quel, comme une image. Il demande aussi
+`--allow-fs`. Donnez son `Content-Type`. Un `Err` à cause du fichier laisse la connexion
+ouverte, pour répondre autre chose.
 
 ### Permissions
 

@@ -600,6 +600,15 @@ pub enum IoFn {
     UrlDecode = 48,
     /// `url_query(query: String) -> Map<String, String>`
     UrlQuery = 49,
+    /// `password_hash(String) -> Result<String, String>`: what to keep of it
+    PasswordHash = 50,
+    /// `password_check(String, String) -> Result<Bool, String>`
+    PasswordCheck = 51,
+    /// `secret_token() -> Result<String, String>`: what nobody can guess
+    SecretToken = 52,
+    /// `http_send_file(Connection, Int, Map<String, String>, String) ->
+    /// Result<Unit, String>`
+    HttpSendFile = 53,
 }
 
 /// What a program may do only if the person who runs it agrees.
@@ -616,7 +625,7 @@ pub enum Permission {
 }
 
 impl IoFn {
-    pub const ALL: [IoFn; 50] = [
+    pub const ALL: [IoFn; 54] = [
         IoFn::ReadLine,
         IoFn::ReadFile,
         IoFn::WriteFile,
@@ -667,6 +676,10 @@ impl IoFn {
         IoFn::UrlEncode,
         IoFn::UrlDecode,
         IoFn::UrlQuery,
+        IoFn::PasswordHash,
+        IoFn::PasswordCheck,
+        IoFn::SecretToken,
+        IoFn::HttpSendFile,
     ];
 
     pub fn code(self) -> u8 {
@@ -708,6 +721,10 @@ impl IoFn {
                 | IoFn::HttpReply
                 | IoFn::UrlParse
                 | IoFn::UrlDecode
+                | IoFn::PasswordHash
+                | IoFn::PasswordCheck
+                | IoFn::SecretToken
+                | IoFn::HttpSendFile
                 | IoFn::ParseDate
         )
     }
@@ -719,9 +736,13 @@ impl IoFn {
 
     pub fn arity(self) -> u32 {
         match self {
-            IoFn::ReadLine | IoFn::Args | IoFn::OsName | IoFn::Now | IoFn::Clock | IoFn::Random => {
-                0
-            }
+            IoFn::ReadLine
+            | IoFn::Args
+            | IoFn::OsName
+            | IoFn::Now
+            | IoFn::Clock
+            | IoFn::Random
+            | IoFn::SecretToken => 0,
             IoFn::WriteFile
             | IoFn::AppendFile
             | IoFn::Rename
@@ -733,8 +754,9 @@ impl IoFn {
             | IoFn::TcpListen
             | IoFn::TcpWrite
             | IoFn::UdpOpen
-            | IoFn::SetTimeout => 2,
-            IoFn::UdpSend | IoFn::HttpRequest | IoFn::HttpReply => 4,
+            | IoFn::SetTimeout
+            | IoFn::PasswordCheck => 2,
+            IoFn::UdpSend | IoFn::HttpRequest | IoFn::HttpReply | IoFn::HttpSendFile => 4,
             _ => 1,
         }
     }
@@ -757,6 +779,9 @@ impl IoFn {
                 | IoFn::HttpRequest
                 | IoFn::HttpRead
                 | IoFn::HttpReply
+                | IoFn::HttpSendFile
+                | IoFn::PasswordHash
+                | IoFn::PasswordCheck
         )
     }
 
@@ -813,6 +838,10 @@ impl IoFn {
             IoFn::UrlEncode => "url_encode",
             IoFn::UrlDecode => "url_decode",
             IoFn::UrlQuery => "url_query",
+            IoFn::PasswordHash => "password_hash",
+            IoFn::PasswordCheck => "password_check",
+            IoFn::SecretToken => "secret_token",
+            IoFn::HttpSendFile => "http_send_file",
         }
     }
 
@@ -829,7 +858,9 @@ impl IoFn {
             | IoFn::Rename
             | IoFn::CopyFile
             | IoFn::IsDir
-            | IoFn::FileSize => Some(Permission::Files),
+            | IoFn::FileSize
+            // its connection is already a permission for the network
+            | IoFn::HttpSendFile => Some(Permission::Files),
             IoFn::EnvVar => Some(Permission::Env),
             IoFn::RunCommand => Some(Permission::Run),
             // the others need a socket, which only these give
@@ -975,7 +1006,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(IoFn::from_code(50), None);
+        assert_eq!(IoFn::from_code(54), None);
     }
 
     #[test]

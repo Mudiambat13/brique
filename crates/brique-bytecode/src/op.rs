@@ -101,6 +101,7 @@ pub mod opcode {
     pub const CALL_VALUE: u8 = 0xB6;
     pub const IO_START: u8 = 0xB7;
     pub const JSON: u8 = 0xB8;
+    pub const ATTEMPT: u8 = 0xB9;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -291,6 +292,9 @@ pub enum Op {
     Spawn(u32),
     /// Pop a task handle; suspend until it finishes; push its result.
     Await,
+    /// Pop a closure that takes nothing and call it; push its value in an `Ok`, or
+    /// the message of the run-time error that stopped it in an `Err`.
+    Attempt,
     /// Let other tasks run, then push `Unit`.
     Yield,
     Halt,
@@ -443,6 +447,7 @@ impl Op {
             Op::Spawn(i) => with_u32(out, SPAWN, i),
             Op::Await => out.push(AWAIT),
             Op::Yield => out.push(YIELD),
+            Op::Attempt => out.push(ATTEMPT),
             Op::ListPush(i) => with_u32(out, LIST_PUSH, i),
             Op::ListSet(i) => with_u32(out, LIST_SET, i),
             Op::MakeTuple(n) => {
@@ -611,6 +616,7 @@ impl Op {
             SPAWN => Op::Spawn(u32_at(code, pc + 1)?),
             AWAIT => Op::Await,
             YIELD => Op::Yield,
+            ATTEMPT => Op::Attempt,
             LIST_PUSH => Op::ListPush(u32_at(code, pc + 1)?),
             LIST_SET => Op::ListSet(u32_at(code, pc + 1)?),
             MAKE_TUPLE => Op::MakeTuple(*code.get(pc + 1).ok_or(DecodeOpError::Truncated)?),
@@ -754,6 +760,7 @@ impl Op {
             | Op::CallExtern(_)
             | Op::Spawn(_)
             | Op::Yield => (0, 1),
+            Op::Attempt => (1, 1),
             Op::Await => (1, 1),
             Op::StoreLocal(_)
             | Op::StoreGlobal(_)
@@ -893,6 +900,7 @@ mod tests {
             Op::Spawn(3),
             Op::Await,
             Op::Yield,
+            Op::Attempt,
             Op::Return,
             Op::Trap,
             Op::NewList,

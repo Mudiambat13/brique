@@ -42,7 +42,7 @@ pub(crate) struct Enclosing {
 }
 
 /// Names of the functions below; a function of the program wins over them.
-pub(crate) const HIGHER_ORDER: &[&str] = &["map", "filter", "fold", "any", "all"];
+pub(crate) const HIGHER_ORDER: &[&str] = &["map", "filter", "fold", "any", "all", "attempt"];
 
 /// The other built-in functions, to explain why they are not values.
 pub(crate) const LIBRARY: &[&str] = &[
@@ -72,6 +72,7 @@ pub(crate) const LIBRARY: &[&str] = &[
     "http_read",
     "http_reply",
     "http_request",
+    "http_send_file",
     "is_dir",
     "is_err",
     "is_int",
@@ -97,6 +98,8 @@ pub(crate) const LIBRARY: &[&str] = &[
     "os_name",
     "parse_date",
     "parse_int",
+    "password_check",
+    "password_hash",
     "path_extension",
     "path_join",
     "path_name",
@@ -114,6 +117,7 @@ pub(crate) const LIBRARY: &[&str] = &[
     "reverse",
     "round",
     "run_command",
+    "secret_token",
     "set_timeout",
     "sin",
     "sleep",
@@ -690,6 +694,45 @@ impl Checker {
         None
     }
 
+    /// `attempt(|| ..)`
+    fn attempt(
+        &mut self,
+        args: &[ast::Expr],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let [f] = args else {
+            self.error(
+                Diagnostic::error(
+                    format!(
+                        "`attempt` takes 1 argument, but {} were supplied",
+                        args.len()
+                    ),
+                    span,
+                )
+                .with_note("write a function that takes nothing: `attempt(|| ..)`"),
+            );
+            return None;
+        };
+        let ret = match expected {
+            Some(Type::Result(t, _)) => Some((**t).clone()),
+            _ => None,
+        };
+        let (f, ret) = self.function_arg(f, Vec::new(), ret.as_ref(), "attempt")?;
+        if self.holds_task(&ret, &mut HashSet::new()) {
+            self.error(Diagnostic::error(
+                "`attempt` cannot give a task handle",
+                f.span,
+            ));
+            return None;
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::Attempt(Box::new(f)),
+            ty: Type::Result(Box::new(ret), Box::new(Type::String)),
+            span,
+        })
+    }
+
     /// `map`, `filter`, `fold`, `any` and `all`, written out as a loop.
     pub(crate) fn higher_order(
         &mut self,
@@ -698,6 +741,9 @@ impl Checker {
         expected: Option<&Type>,
         span: Span,
     ) -> Option<hir::Expr> {
+        if name == "attempt" {
+            return self.attempt(args, expected, span);
+        }
         let wanted = if name == "fold" { 3 } else { 2 };
         if args.len() != wanted {
             for a in args {

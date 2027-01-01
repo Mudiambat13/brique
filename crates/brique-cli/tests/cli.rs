@@ -1619,6 +1619,106 @@ fn http_client() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn attempt_does_not_hide_the_end() {
+    let dir = new_dir("attempt");
+    let src = "print(1);\nlet _ = attempt(|| exit(4));\nprint(2);\n";
+    assert_eq!(
+        three_ways(&dir, src, &[], &[]),
+        ("1\n".into(), String::new(), 4)
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn passwords_and_secrets() {
+    let dir = new_dir("passwords");
+    let src = "let kept = unwrap(password_hash(\"été\"));
+print(len(split(kept, \"$\")));
+print(password_check(\"été\", kept));
+print(password_check(\"ete\", kept));
+print(password_check(\"a\", \"a\"));
+print(password_hash(\"\"));
+print(unwrap(secret_token()) == unwrap(secret_token()));
+print(len(unwrap(secret_token())));
+// the others work meanwhile
+async fn slow() -> Bool {
+    return unwrap(await password_check(\"été\", unwrap(await password_hash(\"été\"))));
+}
+let task = slow();
+yield_now();
+print(\"not yet\");
+print(await task);
+";
+    let (out, err, code) = three_ways(&dir, src, &[], &[]);
+    let want = "4\nOk(true)\nOk(false)\nErr(\"this is not what `password_hash` gives\")\n\
+        Err(\"a password has from 1 to 4096 bytes\")\nfalse\n64\nnot yet\ntrue\n";
+    assert_eq!((out.as_str(), err.as_str(), code), (want, "", 0));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn files_of_any_kind_are_sent() {
+    let dir = new_dir("send-file");
+    let bytes: Vec<u8> = (0..200_000u32).map(|i| (i * 7 % 256) as u8).collect();
+    fs::write(dir.join("image.png"), &bytes).unwrap();
+    let src = "let listener = unwrap(tcp_listen(\"127.0.0.1\", to_int(to_float(0))));
+print(local_port(listener));
+for _ in 0..3 {
+    let c = unwrap(tcp_accept(listener));
+    let (method, path, query, headers, body) = unwrap(http_read(c));
+    match await http_send_file(c, 200, {\"Content-Type\": \"image/png\"}, substr(path, 1, len(path) - 1)) {
+        Ok(_) => { print(\"sent\"); }
+        Err(_) => { print(http_reply(c, 404, {}, \"none\")); }
+    }
+}
+";
+    fs::write(dir.join("a.bq"), src).unwrap();
+    for native in [false, true] {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let mut c = brique();
+        c.args(["run", "--allow-fs", "--allow-net"]);
+        if native {
+            c.arg("--native");
+        }
+        let mut child = c
+            .arg("a.bq")
+            .current_dir(&dir)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut log = BufReader::new(child.stdout.take().unwrap());
+        let mut port = String::new();
+        log.read_line(&mut port).unwrap();
+        let ask = |request: &str| {
+            let mut s = std::net::TcpStream::connect(format!("127.0.0.1:{}", port.trim())).unwrap();
+            s.write_all(request.as_bytes()).unwrap();
+            let mut all = Vec::new();
+            s.read_to_end(&mut all).unwrap();
+            let end = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            (
+                String::from_utf8(all[..end].to_vec()).unwrap(),
+                all[end..].to_vec(),
+            )
+        };
+        let (head, body) = ask("GET /image.png HTTP/1.1\r\n\r\n");
+        assert!(head.contains("Content-Length: 200000\r\n") && head.contains("image/png"));
+        assert!(body == bytes);
+        let (head, body) = ask("HEAD /image.png HTTP/1.1\r\n\r\n");
+        assert!(head.contains("Content-Length: 200000\r\n") && body.is_empty());
+        let (head, body) = ask("GET /nothing HTTP/1.1\r\n\r\n");
+        assert!(
+            head.starts_with("HTTP/1.1 404") && body == b"none",
+            "{head}"
+        );
+        let mut rest = String::new();
+        log.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "sent\nsent\nOk()\n");
+        assert!(child.wait().unwrap().success());
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// With answers written like those of the service, from this machine.
 #[test]
 fn the_weather_example() {

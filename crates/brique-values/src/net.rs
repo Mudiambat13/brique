@@ -97,6 +97,7 @@ pub(crate) type Job = Box<dyn FnOnce() -> Result<Answer, String> + Send>;
 pub(crate) enum Answer {
     Unit,
     Int(i64),
+    Bool(bool),
     Text(String),
     Map(Headers),
     Tuple(Vec<Answer>),
@@ -108,6 +109,7 @@ impl Answer {
         match self {
             Answer::Unit => Value::Unit,
             Answer::Int(n) => Value::Int(n),
+            Answer::Bool(b) => Value::Bool(b),
             Answer::Text(t) => string(t),
             Answer::Map(m) => map(m),
             Answer::Tuple(parts) => tuple(parts.into_iter().map(Answer::into_value).collect()),
@@ -783,6 +785,20 @@ fn read_request(connection: &Connection, limit: usize) -> Result<Request, String
 
 /// The bytes of an answer, or what is wrong with it.
 fn answer(c: &Connection, status: i64, headers: &Headers, body: &str) -> Result<String, String> {
+    let (mut message, with_body) = answer_start(c, status, headers, body.len() as u64)?;
+    if with_body {
+        message.push_str(body);
+    }
+    Ok(message)
+}
+
+/// What comes before the body, and whether it can have one.
+fn answer_start(
+    c: &Connection,
+    status: i64,
+    headers: &Headers,
+    length: u64,
+) -> Result<(String, bool), String> {
     if !(200..=599).contains(&status) {
         return Err(format!(
             "an HTTP status is between 200 and 599, not {status}"
@@ -795,13 +811,10 @@ fn answer(c: &Connection, status: i64, headers: &Headers, body: &str) -> Result<
         if !has(headers, "content-type") {
             message.push_str("Content-Type: text/plain; charset=utf-8\r\n");
         }
-        message.push_str(&format!("Content-Length: {}\r\n", body.len()));
+        message.push_str(&format!("Content-Length: {length}\r\n"));
     }
     message.push_str("Connection: close\r\n\r\n");
-    if !no_body && !c.head.load(Ordering::SeqCst) {
-        message.push_str(body);
-    }
-    Ok(message)
+    Ok((message, !no_body && !c.head.load(Ordering::SeqCst)))
 }
 
 fn string(s: String) -> Value {
@@ -1020,6 +1033,50 @@ impl Stack<'_> {
                     let (message, c) = message?;
                     c.send(message.as_bytes())?;
                     // lets the other side read everything before the end
+                    let _ = c.stream.shutdown(Shutdown::Write);
+                    Ok(Answer::Unit)
+                })
+            }
+            IoFn::HttpSendFile => {
+                let path = self.pop_str()?.to_string();
+                let headers = self.pop_headers()?;
+                let status = self.pop_int()?;
+                let s = self.pop_socket()?;
+                let c = match &*s.open.borrow() {
+                    Some(Open::Connection(c)) => Ok(c.clone()),
+                    _ => Err("the connection is closed".to_string()),
+                };
+                // as above: a file that is not there can still be a 404
+                let message = c.and_then(|c| {
+                    let wrong = |e: std::io::Error| format!("cannot read `{path}`: {e}");
+                    let file = std::fs::File::open(&path).map_err(wrong)?;
+                    let about = file.metadata().map_err(wrong)?;
+                    if !about.is_file() {
+                        return Err(format!("cannot read `{path}`: it is not a file"));
+                    }
+                    let start = answer_start(&c, status, &headers, about.len())?;
+                    Ok((start, file, about.len(), c))
+                });
+                if message.is_ok() {
+                    s.open.borrow_mut().take();
+                }
+                Box::new(move || {
+                    let ((start, with_body), file, length, c) = message?;
+                    c.send(start.as_bytes())?;
+                    if with_body {
+                        // no more than was announced, if the file grows meanwhile
+                        let mut file = file.take(length);
+                        let mut chunk = vec![0; 64 * 1024];
+                        loop {
+                            let n = file
+                                .read(&mut chunk)
+                                .map_err(|e| format!("cannot read `{path}`: {e}"))?;
+                            if n == 0 {
+                                break;
+                            }
+                            c.send(&chunk[..n])?;
+                        }
+                    }
                     let _ = c.stream.shutdown(Shutdown::Write);
                     Ok(Answer::Unit)
                 })

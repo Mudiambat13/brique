@@ -54,5 +54,17 @@ brique-doc = { path = "crates/brique-doc" }
 brique-debug = { path = "crates/brique-debug" }
 brique-lsp = { path = "crates/brique-lsp" }
 
+# passwords are slow on purpose, and much more without this
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.digest]
+opt-level = 3
+[profile.dev.package.block-buffer]
+opt-level = 3
+
 [profile.release]
 lto = "thin"

@@ -1,0 +1,2 @@
+// error: 0 parameters are expected
+print(attempt(|x: Int| x));

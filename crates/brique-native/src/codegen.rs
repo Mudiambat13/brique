@@ -136,6 +136,7 @@ struct Helpers {
     push: FuncRef,
     map_set: FuncRef,
     set_add: FuncRef,
+    attempt: FuncRef,
     remove: FuncRef,
     op: FuncRef,
     fail: FuncRef,
@@ -594,6 +595,7 @@ fn declare_helpers(
         push: import("rt_push", &[p, p, i, i, i, i], None)?,
         map_set: import("rt_map_set", &[p, p, i, i, i, i, i, i], None)?,
         set_add: import("rt_set_add", &[p, p, i, i, i, i], None)?,
+        attempt: import("rt_attempt", &[p, i, i], Some(i))?,
         remove: import("rt_remove", &[p, p, i, i, i, i], None)?,
         op: import("rt_op", &[p, i, p, i, i, i], Some(i))?,
         fail: import("rt_fail", &[p, i, i, i], None)?,
@@ -1246,6 +1248,7 @@ impl Gen<'_, '_> {
             }
             ExprKind::Call { func, args } => return self.call(*func, args, k, line),
             ExprKind::CallValue { callee, args } => return self.call_value(callee, args, k, line),
+            ExprKind::Attempt(f) => return self.attempt(f, line),
             ExprKind::Closure { func, captures } => {
                 let function = self.function(*func);
                 let code = self.b.ins().func_addr(types::I64, function);
@@ -1655,6 +1658,27 @@ impl Gen<'_, '_> {
     }
 
     /// Call the closure that `callee` gives.
+    /// `attempt(f)`: call it, and give its error away instead of leaving.
+    fn attempt(&mut self, f: &Expr, line: usize) -> Res<Operand> {
+        let Type::Fn(_, ret) = &f.ty else {
+            return unsupported("this call", line);
+        };
+        let ret = kind_of(ret);
+        let (inst, depth) = self.start_call(f, &[], ret, line)?;
+        let result = self.b.inst_results(inst).first().copied();
+        self.b.ins().store(self.mf, depth, self.ctx, offset::DEPTH);
+        let given = match (result, ret) {
+            (Some(v), Some(Kind::Boxed)) => Operand::Owned(v),
+            (Some(v), Some(k)) => Operand::Number(v, k),
+            _ => Operand::Unit,
+        };
+        let [bits, code] = self.pair(given);
+        let call = self.b.ins().call(self.h.attempt, &[self.ctx, bits, code]);
+        let result = self.b.inst_results(call)[0];
+        self.propagate_error();
+        Ok(Operand::Owned(result))
+    }
+
     fn call_value(
         &mut self,
         callee: &Expr,
@@ -1662,6 +1686,19 @@ impl Gen<'_, '_> {
         ret: Option<Kind>,
         line: usize,
     ) -> Res<Operand> {
+        let (inst, depth) = self.start_call(callee, args, ret, line)?;
+        Ok(self.after_call(inst, depth, ret))
+    }
+
+    /// Call the function that `callee` gives. What must follow the call is left
+    /// to do; also gives the number of calls in progress before.
+    fn start_call(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+        ret: Option<Kind>,
+        line: usize,
+    ) -> Res<(cranelift_codegen::ir::Inst, Value)> {
         let closure = self.expr(callee)?;
         let (Operand::Owned(closure) | Operand::Place(closure)) = self.own(closure) else {
             return unsupported("this call", line);
@@ -1684,7 +1721,7 @@ impl Gen<'_, '_> {
         let call = self.b.ins().call(self.h.code, &[closure]);
         let code = self.b.inst_results(call)[0];
         let inst = self.b.ins().call_indirect(sig, code, &vals);
-        Ok(self.after_call(inst, depth, ret))
+        Ok((inst, depth))
     }
 
     /// The body of an `extern fn`: its parameters are the arguments.

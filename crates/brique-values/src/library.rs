@@ -59,7 +59,7 @@ pub(crate) fn fault(kind: RuntimeErrorKind, message: impl Into<String>) -> Fault
 }
 
 /// `Ok(value)` or `Err(message)`; enum 0 is `Result`.
-pub(crate) fn result(r: Result<Value, String>) -> Value {
+pub fn result(r: Result<Value, String>) -> Value {
     let (variant, value) = match r {
         Ok(v) => (0, v),
         Err(message) => (1, Value::Str(Rc::from(message))),

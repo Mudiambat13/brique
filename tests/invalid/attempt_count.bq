@@ -1,0 +1,2 @@
+// error: `attempt` takes 1 argument
+print(attempt());
