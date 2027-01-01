@@ -99,6 +99,8 @@ pub mod op {
     /// The first arguments are the address of the code and the kind of what it
     /// returns.
     pub const SPAWN: i64 = 19;
+    /// A function for which `await` waits; gives its task.
+    pub const IO_START: i64 = 20;
 
     pub const MEMBER_SHIFT: u32 = 8;
     pub const VARIANT_SHIFT: u32 = 40;
@@ -639,6 +641,7 @@ fn operation(ctx: &mut Ctx<'_>, what: i64, mut stack: Vec<Value>) -> Result<Valu
             }
             stack.pop().ok_or_else(unknown)
         }
+        op::IO_START => ctx.start(IoFn::from_code(code).ok_or_else(unknown)?, stack),
         op::TUPLE => Ok(Value::Tuple(Rc::from(stack))),
         op::CLOSURE => {
             let captures = stack.split_off(1.min(stack.len()));

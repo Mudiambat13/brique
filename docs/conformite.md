@@ -130,7 +130,7 @@ cahier, marchent aussi.
 | Strings | 🟡 | formatage (l'interpolation existe) |
 | IO | ✅ | |
 | Filesystem | ✅ | |
-| Networking | 🟡 | `https`, plusieurs clients à la fois |
+| Networking | 🟡 | `https` |
 | Concurrency | 🟡 | threads, synchronisation |
 | System | 🟡 | processus en arrière-plan ou avec une entrée, fuseaux horaires |
 

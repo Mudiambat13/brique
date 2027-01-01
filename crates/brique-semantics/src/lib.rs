@@ -6168,14 +6168,29 @@ impl Checker {
                 )
             }
             AE::Await(inner) => {
-                let inner = self.expr(inner)?;
+                let mut inner = self.expr(inner)?;
+                // `await` before a built-in function that waits
+                if let hir::ExprKind::IoCall { f, .. } = &inner.kind {
+                    if f.can_wait() {
+                        let ty = Type::Task(Box::new(inner.ty.clone()));
+                        if let hir::ExprKind::IoCall { f, args } = inner.kind {
+                            inner = hir::Expr {
+                                kind: hir::ExprKind::IoStart { f, args },
+                                ty,
+                                span: inner.span,
+                            };
+                        } else {
+                            return None;
+                        }
+                    }
+                }
                 let Type::Task(t) = &inner.ty else {
                     self.error(
                         Diagnostic::error(
                             format!("`await` expects a `Task`, found `{}`", inner.ty),
                             span,
                         )
-                        .with_note("calling an `async fn` produces a `Task<T>`"),
+                        .with_note("calling an `async fn` produces a `Task<T>`, and some functions wait, such as `sleep`, `http_get` or `tcp_accept`"),
                     );
                     return None;
                 };

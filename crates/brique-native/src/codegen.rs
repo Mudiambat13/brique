@@ -1396,6 +1396,10 @@ impl Gen<'_, '_> {
                 let what = op::IO | i64::from(f.code()) << op::MEMBER_SHIFT;
                 return self.library(what, args, &e.ty, line);
             }
+            ExprKind::IoStart { f, args } => {
+                let what = op::IO_START | i64::from(f.code()) << op::MEMBER_SHIFT;
+                return self.library(what, args, &e.ty, line);
+            }
             ExprKind::Spawn { func, args } => return self.spawn(*func, args, &e.ty, line),
             ExprKind::Await(task) => {
                 let task = self.value(task)?;

@@ -294,6 +294,12 @@ pub enum ExprKind {
         inner: Box<Expr>,
         slot: u32,
     },
+    /// The function of an `await sleep(1)`: starts it and gives the task that
+    /// ends with its result.
+    IoStart {
+        f: brique_types::IoFn,
+        args: Vec<Expr>,
+    },
     /// `await t`: suspend until the task finishes, then produce its result.
     Await(Box<Expr>),
     /// `yield_now()`: let other tasks run; produces `Unit`.

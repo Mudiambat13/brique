@@ -1,0 +1,2 @@
+// error: `await` expects a `Task`, found `Result<String, String>`
+print(await read_file("a"));

@@ -20,7 +20,7 @@ use brique_values::library;
 pub use brique_values::library::{set_arguments, with_journal, Journal};
 use brique_values::{
     write_value, Bounds, ClosureVal, Defs, EnumDef, EnumVal, Fault, Key, Stack, StructDef,
-    StructVal, Value,
+    StructVal, Value, Waits,
 };
 pub use brique_values::{RuntimeError, RuntimeErrorKind};
 
@@ -118,6 +118,11 @@ pub fn run<W: Write>(
                                                                   // `frames` are those of the running task; the scheduler keeps the others.
     let mut sched = Scheduler::new();
     loop {
+        // the limit is against programs that turn round without an end, not
+        // against those that wait for somebody
+        if std::mem::take(&mut sched.waited) {
+            steps = 0;
+        }
         let depth = frames.len();
         let top = frames.last_mut().expect("frames is never empty here");
         match top.exec(m, &mut globals, out, limits, &mut steps, &mut ffi, &defs)? {
@@ -155,10 +160,7 @@ pub fn run<W: Write>(
                     return Err(top.fail(
                         at,
                         RuntimeErrorKind::TooManyTasks,
-                        format!(
-                            "too many tasks (limit is {} unfinished, {} in total)",
-                            limits.max_tasks, limits.max_collection_len
-                        ),
+                        too_many_tasks(&limits),
                     ));
                 }
                 let i = index as usize; // verified in range
@@ -196,7 +198,28 @@ pub fn run<W: Write>(
                 }
                 None => return Err(top.mismatch(top.pc - 1, "`await` of an unknown task")),
             },
+            Exit::IoStart(f) => {
+                let at = top.pc - 1;
+                if sched.live >= limits.max_tasks || sched.tasks.len() >= limits.max_collection_len
+                {
+                    return Err(top.fail(
+                        at,
+                        RuntimeErrorKind::TooManyTasks,
+                        too_many_tasks(&limits),
+                    ));
+                }
+                let handle = sched.tasks.len();
+                let mut s = Stack {
+                    stack: &mut top.stack,
+                    bounds: bounds(&limits),
+                };
+                let started = s.io_start(f, out, handle, &mut sched.waits);
+                let value = started.map_err(|e| top.fault(at, e))?;
+                top.stack.push(Value::Task(handle));
+                sched.wait(value);
+            }
             Exit::Yield => {
+                sched.arrivals();
                 top.stack.push(Value::Unit);
                 // With nobody else runnable the task simply carries on.
                 if !sched.ready.is_empty() {
@@ -206,6 +229,24 @@ pub fn run<W: Write>(
                 }
             }
         }
+    }
+}
+
+fn too_many_tasks(limits: &Limits) -> String {
+    format!(
+        "too many tasks (limit is {} unfinished, {} in total)",
+        limits.max_tasks, limits.max_collection_len
+    )
+}
+
+fn bounds(limits: &Limits) -> Bounds {
+    Bounds {
+        max_string_len: limits.max_string_len,
+        max_collection_len: limits.max_collection_len,
+        allow_fs: limits.allow_fs,
+        allow_env: limits.allow_env,
+        allow_run: limits.allow_run,
+        allow_net: limits.allow_net,
     }
 }
 
@@ -240,6 +281,10 @@ struct Scheduler<'a> {
     live: usize,
     /// Call frames held by tasks that are not running.
     parked_frames: usize,
+    /// What comes from outside the program.
+    waits: Waits,
+    /// The program stopped to wait for it.
+    waited: bool,
 }
 
 impl<'a> Scheduler<'a> {
@@ -253,6 +298,8 @@ impl<'a> Scheduler<'a> {
             current: 0,
             live: 1,
             parked_frames: 0,
+            waits: Waits::default(),
+            waited: false,
         }
     }
 
@@ -272,7 +319,30 @@ impl<'a> Scheduler<'a> {
     /// The running task ends with `value`: give it to the tasks waiting for it
     /// and make them runnable.
     fn finish(&mut self, value: Value) {
-        let slot = std::mem::replace(&mut self.tasks[self.current], TaskSlot::Done(value.clone()));
+        self.end(self.current, value);
+    }
+
+    /// Add the task of a function that waits, or that gave `value` at once.
+    fn wait(&mut self, value: Option<Value>) {
+        self.live += usize::from(value.is_none());
+        self.tasks.push(match value {
+            Some(v) => TaskSlot::Done(v),
+            None => TaskSlot::Live {
+                frames: Vec::new(),
+                waiters: Vec::new(),
+            },
+        });
+    }
+
+    /// Ends the tasks whose wait is over.
+    fn arrivals(&mut self) {
+        while let Some((task, value)) = self.waits.next(false) {
+            self.end(task, value);
+        }
+    }
+
+    fn end(&mut self, task: usize, value: Value) {
+        let slot = std::mem::replace(&mut self.tasks[task], TaskSlot::Done(value.clone()));
         self.live -= 1;
         let TaskSlot::Live { waiters, .. } = slot else {
             return;
@@ -298,6 +368,14 @@ impl<'a> Scheduler<'a> {
     /// Make the oldest runnable task the running one; `false` if there is none.
     /// Only unfinished tasks are ever queued.
     fn resume(&mut self, running: &mut Vec<Frame<'a>>) -> bool {
+        self.arrivals();
+        while self.ready.is_empty() {
+            let Some((task, value)) = self.waits.next(true) else {
+                return false;
+            };
+            self.waited = true;
+            self.end(task, value);
+        }
         let Some(next) = self.ready.pop_front() else {
             return false;
         };
@@ -318,6 +396,8 @@ enum Exit {
     Spawn(u32),
     Await(usize),
     Yield,
+    /// A function that waits is called with `await`.
+    IoStart(brique_bytecode::IoFn),
 }
 
 /// A function's code decoded once: one `Op` per instruction, with jump
@@ -439,14 +519,7 @@ impl Frame<'_> {
         ffi: &mut Ffi,
         defs: &Defs,
     ) -> Result<Exit, RuntimeError> {
-        let bounds = &Bounds {
-            max_string_len: limits.max_string_len,
-            max_collection_len: limits.max_collection_len,
-            allow_fs: limits.allow_fs,
-            allow_env: limits.allow_env,
-            allow_run: limits.allow_run,
-            allow_net: limits.allow_net,
-        };
+        let bounds = &bounds(&limits);
         loop {
             let pc = self.pc;
             let at = pc; // instruction index; `fail` maps it to a source line
@@ -731,6 +804,7 @@ impl Frame<'_> {
                 Op::Math(f) => self.library(at, bounds, |s| s.math_call(f))?,
                 Op::CallExtern(i) => self.extern_call(module, i, at, limits, ffi)?,
                 Op::Io(f) => self.library(at, bounds, |s| s.io_call(f, out))?,
+                Op::IoStart(f) => return Ok(Exit::IoStart(f)),
                 Op::AssertFail(i) => {
                     let msg = match module.constants.get(i as usize) {
                         Some(Const::Str(s)) => s.clone(),

@@ -60,34 +60,38 @@ fn action(chemin: String, corps: String) -> Result<Unit, String> {
     return Err("demande inconnue");
 }
 
-fn repondre(visiteur: Connection) -> Result<Unit, String> {
-    let (methode, chemin, parametres, en_tetes, corps) = http_read(visiteur)?;
+async fn repondre(visiteur: Connection) -> Result<Unit, String> {
+    let (methode, chemin, parametres, en_tetes, corps) = await http_read(visiteur)?;
     var message = "";
     if methode == "POST" {
         match action(chemin, corps) {
             // le navigateur revient à la page, qui montre le nouveau stock
-            Ok(_) => { return http_reply(visiteur, 303, { "Location": "/" }, ""); }
+            Ok(_) => { return await http_reply(visiteur, 303, { "Location": "/" }, ""); }
             Err(raison) => { message = raison; }
         }
     } else if chemin != "/" {
-        return http_reply(visiteur, 404, {}, "Cette page n'existe pas.");
+        return await http_reply(visiteur, 404, {}, "Cette page n'existe pas.");
     }
     let html = page::accueil(charger()?, message);
-    return http_reply(visiteur, 200, { "Content-Type": "text/html; charset=utf-8" }, html);
+    return await http_reply(visiteur, 200, { "Content-Type": "text/html; charset=utf-8" }, html);
+}
+
+async fn accueillir(visiteur: Connection) {
+    match await repondre(visiteur) {
+        Ok(_) => {}
+        Err(raison) => {
+            print(raison);
+            close(visiteur);
+        }
+    }
 }
 
 fn site(port: Int) -> Result<Unit, String> {
     let serveur = tcp_listen("127.0.0.1", port)?;
     print("Ouvrez http://127.0.0.1:{local_port(serveur)}");
     loop {
-        let visiteur = tcp_accept(serveur)?;
-        match repondre(visiteur) {
-            Ok(_) => {}
-            Err(raison) => {
-                print(raison);
-                close(visiteur);
-            }
-        }
+        // le visiteur suivant n'attend pas celui-ci
+        accueillir(await tcp_accept(serveur)?);
     }
 }
 

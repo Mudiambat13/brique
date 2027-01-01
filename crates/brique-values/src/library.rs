@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use brique_types::{IoFn, ListFn, MathFn, Num, NumError, NumFn, Permission, StrFn};
 
+use crate::wait::Waits;
 use crate::{
     system, write_value, BoundedText, Defs, EnumVal, Key, RuntimeErrorKind, Value,
     MAX_UNWRAP_MESSAGE,
@@ -54,6 +55,24 @@ impl Bounds {
 
 pub(crate) fn fault(kind: RuntimeErrorKind, message: impl Into<String>) -> Fault {
     (kind, message.into())
+}
+
+/// `Ok(value)` or `Err(message)`; enum 0 is `Result`.
+pub(crate) fn result(r: Result<Value, String>) -> Value {
+    let (variant, value) = match r {
+        Ok(v) => (0, v),
+        Err(message) => (1, Value::Str(Rc::from(message))),
+    };
+    Value::Enum(Rc::new(EnumVal {
+        def: 0,
+        variant,
+        fields: vec![value],
+    }))
+}
+
+pub(crate) fn flush<W: Write + ?Sized>(out: &mut W) -> Result<(), Fault> {
+    out.flush()
+        .map_err(|e| fault(RuntimeErrorKind::Io, format!("write failed: {e}")))
 }
 
 pub fn mismatch(message: &str) -> Fault {
@@ -333,17 +352,38 @@ impl Stack<'_> {
         }
     }
 
-    /// Push `Ok(value)` or `Err(message)`; enum 0 is `Result`.
-    pub(crate) fn push_result(&mut self, result: Result<Value, String>) {
-        let (variant, value) = match result {
-            Ok(v) => (0, v),
-            Err(message) => (1, Value::Str(Rc::from(message))),
-        };
-        self.stack.push(Value::Enum(Rc::new(EnumVal {
-            def: 0,
-            variant,
-            fields: vec![value],
-        })));
+    pub(crate) fn push_result(&mut self, r: Result<Value, String>) {
+        self.stack.push(result(r));
+    }
+
+    /// Starts a function for which the program waits with `await`, for the task
+    /// number `task`. What it gives comes from `waits` later, unless it is
+    /// returned at once.
+    pub fn io_start<W: Write + ?Sized>(
+        &mut self,
+        f: IoFn,
+        out: &mut W,
+        task: usize,
+        waits: &mut Waits,
+    ) -> Result<Option<Value>, Fault> {
+        if !f.can_wait() {
+            return Err(mismatch("this function does not wait"));
+        }
+        // a session gives again what it gave: it must be written down in order
+        if system::journaling() {
+            self.io_call(f, out)?;
+            return self.pop().map(Some);
+        }
+        self.allowed(f)?;
+        flush(out)?;
+        if f == IoFn::Sleep {
+            let n = self.pop_int()?;
+            waits.sleep(task, system::milliseconds_long(n));
+        } else {
+            let job = self.system_job(f)?;
+            waits.start(task, job);
+        }
+        Ok(None)
     }
 
     /// The input/output functions (`IO` instruction).
@@ -365,8 +405,8 @@ impl Stack<'_> {
         Ok(())
     }
 
-    fn io<W: Write + ?Sized>(&mut self, f: IoFn, out: &mut W) -> Result<(), Fault> {
-        use std::io::BufRead;
+    /// Did whoever runs the program agree?
+    fn allowed(&self, f: IoFn) -> Result<(), Fault> {
         let refused = match f.permission() {
             Some(Permission::Files) if !self.bounds.allow_fs => {
                 Some(("file access is", "--allow-fs"))
@@ -391,28 +431,12 @@ impl Stack<'_> {
                 ),
             ));
         }
+        Ok(())
+    }
+
+    fn io<W: Write + ?Sized>(&mut self, f: IoFn, out: &mut W) -> Result<(), Fault> {
+        self.allowed(f)?;
         match f {
-            IoFn::ReadLine => {
-                // Prompts printed with `print` must be visible before we block.
-                if let Err(e) = out.flush() {
-                    return Err(fault(RuntimeErrorKind::Io, format!("write failed: {e}")));
-                }
-                let mut line = String::new();
-                let result = match std::io::stdin().lock().read_line(&mut line) {
-                    Ok(0) => Err("end of input".to_string()),
-                    Ok(_) => {
-                        while line.ends_with('\n') || line.ends_with('\r') {
-                            line.pop();
-                        }
-                        if line.len() > self.bounds.max_string_len {
-                            return Err(self.bounds.string_too_long());
-                        }
-                        Ok(Value::Str(Rc::from(line)))
-                    }
-                    Err(e) => Err(format!("cannot read standard input: {e}")),
-                };
-                self.push_result(result);
-            }
             IoFn::ReadFile => {
                 let path = self.pop_str()?;
                 let too_big = std::fs::metadata(&*path)

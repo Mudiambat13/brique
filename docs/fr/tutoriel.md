@@ -8,7 +8,7 @@ Chaque exemple est suivi de ce qu'il affiche. Recopiez-les, changez-les, trompez
 c'est ainsi qu'on apprend. Les exemples de cette page sont exécutés
 automatiquement à chaque changement de BRIQUE, donc ils marchent.
 
-Il faut BRIQUE 0.12.0 ou plus récent : `brique --version` le dit.
+Il faut BRIQUE 0.13.0 ou plus récent : `brique --version` le dit.
 
 1. [Le premier programme](#1-le-premier-programme)
 2. [Donner un nom aux valeurs](#2-donner-un-nom-aux-valeurs)
@@ -774,13 +774,29 @@ fn site(port: Int) -> Result<Unit, String> {
     let serveur = tcp_listen("127.0.0.1", port)?;
     print("Ouvrez http://127.0.0.1:{local_port(serveur)}");
     loop {
-        let visiteur = tcp_accept(serveur)?;
-        match repondre(visiteur) {
-            Ok(_) => {}
-            Err(raison) => {
-                print(raison);
-                close(visiteur);
-            }
+        // le visiteur suivant n'attend pas celui-ci
+        accueillir(await tcp_accept(serveur)?);
+    }
+}
+```
+
+Un visiteur peut être lent. Il ne faut pas que les autres l'attendent : c'est le rôle
+d'`async` et d'`await`.
+
+* Une fonction `async` est une **tâche** : l'appeler ne fait que la mettre en route.
+  La boucle passe aussitôt au visiteur suivant.
+* `await` veut dire : « attends ceci, et laisse travailler les autres tâches
+  pendant ce temps ».
+
+`src/main.bq` :
+
+```rust
+async fn accueillir(visiteur: Connection) {
+    match await repondre(visiteur) {
+        Ok(_) => {}
+        Err(raison) => {
+            print(raison);
+            close(visiteur);
         }
     }
 }
@@ -791,20 +807,20 @@ Le navigateur demande une page avec `GET`, et envoie un formulaire avec `POST` :
 `src/main.bq` :
 
 ```rust
-fn repondre(visiteur: Connection) -> Result<Unit, String> {
-    let (methode, chemin, parametres, en_tetes, corps) = http_read(visiteur)?;
+async fn repondre(visiteur: Connection) -> Result<Unit, String> {
+    let (methode, chemin, parametres, en_tetes, corps) = await http_read(visiteur)?;
     var message = "";
     if methode == "POST" {
         match action(chemin, corps) {
             // le navigateur revient à la page, qui montre le nouveau stock
-            Ok(_) => { return http_reply(visiteur, 303, { "Location": "/" }, ""); }
+            Ok(_) => { return await http_reply(visiteur, 303, { "Location": "/" }, ""); }
             Err(raison) => { message = raison; }
         }
     } else if chemin != "/" {
-        return http_reply(visiteur, 404, {}, "Cette page n'existe pas.");
+        return await http_reply(visiteur, 404, {}, "Cette page n'existe pas.");
     }
     let html = page::accueil(charger()?, message);
-    return http_reply(visiteur, 200, { "Content-Type": "text/html; charset=utf-8" }, html);
+    return await http_reply(visiteur, 200, { "Content-Type": "text/html; charset=utf-8" }, html);
 }
 ```
 
@@ -851,7 +867,7 @@ brique run --allow-fs --allow-net -- site
 ```
 
 `127.0.0.1` veut dire « cet ordinateur seulement » : personne d'autre ne voit la page.
-Le programme n'a ni mot de passe ni chiffrement, et répond à une personne à la fois.
+Le programme n'a ni mot de passe ni chiffrement.
 Il convient pour apprendre et pour un usage local, pas pour Internet.
 
 ## 13. Donner le programme à quelqu'un

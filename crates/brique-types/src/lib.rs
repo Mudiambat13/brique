@@ -670,6 +670,27 @@ impl IoFn {
         }
     }
 
+    /// Can `await` be written before it, to let the other tasks run meanwhile?
+    pub fn can_wait(self) -> bool {
+        matches!(
+            self,
+            IoFn::ReadLine
+                | IoFn::RunCommand
+                | IoFn::Sleep
+                | IoFn::TcpConnect
+                | IoFn::TcpAccept
+                | IoFn::TcpRead
+                | IoFn::TcpReadLine
+                | IoFn::TcpWrite
+                | IoFn::UdpSend
+                | IoFn::UdpReceive
+                | IoFn::HttpGet
+                | IoFn::HttpRequest
+                | IoFn::HttpRead
+                | IoFn::HttpReply
+        )
+    }
+
     /// The name in source code.
     pub fn name(self) -> &'static str {
         match self {

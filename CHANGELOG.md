@@ -6,11 +6,22 @@ release may change the language.
 
 ## [Unreleased]
 
+The bytecode format is now version 20: `.bbc` files from 0.12.0 must be recompiled.
+
 ### Added
+- `await` before the functions that wait, such as `sleep`, `tcp_accept` or
+  `http_read`, lets the other tasks run: a server can answer several visitors at
+  once. Without `await`, they work as before.
 - Language server: all the uses of a name (Shift+F12 in VS Code) and renaming (F2),
   across the files of a project. The new name is tried first, and refused if the
   program would be wrong or would mean something else.
 - An error caused by a file that is open and not saved shows at once in the others.
+
+### Changed
+- `examples/server.bq` and `examples/boutique` answer several visitors at once.
+- A line too long for `read_line`, or a program that writes too much for
+  `run_command`, gives an `Err` instead of stopping the program.
+- The instruction limit of `brique run` starts again after a wait with `await`.
 
 ## [0.12.0] - 2027-01-01
 

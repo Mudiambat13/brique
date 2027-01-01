@@ -29,12 +29,22 @@ fn answer(path: String, query: String) -> (Int, String) {
     return (404, page("Not found", "<a href=/>Back</a>"));
 }
 
-fn serve(visitor: Connection) -> Result<Unit, String> {
+async fn serve(visitor: Connection) -> Result<Unit, String> {
     set_timeout(visitor, 5000);
-    let (method, path, query, headers, body) = http_read(visitor)?;
+    let (method, path, query, headers, body) = await http_read(visitor)?;
     let (status, text) = answer(path, query);
     print("{format_date(now())} {method} {path} {status}");
-    return http_reply(visitor, status, { "Content-Type": HTML }, text);
+    return await http_reply(visitor, status, { "Content-Type": HTML }, text);
+}
+
+async fn welcome(visitor: Connection) {
+    match await serve(visitor) {
+        Ok(_) => {}
+        Err(why) => {
+            print(why);
+            close(visitor);
+        }
+    }
 }
 
 var port = 8080;
@@ -45,14 +55,9 @@ match tcp_listen("127.0.0.1", port) {
     Ok(listener) => {
         print("http://127.0.0.1:{local_port(listener)}");
         loop {
-            match tcp_accept(listener) {
-                Ok(visitor) => {
-                    match serve(visitor) {
-                        Ok(_) => {}
-                        Err(why) => { print(why);
-                            close(visitor); }
-                    }
-                }
+            match await tcp_accept(listener) {
+                // the next visitor does not wait for this one
+                Ok(visitor) => { welcome(visitor); }
                 Err(why) => { print(why); }
             }
         }

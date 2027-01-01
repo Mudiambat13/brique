@@ -661,6 +661,13 @@ impl Emitter<'_> {
                 self.mark(e.span);
                 self.op(Op::Io(*f));
             }
+            ExprKind::IoStart { f, args } => {
+                for a in args {
+                    self.expr(a);
+                }
+                self.mark(e.span);
+                self.op(Op::IoStart(*f));
+            }
             ExprKind::MathCall { f, args } => {
                 for a in args {
                     self.expr(a);

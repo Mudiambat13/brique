@@ -3,8 +3,9 @@
 
 use std::collections::VecDeque;
 
+use brique_types::IoFn;
 use brique_values::library::Fault;
-use brique_values::{RuntimeErrorKind, Value};
+use brique_values::{RuntimeErrorKind, Stack, Value, Waits};
 
 use crate::fiber::Fiber;
 use crate::{give, take, Ctx};
@@ -35,6 +36,8 @@ enum State {
         stack_limit: usize,
     },
     Running,
+    /// A function that waits, outside the program.
+    Waiting,
     /// The result is kept for later `await`s.
     Done(Value),
 }
@@ -61,6 +64,7 @@ pub(crate) struct Tasks {
     live: usize,
     /// Calls active in tasks that are not running.
     parked_calls: i64,
+    waits: Waits,
 }
 
 impl Tasks {
@@ -76,7 +80,24 @@ impl Tasks {
             idle: Vec::new(),
             live: 1,
             parked_calls: 0,
+            waits: Waits::default(),
         }
+    }
+}
+
+impl Tasks {
+    /// Ends the tasks whose wait is over.
+    fn arrivals(&mut self) {
+        while let Some((task, value)) = self.waits.next(false) {
+            self.end(task, value);
+        }
+    }
+
+    fn end(&mut self, task: usize, value: Value) {
+        self.live -= 1;
+        let t = &mut self.tasks[task];
+        t.state = State::Done(value);
+        self.ready.extend(std::mem::take(&mut t.waiters));
     }
 }
 
@@ -88,13 +109,7 @@ impl Ctx<'_> {
             .min(self.total_calls - self.tasks.parked_calls);
     }
 
-    /// Queue a new task; returns its handle. `args` starts with the address of
-    /// its code and what it returns.
-    pub(crate) fn spawn(&mut self, mut args: Vec<Value>) -> Result<Value, Fault> {
-        let rest = args.split_off(args.len().min(2));
-        let [Value::Int(code), Value::Int(returns)] = args[..] else {
-            return Err(brique_values::library::mismatch("unknown operation"));
-        };
+    fn room_for_a_task(&mut self) -> Result<(), Fault> {
         let t = &mut self.tasks;
         if t.live >= self.max_tasks || t.tasks.len() >= self.bounds.max_collection_len {
             return Err((
@@ -111,6 +126,36 @@ impl Ctx<'_> {
                 return Err(no_stack());
             }
         }
+        Ok(())
+    }
+
+    /// Starts a function that waits; returns the handle of its task.
+    pub(crate) fn start(&mut self, f: IoFn, mut args: Vec<Value>) -> Result<Value, Fault> {
+        self.room_for_a_task()?;
+        let handle = self.tasks.tasks.len();
+        let mut s = Stack {
+            stack: &mut args,
+            bounds: self.bounds,
+        };
+        let value = s.io_start(f, &mut self.out, handle, &mut self.tasks.waits)?;
+        let t = &mut self.tasks;
+        t.live += usize::from(value.is_none());
+        t.tasks.push(Task {
+            state: value.map_or(State::Waiting, State::Done),
+            waiters: Vec::new(),
+        });
+        Ok(Value::Task(handle))
+    }
+
+    /// Queue a new task; returns its handle. `args` starts with the address of
+    /// its code and what it returns.
+    pub(crate) fn spawn(&mut self, mut args: Vec<Value>) -> Result<Value, Fault> {
+        let rest = args.split_off(args.len().min(2));
+        let [Value::Int(code), Value::Int(returns)] = args[..] else {
+            return Err(brique_values::library::mismatch("unknown operation"));
+        };
+        self.room_for_a_task()?;
+        let t = &mut self.tasks;
         let handle = t.tasks.len();
         // SAFETY: compiled code gave the address of a function made for this.
         let code = unsafe { std::mem::transmute::<usize, Code>(code as usize) };
@@ -133,6 +178,17 @@ impl Ctx<'_> {
     /// returned. After an error only the entry function goes on, to end the
     /// program.
     fn next(&mut self, data: *mut u8) -> Option<Box<Fiber>> {
+        if self.error == 0 {
+            self.tasks.arrivals();
+            while self.tasks.ready.is_empty() {
+                let Some((task, value)) = self.tasks.waits.next(true) else {
+                    break;
+                };
+                // a program that waits for somebody does not turn round
+                self.fuel = i64::try_from(self.max_steps).unwrap_or(i64::MAX);
+                self.tasks.end(task, value);
+            }
+        }
         let next = if self.error != 0 {
             0
         } else {
@@ -269,10 +325,7 @@ unsafe extern "C" fn run_tasks(data: *mut u8) -> ! {
             if c.error == 0 {
                 // SAFETY: the compiler gave the kind of what the code returns.
                 let value = unsafe { take(bits, launch.returns) };
-                c.tasks.live -= 1;
-                let t = &mut c.tasks.tasks[task];
-                t.state = State::Done(value);
-                c.tasks.ready.extend(std::mem::take(&mut t.waiters));
+                c.tasks.end(task, value);
             }
             let Some(mut fiber) = c.tasks.fiber.take() else {
                 std::process::abort()
@@ -330,6 +383,7 @@ pub unsafe extern "C" fn rt_await(
 pub unsafe extern "C" fn rt_yield(ctx: *mut Ctx<'static>) {
     {
         let c = unsafe { &mut *ctx };
+        c.tasks.arrivals();
         if c.tasks.ready.is_empty() {
             return;
         }

@@ -99,6 +99,7 @@ pub mod opcode {
     pub const PUSH_UINT: u8 = 0xB4;
     pub const MAKE_CLOSURE: u8 = 0xB5;
     pub const CALL_VALUE: u8 = 0xB6;
+    pub const IO_START: u8 = 0xB7;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -275,6 +276,9 @@ pub enum Op {
     Num(brique_types::NumFn),
     /// An input/output function; same stack convention as `Str`.
     Io(brique_types::IoFn),
+    /// Like `Io`, for a function that waits: pushes the task that will end
+    /// with its result.
+    IoStart(brique_types::IoFn),
     /// Call the foreign function `externs[i]`: pops its parameters, pushes
     /// its result (`Unit` for `void`).
     CallExtern(u32),
@@ -373,7 +377,8 @@ impl Op {
             | Op::ListFn(_)
             | Op::Math(_)
             | Op::Num(_)
-            | Op::Io(_) => 2,
+            | Op::Io(_)
+            | Op::IoStart(_) => 2,
             Op::MakeStruct(..) | Op::MakeClosure(..) | Op::FieldSet(..) => 6,
             Op::SwapGlobal(..) => 9,
             Op::MakeVariant(..) => 7,
@@ -460,6 +465,10 @@ impl Op {
             }
             Op::Io(f) => {
                 out.push(IO);
+                out.push(f.code());
+            }
+            Op::IoStart(f) => {
+                out.push(IO_START);
                 out.push(f.code());
             }
             Op::TupleGet(n) => {
@@ -597,6 +606,11 @@ impl Op {
             IO => {
                 let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
                 Op::Io(brique_types::IoFn::from_code(c).ok_or(DecodeOpError::BadIoFn(c))?)
+            }
+            IO_START => {
+                let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
+                let f = brique_types::IoFn::from_code(c).filter(|f| f.can_wait());
+                Op::IoStart(f.ok_or(DecodeOpError::BadIoFn(c))?)
             }
             MATH => {
                 let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
@@ -744,7 +758,7 @@ impl Op {
             Op::ListFn(f) => (f.arity(), 1),
             Op::Math(f) => (f.arity(), 1),
             Op::Num(f) => (f.arity(), 1),
-            Op::Io(f) => (f.arity(), 1),
+            Op::Io(f) | Op::IoStart(f) => (f.arity(), 1),
             Op::FieldSet(..) => (1, 0),
             Op::MakeVariant(_, _, n) => (*n as u32, 1),
             Op::IsVariant(_) | Op::Unwrap | Op::Show => (1, 1),
@@ -873,6 +887,7 @@ mod tests {
             Op::Math(brique_types::MathFn::Pow),
             Op::Io(brique_types::IoFn::ReadLine),
             Op::Io(brique_types::IoFn::WriteFile),
+            Op::IoStart(brique_types::IoFn::HttpRead),
             Op::Math(brique_types::MathFn::Exp),
             Op::ListFn(brique_types::ListFn::Slice),
             Op::Str(brique_types::StrFn::Replace),

@@ -1,0 +1,44 @@
+import time;
+
+// the shortest wait ends first, and the total is that of the longest
+async fn nap(name: String, time: Int) -> String {
+    await sleep(time);
+    print("{name} wakes up");
+    return name;
+}
+let start = clock();
+let a = nap("a", 120);
+let b = nap("b", 40);
+let c = nap("c", 80);
+print([await a, await b, await c]);
+let total = clock() - start;
+print(total >= 115 && total < 5_000);
+
+// another task works during the wait
+var count = 0;
+async fn work() {
+    while count < 1_000 {
+        count += 1;
+        yield_now();
+    }
+}
+let w = work();
+await sleep(50);
+print(count);
+await w;
+
+// in an expression, and in an ordinary function
+fn slow(n: Int) -> Int {
+    await sleep(5);
+    return n * 2;
+}
+print(slow(1) + slow(2));
+await sleep(0);
+await sleep(-3);
+
+// a task nobody awaits does not hold the program back
+async fn forever() {
+    await sleep(60_000);
+}
+let _ = forever();
+print("end");

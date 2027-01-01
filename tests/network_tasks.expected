@@ -1,0 +1,13 @@
+Ok((200, "hello /fast"))
+true
+HTTP/1.1 200 OK
+HTTP/1.1 200 OK
+HTTP/1.1 200 OK
+HTTP/1.1 200 OK
+HTTP/1.1 200 OK
+true
+Ok("ping")
+Ok("pong")
+true
+true
+Err("the socket is closed")

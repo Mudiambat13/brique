@@ -379,8 +379,8 @@ Ada Lovelace
 ```
 
 `http_get` and `http_request` ask other servers; `tcp_listen`, `http_read` and
-`http_reply` make one. There is no `https` yet, and a server answers one client at
-a time. [`examples/server.bq`](examples/server.bq) is a small web site:
+`http_reply` make one, and `await http_read(visitor)` lets it answer the others
+meanwhile. There is no `https` yet. [`examples/server.bq`](examples/server.bq) is a small web site:
 
 ```sh
 brique run --allow-net examples/server.bq    # then open http://127.0.0.1:8080

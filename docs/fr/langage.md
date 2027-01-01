@@ -227,7 +227,7 @@ Ce qui a été affiché l'est vraiment avant que `read_line` attende. Un échec
 (fichier absent, pas de permission, texte qui n'est pas de l'UTF-8...) est un
 `Err` avec un message, qui vient en partie du système : ne dépendez pas de son
 texte exact. Dépasser la taille limite d'un texte reste une erreur à
-l'exécution. Une fonction à vous qui porte un de ces noms passe avant.
+l'exécution, sauf pour `read_line`. Une fonction à vous qui porte un de ces noms passe avant.
 
 ```
 match read_file("notes.txt") {
@@ -294,7 +294,7 @@ renvoyer une valeur a encore besoin d'un `return` après.
 |---|---|---|
 | `now()` | → Int | millisecondes depuis le 1970-01-01, temps universel |
 | `clock()` | → Int | millisecondes depuis un début quelconque ; ne recule jamais |
-| `sleep(millisecondes)` | Int → Unit | tout le programme attend, avec toutes ses tâches |
+| `sleep(millisecondes)` | Int → Unit | `await sleep(..)` laisse travailler les autres tâches |
 | `format_date(temps)` | Int → String | `"2026-12-31T21:22:00Z"` |
 | `parse_date(texte)` | String → Result<Int, String> | `"2026-12-31"`, seul ou suivi de `T` ou d'une espace et de `21:22` ou `21:22:00` |
 | `date_parts(temps)` | Int → (Int, Int, Int, Int, Int, Int) | année, mois, jour, heure, minute, seconde |
@@ -335,8 +335,11 @@ aucune variable ne le contient, au plus tard quand la fonction qui le contient s
 termine.
 
 Écouter sur `"127.0.0.1"` n'accepte que cet ordinateur ; `"0.0.0.0"` accepte tout
-le réseau. Ces fonctions attendent vraiment : les autres tâches du programme
-attendent aussi, donc un serveur répond à un client à la fois.
+le réseau.
+
+Précédées de `await`, les fonctions qui attendent laissent travailler les autres
+tâches : un serveur peut répondre à plusieurs clients à la fois. Voir
+[Attendre](#attendre-sans-arrêter-les-autres).
 
 #### HTTP
 
@@ -465,10 +468,44 @@ une copie de son résultat ; on peut donc l'attendre plusieurs fois.
   tâches.
 - Une tâche ne peut attendre que celles qu'elle a créées ou reçues : elles ne
   peuvent pas s'attendre en cercle.
-- Un appel bloquant comme `read_line` bloque toutes les tâches.
+- Une fonction qui attend arrête toutes les tâches, sauf si `await` est écrit
+  devant ; voir ci-dessous.
 - `brique test` attend les fonctions `async fn test_*`.
 - En code natif, chaque tâche a une pile de 64 Mo, dont seule la partie utilisée
   occupe de la mémoire ; voir [Le code natif](natif.md).
+
+#### Attendre sans arrêter les autres
+
+`await` s'écrit aussi devant les fonctions de BRIQUE qui attendent quelque chose de
+l'extérieur. Le résultat est le même, et les autres tâches travaillent pendant ce
+temps :
+
+```
+async fn accueillir(visiteur: Connection) {
+    match await http_read(visiteur) {
+        Ok((methode, chemin, parametres, en_tetes, corps)) => {
+            await http_reply(visiteur, 200, {}, "Vous demandez {chemin}");
+        }
+        Err(raison) => { close(visiteur); }
+    }
+}
+loop {
+    accueillir(unwrap(await tcp_accept(listener)));    // sans await : au suivant
+}
+```
+
+* Ces fonctions sont `sleep`, `read_line`, `run_command`, `tcp_connect`,
+  `tcp_accept`, `tcp_read`, `tcp_read_line`, `tcp_write`, `udp_send`,
+  `udp_receive`, `http_get`, `http_request`, `http_read` et `http_reply`.
+* `await http_read(c)?` veut dire `(await http_read(c))?`.
+* Votre code reste sur un seul fil, et une autre tâche ne prend la main qu'à un
+  `await` ou un `yield_now()` : entre les deux, personne ne change vos variables.
+* Les tâches reprennent dans l'ordre où leurs attentes finissent, qui n'est pas
+  toujours le même.
+* Une tâche peut lire une connexion pendant qu'une autre y écrit. `close` met fin à
+  ce que d'autres tâches y attendent.
+* Chacun de ces appels compte comme une tâche dans les limites ci-dessus, et occupe
+  un fil du système pendant l'attente (sauf `sleep`).
 
 ### Dictionnaires et ensembles
 

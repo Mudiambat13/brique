@@ -6,8 +6,12 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{
+    Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket,
+};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use brique_types::{IoFn, SocketKind};
@@ -29,18 +33,150 @@ pub struct Socket {
     open: RefCell<Option<Open>>,
 }
 
-enum Open {
-    Listener(TcpListener),
-    Connection(Connection),
-    Udp(UdpSocket),
+/// Shared with the threads that wait for it (see [`crate::wait`]).
+#[derive(Clone)]
+pub(crate) enum Open {
+    Listener(Arc<Listening>),
+    Connection(Arc<Connection>),
+    Udp(Arc<Messages>),
 }
 
-struct Connection {
+pub(crate) struct Listening {
+    listener: TcpListener,
+    /// Closed by the program while a thread was waiting.
+    closed: AtomicBool,
+    waiting: AtomicUsize,
+}
+
+pub(crate) struct Messages {
+    socket: UdpSocket,
+    closed: AtomicBool,
+    waiting: AtomicUsize,
+}
+
+/// A connection can be read and written at the same time, by two tasks.
+pub(crate) struct Connection {
     stream: TcpStream,
     /// Received, not given to the program yet.
-    buffer: Vec<u8>,
+    received: Mutex<Vec<u8>>,
+    writing: Mutex<()>,
     /// The request read last was a `HEAD`: its answer has no body.
-    head: bool,
+    head: AtomicBool,
+}
+
+/// The reading side of a connection, for one operation.
+struct Reader<'a> {
+    stream: &'a TcpStream,
+    buffer: MutexGuard<'a, Vec<u8>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A function that waits, without anything that belongs to the program's thread.
+pub(crate) type Job = Box<dyn FnOnce() -> Result<Answer, String> + Send>;
+
+/// What such a function gives.
+pub(crate) enum Answer {
+    Unit,
+    Int(i64),
+    Text(String),
+    Map(Headers),
+    Tuple(Vec<Answer>),
+    Open(SocketKind, Open),
+}
+
+impl Answer {
+    pub fn into_value(self) -> Value {
+        match self {
+            Answer::Unit => Value::Unit,
+            Answer::Int(n) => Value::Int(n),
+            Answer::Text(t) => string(t),
+            Answer::Map(m) => map(m),
+            Answer::Tuple(parts) => tuple(parts.into_iter().map(Answer::into_value).collect()),
+            Answer::Open(kind, open) => value(kind, open),
+        }
+    }
+}
+
+impl Open {
+    /// Ends the operations that wait for it in other threads.
+    fn wake(&self) {
+        match self {
+            Open::Connection(c) => {
+                if Arc::strong_count(c) > 1 {
+                    let _ = c.stream.shutdown(Shutdown::Both);
+                }
+            }
+            Open::Listener(l) => {
+                l.closed.store(true, Ordering::SeqCst);
+                if let Ok(a) = l.listener.local_addr() {
+                    for _ in 0..l.waiting.load(Ordering::SeqCst) {
+                        let _ = TcpStream::connect_timeout(&nearby(a), Duration::from_secs(1));
+                    }
+                }
+            }
+            Open::Udp(u) => {
+                u.closed.store(true, Ordering::SeqCst);
+                if let Ok(a) = u.socket.local_addr() {
+                    for _ in 0..u.waiting.load(Ordering::SeqCst) {
+                        let _ = u.socket.send_to(&[], nearby(a));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How to reach `a` from this computer: `0.0.0.0` only means "everywhere".
+fn nearby(mut a: SocketAddr) -> SocketAddr {
+    if a.ip().is_unspecified() {
+        a.set_ip(if a.is_ipv4() {
+            Ipv4Addr::LOCALHOST.into()
+        } else {
+            Ipv6Addr::LOCALHOST.into()
+        });
+    }
+    a
+}
+
+impl Listening {
+    fn accept(&self) -> Result<Connection, String> {
+        let closed = || Err("the listener is closed".to_string());
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        let r = if self.closed.load(Ordering::SeqCst) {
+            closed()
+        } else {
+            match self.listener.accept() {
+                _ if self.closed.load(Ordering::SeqCst) => closed(),
+                Ok((s, _)) => Connection::new(s),
+                Err(e) => Err(format!("cannot accept a connection: {e}")),
+            }
+        };
+        self.waiting.fetch_sub(1, Ordering::SeqCst);
+        r
+    }
+}
+
+impl Messages {
+    fn receive(&self) -> Result<Answer, String> {
+        let mut buffer = vec![0; 65536];
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        let r = self.socket.recv_from(&mut buffer);
+        self.waiting.fetch_sub(1, Ordering::SeqCst);
+        if self.closed.load(Ordering::SeqCst) {
+            return Err("the socket is closed".into());
+        }
+        let (n, from) = r.map_err(|e| format!("cannot receive: {}", problem(&e)))?;
+        buffer.truncate(n);
+        let text = String::from_utf8(buffer).map_err(|_| "what was received is not UTF-8 text")?;
+        Ok(Answer::Tuple(vec![
+            Answer::Text(text),
+            Answer::Text(from.ip().to_string()),
+            Answer::Int(i64::from(from.port())),
+        ]))
+    }
 }
 
 impl Socket {
@@ -95,11 +231,28 @@ impl Connection {
         ready.map_err(|e| problem(&e))?;
         Ok(Connection {
             stream,
-            buffer: Vec::new(),
-            head: false,
+            received: Mutex::new(Vec::new()),
+            writing: Mutex::new(()),
+            head: AtomicBool::new(false),
         })
     }
 
+    fn reader(&self) -> Reader<'_> {
+        Reader {
+            stream: &self.stream,
+            buffer: lock(&self.received),
+        }
+    }
+
+    fn send(&self, bytes: &[u8]) -> Result<(), String> {
+        let _one = lock(&self.writing);
+        (&self.stream)
+            .write_all(bytes)
+            .map_err(|e| format!("cannot write: {}", problem(&e)))
+    }
+}
+
+impl Reader<'_> {
     /// Receives more; `false` at the end.
     fn fill(&mut self) -> Result<bool, String> {
         let mut chunk = [0; 16 * 1024];
@@ -113,12 +266,6 @@ impl Connection {
                 Err(e) => return Err(format!("cannot read: {}", problem(&e))),
             }
         }
-    }
-
-    fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.stream
-            .write_all(bytes)
-            .map_err(|e| format!("cannot write: {}", problem(&e)))
     }
 
     /// What was received, without cutting a character in two.
@@ -136,7 +283,7 @@ impl Connection {
             }
             if good > 0 {
                 let rest = self.buffer.split_off(good);
-                let text = std::mem::replace(&mut self.buffer, rest);
+                let text = std::mem::replace(&mut *self.buffer, rest);
                 return String::from_utf8(text).map_err(|e| e.to_string());
             }
             if !self.fill()? {
@@ -155,7 +302,7 @@ impl Connection {
         loop {
             if let Some(n) = self.buffer[seen..].iter().position(|b| *b == b'\n') {
                 let rest = self.buffer.split_off(seen + n + 1);
-                let mut line = std::mem::replace(&mut self.buffer, rest);
+                let mut line = std::mem::replace(&mut *self.buffer, rest);
                 line.pop();
                 if line.last() == Some(&b'\r') {
                     line.pop();
@@ -175,7 +322,7 @@ impl Connection {
                 return if self.buffer.is_empty() {
                     Err(END.into())
                 } else {
-                    Ok(std::mem::take(&mut self.buffer))
+                    Ok(std::mem::take(&mut *self.buffer))
                 };
             }
         }
@@ -189,13 +336,13 @@ impl Connection {
             }
         }
         let rest = self.buffer.split_off(n);
-        Ok(std::mem::replace(&mut self.buffer, rest))
+        Ok(std::mem::replace(&mut *self.buffer, rest))
     }
 
     /// The first line and the headers of an HTTP message, names in lower case.
     fn http_head(&mut self) -> Result<(String, Headers), String> {
         let mut room = MAX_HEAD;
-        let mut next = |c: &mut Connection| -> Result<String, String> {
+        let mut next = |c: &mut Reader<'_>| -> Result<String, String> {
             let line = c.line(room)?;
             room = room.saturating_sub(line.len() + 2);
             Ok(String::from_utf8_lossy(&line).into_owned())
@@ -278,7 +425,7 @@ impl Connection {
     }
 }
 
-type Headers = BTreeMap<String, String>;
+pub(crate) type Headers = BTreeMap<String, String>;
 
 /// A number written with digits only.
 fn decimal(text: &str) -> Option<usize> {
@@ -488,9 +635,10 @@ fn exchange(
         message.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     message.push_str("Connection: close\r\n\r\n");
-    let mut c = Connection::open(&url.host, url.port)?;
-    c.send(message.as_bytes())?;
-    c.send(body.as_bytes())?;
+    let connection = Connection::open(&url.host, url.port)?;
+    connection.send(message.as_bytes())?;
+    connection.send(body.as_bytes())?;
+    let mut c = connection.reader();
     let (status, headers) = loop {
         let (line, headers) = c.http_head()?;
         let status = line
@@ -518,7 +666,7 @@ fn exchange(
                 ));
             }
         }
-        std::mem::take(&mut c.buffer)
+        std::mem::take(&mut *c.buffer)
     };
     Ok((status as i64, headers, utf8(body)?))
 }
@@ -568,7 +716,8 @@ fn reason(status: i64) -> &'static str {
 /// Method, path, query, headers and body.
 type Request = (String, String, String, Headers, String);
 
-fn read_request(c: &mut Connection, limit: usize) -> Result<Request, String> {
+fn read_request(connection: &Connection, limit: usize) -> Result<Request, String> {
+    let mut c = connection.reader();
     let (line, headers) = c.http_head()?;
     let malformed = "the request is not HTTP";
     let words: Vec<&str> = line.split(' ').collect();
@@ -583,10 +732,10 @@ fn read_request(c: &mut Connection, limit: usize) -> Result<Request, String> {
         .get("expect")
         .is_some_and(|e| e.eq_ignore_ascii_case("100-continue"));
     if waits && c.buffer.is_empty() {
-        c.send(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+        connection.send(b"HTTP/1.1 100 Continue\r\n\r\n")?;
     }
     let body = c.http_body(&headers, limit)?.unwrap_or_default();
-    c.head = method == "HEAD";
+    connection.head.store(method == "HEAD", Ordering::SeqCst);
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     Ok((
         method.to_string(),
@@ -597,7 +746,8 @@ fn read_request(c: &mut Connection, limit: usize) -> Result<Request, String> {
     ))
 }
 
-fn reply(c: &mut Connection, status: i64, headers: &Headers, body: &str) -> Result<(), String> {
+/// The bytes of an answer, or what is wrong with it.
+fn answer(c: &Connection, status: i64, headers: &Headers, body: &str) -> Result<String, String> {
     if !(200..=599).contains(&status) {
         return Err(format!(
             "an HTTP status is between 200 and 599, not {status}"
@@ -613,13 +763,10 @@ fn reply(c: &mut Connection, status: i64, headers: &Headers, body: &str) -> Resu
         message.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     message.push_str("Connection: close\r\n\r\n");
-    if !no_body && !c.head {
+    if !no_body && !c.head.load(Ordering::SeqCst) {
         message.push_str(body);
     }
-    c.send(message.as_bytes())?;
-    // lets the other side read everything before the end
-    let _ = c.stream.shutdown(std::net::Shutdown::Write);
-    Ok(())
+    Ok(message)
 }
 
 fn string(s: String) -> Value {
@@ -676,15 +823,174 @@ impl Stack<'_> {
             })
     }
 
-    /// Runs `f` on a connection, unless it is closed.
-    fn on_connection<T>(
-        s: &Socket,
-        f: impl FnOnce(&mut Connection) -> Result<T, String>,
-    ) -> Result<T, String> {
-        match &mut *s.open.borrow_mut() {
-            Some(Open::Connection(c)) => f(c),
+    /// The connection on top of the stack, unless it is closed.
+    fn pop_connection(&mut self) -> Result<Result<Arc<Connection>, String>, Fault> {
+        let s = self.pop_socket()?;
+        let open = s.open.borrow();
+        Ok(match &*open {
+            Some(Open::Connection(c)) => Ok(c.clone()),
             _ => Err("the connection is closed".into()),
+        })
+    }
+
+    /// Takes the arguments of a function that may wait from the stack; what is
+    /// left to do can be done by any thread.
+    pub(crate) fn job(&mut self, f: IoFn) -> Result<Job, Fault> {
+        fn on(
+            c: Result<Arc<Connection>, String>,
+            f: impl FnOnce(&Connection) -> Result<Answer, String> + Send + 'static,
+        ) -> Job {
+            Box::new(move || f(&*c?))
         }
+        fn connected(c: Connection) -> Answer {
+            Answer::Open(SocketKind::Connection, Open::Connection(Arc::new(c)))
+        }
+        let limit = self.bounds.max_string_len;
+        Ok(match f {
+            IoFn::TcpConnect => {
+                let port = self.pop_port(f, 1)?;
+                let host = self.pop_str()?.to_string();
+                Box::new(move || Connection::open(&host, port).map(connected))
+            }
+            IoFn::TcpListen => {
+                let port = self.pop_port(f, 0)?;
+                let host = self.pop_str()?.to_string();
+                Box::new(move || {
+                    let listener = TcpListener::bind((&*host, port))
+                        .map_err(|e| format!("cannot listen on {host}:{port}: {e}"))?;
+                    let open = Listening {
+                        listener,
+                        closed: AtomicBool::new(false),
+                        waiting: AtomicUsize::new(0),
+                    };
+                    let open = Open::Listener(Arc::new(open));
+                    Ok(Answer::Open(SocketKind::Listener, open))
+                })
+            }
+            IoFn::TcpAccept => {
+                let s = self.pop_socket()?;
+                let listening = match &*s.open.borrow() {
+                    Some(Open::Listener(l)) => Ok(l.clone()),
+                    _ => Err("the listener is closed".to_string()),
+                };
+                Box::new(move || listening?.accept().map(connected))
+            }
+            IoFn::TcpRead => on(self.pop_connection()?, move |c| {
+                c.reader().text(limit).map(Answer::Text)
+            }),
+            IoFn::TcpReadLine => on(self.pop_connection()?, move |c| {
+                let line = c.reader().line(limit)?;
+                String::from_utf8(line)
+                    .map(Answer::Text)
+                    .map_err(|_| "what was received is not UTF-8 text".into())
+            }),
+            IoFn::TcpWrite => {
+                let text = self.pop_str()?.to_string();
+                on(self.pop_connection()?, move |c| {
+                    c.send(text.as_bytes()).map(|()| Answer::Unit)
+                })
+            }
+            IoFn::UdpOpen => {
+                let port = self.pop_port(f, 0)?;
+                let host = self.pop_str()?.to_string();
+                Box::new(move || {
+                    let socket = UdpSocket::bind((&*host, port))
+                        .and_then(|u| u.set_read_timeout(Some(TIMEOUT)).map(|()| u))
+                        .map_err(|e| format!("cannot open {host}:{port}: {e}"))?;
+                    let open = Messages {
+                        socket,
+                        closed: AtomicBool::new(false),
+                        waiting: AtomicUsize::new(0),
+                    };
+                    Ok(Answer::Open(SocketKind::Udp, Open::Udp(Arc::new(open))))
+                })
+            }
+            IoFn::UdpSend | IoFn::UdpReceive => {
+                let to = if f == IoFn::UdpSend {
+                    let text = self.pop_str()?.to_string();
+                    let port = self.pop_port(f, 1)?;
+                    Some((self.pop_str()?.to_string(), port, text))
+                } else {
+                    None
+                };
+                let s = self.pop_socket()?;
+                let messages = match &*s.open.borrow() {
+                    Some(Open::Udp(u)) => Ok(u.clone()),
+                    _ => Err("the socket is closed".to_string()),
+                };
+                Box::new(move || {
+                    let u = messages?;
+                    let Some((host, port, text)) = to else {
+                        return u.receive();
+                    };
+                    send_to(&u.socket, &host, port, text.as_bytes())
+                        .map(|()| Answer::Unit)
+                        .map_err(|e| format!("cannot send to {host}:{port}: {e}"))
+                })
+            }
+            IoFn::HttpGet => {
+                let url = self.pop_str()?.to_string();
+                Box::new(move || {
+                    get(&url, limit)
+                        .map(|(status, body)| {
+                            Answer::Tuple(vec![Answer::Int(status), Answer::Text(body)])
+                        })
+                        .map_err(|e| format!("cannot get `{url}`: {e}"))
+                })
+            }
+            IoFn::HttpRequest => {
+                let body = self.pop_str()?.to_string();
+                let headers = self.pop_headers()?;
+                let url = self.pop_str()?.to_string();
+                let method = self.pop_str()?.to_string();
+                Box::new(move || {
+                    Url::parse(&url)
+                        .and_then(|u| exchange(&method, &u, &headers, &body, limit))
+                        .map(|(status, headers, body)| {
+                            Answer::Tuple(vec![
+                                Answer::Int(status),
+                                Answer::Map(headers),
+                                Answer::Text(body),
+                            ])
+                        })
+                        .map_err(|e| format!("cannot {method} `{url}`: {e}"))
+                })
+            }
+            IoFn::HttpRead => on(self.pop_connection()?, move |c| {
+                let (method, path, query, headers, body) = read_request(c, limit)?;
+                Ok(Answer::Tuple(vec![
+                    Answer::Text(method),
+                    Answer::Text(path),
+                    Answer::Text(query),
+                    Answer::Map(headers),
+                    Answer::Text(body),
+                ]))
+            }),
+            IoFn::HttpReply => {
+                let body = self.pop_str()?.to_string();
+                let headers = self.pop_headers()?;
+                let status = self.pop_int()?;
+                let s = self.pop_socket()?;
+                let c = match &*s.open.borrow() {
+                    Some(Open::Connection(c)) => Ok(c.clone()),
+                    _ => Err("the connection is closed".to_string()),
+                };
+                // what is wrong with the answer is known at once, and another
+                // can still be sent
+                let message = c.and_then(|c| Ok((answer(&c, status, &headers, &body)?, c)));
+                if message.is_ok() {
+                    s.open.borrow_mut().take();
+                }
+                Box::new(move || {
+                    let (message, c) = message?;
+                    c.send(message.as_bytes())?;
+                    // lets the other side read everything before the end
+                    let _ = c.stream.shutdown(Shutdown::Write);
+                    Ok(Answer::Unit)
+                })
+            }
+            _ => return Err(mismatch("unknown operation")),
+        })
     }
 
     pub(crate) fn net_call<W: Write + ?Sized>(
@@ -692,126 +998,25 @@ impl Stack<'_> {
         f: IoFn,
         out: &mut W,
     ) -> Result<(), Fault> {
-        // what was printed must be visible before a wait
-        let waits = !matches!(
-            f,
-            IoFn::Close
-                | IoFn::LocalPort
-                | IoFn::SetTimeout
-                | IoFn::UrlParse
-                | IoFn::UrlEncode
-                | IoFn::UrlDecode
-                | IoFn::UrlQuery
-        );
-        if waits {
-            out.flush()
-                .map_err(|e| fault(RuntimeErrorKind::Io, format!("write failed: {e}")))?;
-        }
-        let limit = self.bounds.max_string_len;
-        let result: Result<Value, String> = match f {
-            IoFn::TcpConnect => {
-                let port = self.pop_port(f, 1)?;
-                let host = self.pop_str()?;
-                Connection::open(&host, port)
-                    .map(|c| value(SocketKind::Connection, Open::Connection(c)))
-            }
-            IoFn::TcpListen => {
-                let port = self.pop_port(f, 0)?;
-                let host = self.pop_str()?;
-                TcpListener::bind((&*host, port))
-                    .map(|l| value(SocketKind::Listener, Open::Listener(l)))
-                    .map_err(|e| format!("cannot listen on {host}:{port}: {e}"))
-            }
-            IoFn::TcpAccept => {
-                let s = self.pop_socket()?;
-                let r = match &*s.open.borrow() {
-                    Some(Open::Listener(l)) => l
-                        .accept()
-                        .map_err(|e| format!("cannot accept a connection: {e}"))
-                        .and_then(|(s, _)| Connection::new(s)),
-                    _ => Err("the listener is closed".into()),
-                };
-                r.map(|c| value(SocketKind::Connection, Open::Connection(c)))
-            }
-            IoFn::TcpRead => {
-                let s = self.pop_socket()?;
-                Self::on_connection(&s, |c| c.text(limit)).map(string)
-            }
-            IoFn::TcpReadLine => {
-                let s = self.pop_socket()?;
-                Self::on_connection(&s, |c| c.line(limit)).and_then(|line| {
-                    String::from_utf8(line)
-                        .map(string)
-                        .map_err(|_| "what was received is not UTF-8 text".into())
-                })
-            }
-            IoFn::TcpWrite => {
-                let text = self.pop_str()?;
-                let s = self.pop_socket()?;
-                Self::on_connection(&s, |c| c.send(text.as_bytes())).map(|()| Value::Unit)
-            }
-            IoFn::UdpOpen => {
-                let port = self.pop_port(f, 0)?;
-                let host = self.pop_str()?;
-                UdpSocket::bind((&*host, port))
-                    .and_then(|u| u.set_read_timeout(Some(TIMEOUT)).map(|()| u))
-                    .map(|u| value(SocketKind::Udp, Open::Udp(u)))
-                    .map_err(|e| format!("cannot open {host}:{port}: {e}"))
-            }
-            IoFn::UdpSend => {
-                let text = self.pop_str()?;
-                let port = self.pop_port(f, 1)?;
-                let host = self.pop_str()?;
-                let s = self.pop_socket()?;
-                let r = match &*s.open.borrow() {
-                    Some(Open::Udp(u)) => send_to(u, &host, port, text.as_bytes())
-                        .map_err(|e| format!("cannot send to {host}:{port}: {e}")),
-                    _ => Err("the socket is closed".into()),
-                };
-                r.map(|()| Value::Unit)
-            }
-            IoFn::UdpReceive => {
-                let s = self.pop_socket()?;
-                let r = match &*s.open.borrow() {
-                    Some(Open::Udp(u)) => {
-                        let mut buffer = vec![0; 65536];
-                        u.recv_from(&mut buffer)
-                            .map_err(|e| format!("cannot receive: {}", problem(&e)))
-                            .and_then(|(n, from)| {
-                                buffer.truncate(n);
-                                let text = String::from_utf8(buffer)
-                                    .map_err(|_| "what was received is not UTF-8 text")?;
-                                Ok((text, from))
-                            })
-                    }
-                    _ => Err("the socket is closed".into()),
-                };
-                r.map(|(text, from)| {
-                    tuple(vec![
-                        string(text),
-                        string(from.ip().to_string()),
-                        Value::Int(i64::from(from.port())),
-                    ])
-                })
-            }
+        let value = match f {
             IoFn::Close => {
                 let s = self.pop_socket()?;
-                s.open.borrow_mut().take();
-                self.stack.push(Value::Unit);
-                return Ok(());
+                let open = s.open.borrow_mut().take();
+                if let Some(open) = open {
+                    open.wake();
+                }
+                Value::Unit
             }
             IoFn::LocalPort => {
                 let s = self.pop_socket()?;
                 let address = match &*s.open.borrow() {
-                    Some(Open::Listener(l)) => l.local_addr(),
+                    Some(Open::Listener(l)) => l.listener.local_addr(),
                     Some(Open::Connection(c)) => c.stream.local_addr(),
-                    Some(Open::Udp(u)) => u.local_addr(),
+                    Some(Open::Udp(u)) => u.socket.local_addr(),
                     None => Err(ErrorKind::NotConnected.into()),
                 };
                 // 0: closed
-                self.stack
-                    .push(Value::Int(address.map_or(0, |a| i64::from(a.port()))));
-                return Ok(());
+                Value::Int(address.map_or(0, |a| i64::from(a.port())))
             }
             IoFn::SetTimeout => {
                 let n = self.pop_int()?;
@@ -825,7 +1030,7 @@ impl Stack<'_> {
                         .stream
                         .set_read_timeout(time)
                         .and_then(|()| c.stream.set_write_timeout(time)),
-                    Some(Open::Udp(u)) => u.set_read_timeout(time),
+                    Some(Open::Udp(u)) => u.socket.set_read_timeout(time),
                     _ => Ok(()),
                 };
                 done.map_err(|e| {
@@ -834,55 +1039,11 @@ impl Stack<'_> {
                         format!("`set_timeout` refused {n}: {e}"),
                     )
                 })?;
-                self.stack.push(Value::Unit);
-                return Ok(());
-            }
-            IoFn::HttpGet => {
-                let url = self.pop_str()?;
-                get(&url, limit)
-                    .map(|(status, body)| tuple(vec![Value::Int(status), string(body)]))
-                    .map_err(|e| format!("cannot get `{url}`: {e}"))
-            }
-            IoFn::HttpRequest => {
-                let body = self.pop_str()?;
-                let headers = self.pop_headers()?;
-                let url = self.pop_str()?;
-                let method = self.pop_str()?;
-                Url::parse(&url)
-                    .and_then(|u| exchange(&method, &u, &headers, &body, limit))
-                    .map(|(status, headers, body)| {
-                        tuple(vec![Value::Int(status), map(headers), string(body)])
-                    })
-                    .map_err(|e| format!("cannot {method} `{url}`: {e}"))
-            }
-            IoFn::HttpRead => {
-                let s = self.pop_socket()?;
-                Self::on_connection(&s, |c| read_request(c, limit)).map(
-                    |(method, path, query, headers, body)| {
-                        tuple(vec![
-                            string(method),
-                            string(path),
-                            string(query),
-                            map(headers),
-                            string(body),
-                        ])
-                    },
-                )
-            }
-            IoFn::HttpReply => {
-                let body = self.pop_str()?;
-                let headers = self.pop_headers()?;
-                let status = self.pop_int()?;
-                let s = self.pop_socket()?;
-                let r = Self::on_connection(&s, |c| reply(c, status, &headers, &body));
-                if r.is_ok() {
-                    s.open.borrow_mut().take();
-                }
-                r.map(|()| Value::Unit)
+                Value::Unit
             }
             IoFn::UrlParse => {
                 let text = self.pop_str()?;
-                Url::parse(&text).map(|u| {
+                let r = Url::parse(&text).map(|u| {
                     tuple(vec![
                         string(u.scheme),
                         string(u.host),
@@ -890,20 +1051,22 @@ impl Stack<'_> {
                         string(u.path),
                         string(u.query),
                     ])
-                })
+                });
+                self.push_result(r);
+                return Ok(());
             }
             IoFn::UrlEncode => {
                 let text = self.pop_str()?;
                 let keep = |b: u8| b.is_ascii_alphanumeric() || b"-._~".contains(&b);
-                let v = self.text(encode(&text, keep))?;
-                self.stack.push(v);
-                return Ok(());
+                self.text(encode(&text, keep))?
             }
             IoFn::UrlDecode => {
                 let text = self.pop_str()?;
-                decode(&text)
+                let r = decode(&text)
                     .map(string)
-                    .ok_or_else(|| format!("{text:?} is not correctly encoded"))
+                    .ok_or_else(|| format!("{text:?} is not correctly encoded"));
+                self.push_result(r);
+                return Ok(());
             }
             IoFn::UrlQuery => {
                 let text = self.pop_str()?;
@@ -920,12 +1083,17 @@ impl Stack<'_> {
                 if found.len() > self.bounds.max_collection_len {
                     return Err(self.bounds.too_large());
                 }
-                self.stack.push(map(found));
+                map(found)
+            }
+            _ => {
+                let job = self.job(f)?;
+                // what was printed must be visible before a wait
+                crate::library::flush(out)?;
+                self.push_result(job().map(Answer::into_value));
                 return Ok(());
             }
-            _ => return Err(mismatch("unknown operation")),
         };
-        self.push_result(result);
+        self.stack.push(value);
         Ok(())
     }
 }
@@ -1009,13 +1177,13 @@ mod tests {
     }
 
     /// What a connection that receives `bytes`, then the end, makes of them.
-    fn received<T>(bytes: &[u8], f: impl FnOnce(&mut Connection) -> T) -> T {
+    fn received<T>(bytes: &[u8], f: impl FnOnce(&Connection) -> T) -> T {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut a = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let mut c = Connection::new(listener.accept().unwrap().0).unwrap();
+        let c = Connection::new(listener.accept().unwrap().0).unwrap();
         a.write_all(bytes).unwrap();
         a.shutdown(std::net::Shutdown::Write).unwrap();
-        f(&mut c)
+        f(&c)
     }
 
     #[test]
@@ -1065,6 +1233,7 @@ mod tests {
     #[test]
     fn text_is_not_cut_inside_a_character() {
         received("aé".as_bytes(), |c| {
+            let mut c = c.reader();
             c.fill().unwrap();
             let last = c.buffer.pop().unwrap();
             assert_eq!(c.text(10).unwrap(), "a");
@@ -1073,15 +1242,16 @@ mod tests {
             assert_eq!(c.text(10).unwrap_err(), END);
         });
         received(b"\xff", |c| {
-            assert!(c.text(10).unwrap_err().contains("UTF-8"))
+            assert!(c.reader().text(10).unwrap_err().contains("UTF-8"))
         });
         received(b"a\r\n\nlast", |c| {
+            let mut c = c.reader();
             assert_eq!(c.line(10).unwrap(), b"a");
             assert_eq!(c.line(10).unwrap(), b"");
             assert_eq!(c.line(10).unwrap(), b"last");
             assert_eq!(c.line(10).unwrap_err(), END);
         });
-        received(&[b'x'; 100], |c| assert!(c.line(10).is_err()));
+        received(&[b'x'; 100], |c| assert!(c.reader().line(10).is_err()));
     }
 
     #[test]

@@ -1,0 +1,69 @@
+// five slow visitors and a fast one, served together
+let listener = unwrap(tcp_listen("127.0.0.1", 0));
+let port = local_port(listener);
+
+async fn serve(visitor: Connection) {
+    match await http_read(visitor) {
+        Ok((method, path, query, headers, body)) => {
+            await sleep(100);
+            let _ = await http_reply(visitor, 200, {}, "hello {path}");
+        }
+        Err(why) => { print("server: {why}"); }
+    }
+}
+async fn server(n: Int) {
+    for i in 0..n {
+        serve(unwrap(await tcp_accept(listener)));
+    }
+}
+async fn slow(n: Int) -> String {
+    let c = unwrap(await tcp_connect("127.0.0.1", port));
+    unwrap(await tcp_write(c, "GET /{n} HT"));
+    await sleep(800);
+    unwrap(await tcp_write(c, "TP/1.1\r\n\r\n"));
+    return unwrap(await tcp_read_line(c));
+}
+async fn fast() -> Result<(Int, String), String> {
+    return await http_get("http://127.0.0.1:{port}/fast");
+}
+let start = clock();
+let s = server(6);
+let slows = [slow(1), slow(2), slow(3), slow(4), slow(5)];
+await sleep(50);
+let f = fast();
+print(await f);
+print(clock() - start < 700);
+for x in slows { print(await x); }
+print(clock() - start < 3_000);
+await s;
+
+// read and write one connection at the same time
+let mine = unwrap(tcp_connect("127.0.0.1", port));
+let other = unwrap(tcp_accept(listener));
+async fn listen(c: Connection) -> Result<String, String> {
+    return await tcp_read_line(c);
+}
+let heard = listen(mine);
+yield_now();
+unwrap(await tcp_write(mine, "ping\n"));
+print(await tcp_read_line(other));
+unwrap(await tcp_write(other, "pong\n"));
+print(await heard);
+
+// closing ends what waits
+let again = listen(mine);
+yield_now();
+close(mine);
+print(is_err(await again));
+async fn accept() -> Bool { return is_err(await tcp_accept(listener)); }
+let l = accept();
+await sleep(20);
+close(listener);
+print(await l);
+let u = unwrap(udp_open("0.0.0.0", 0));
+set_timeout(u, 0);
+async fn receive() -> Result<(String, String, Int), String> { return await udp_receive(u); }
+let r = receive();
+await sleep(20);
+close(u);
+print(await r);

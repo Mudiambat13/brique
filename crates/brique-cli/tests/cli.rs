@@ -1634,6 +1634,8 @@ fn the_server_example() {
         let _ = s.read_to_string(&mut text);
         text
     };
+    // says nothing, and keeps nobody waiting
+    let _silent = std::net::TcpStream::connect(&address).unwrap();
     let answers = [
         ask("GET / HTTP/1.1\r\n\r\n"),
         ask("GET /hello?name=%3Cb%3EJo HTTP/1.1\r\n\r\n"),
@@ -1763,5 +1765,44 @@ fn the_shop_example() {
         "{}",
         stderr(&o)
     );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn several_visitors_at_once() {
+    let dir = new_dir("visitors");
+    let src = fs::read_to_string(root().join("tests/network_tasks.bq")).unwrap();
+    let want = fs::read_to_string(root().join("tests/network_tasks.expected")).unwrap();
+    let (out, err, code) = three_ways(&dir, &src, &["--allow-net"], &[]);
+    assert_eq!((out, err.as_str(), code), (want, "", 0));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Waiting for somebody is not turning round for nothing.
+#[test]
+fn the_step_limit_starts_again_after_a_wait() {
+    let dir = new_dir("steps");
+    let busy = "async fn spin() { loop { yield_now(); } }\nlet t = spin();\nawait sleep(1);\nprint(\"awake\");\nawait t;\n";
+    let patient =
+        "for i in 0..40 {\n    for j in 0..100 { }\n    await sleep(1);\n}\nprint(\"done\");\n";
+    for (src, out, code) in [(busy, "", 3), (patient, "done\n", 0)] {
+        let file = dir.join("steps.bq");
+        fs::write(&file, src).unwrap();
+        for extra in [&[][..], &["--native"][..]] {
+            if !extra.is_empty() && !cfg!(feature = "native") {
+                continue;
+            }
+            let o = brique()
+                .args(["run", "--max-steps", "3000"])
+                .args(extra)
+                .arg(&file)
+                .output()
+                .unwrap();
+            assert_eq!(o.status.code(), Some(code), "{src}: {}", stderr(&o));
+            if code == 0 {
+                assert_eq!(stdout(&o), out);
+            }
+        }
+    }
     fs::remove_dir_all(&dir).unwrap();
 }

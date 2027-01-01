@@ -310,8 +310,9 @@ Ada Lovelace
 ```
 
 `http_get` et `http_request` interrogent d'autres serveurs ; `tcp_listen`,
-`http_read` et `http_reply` en font un. Il n'y a pas encore de `https`, et un serveur
-répond à un client à la fois. [`examples/server.bq`](examples/server.bq) est un petit
+`http_read` et `http_reply` en font un, et `await http_read(visiteur)` le laisse
+répondre aux autres pendant ce temps. Il n'y a pas encore de `https`.
+[`examples/server.bq`](examples/server.bq) est un petit
 site web :
 
 ```sh

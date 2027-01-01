@@ -45,8 +45,8 @@ HTTP messages are treated as untrusted data too: headers are limited to 64 KiB a
 bodies to the size of a string, malformed or ambiguous messages (two lengths, a
 length and chunks) are refused, and a program cannot send a header that contains a
 new line. All of this gives an `Err`, which does not stop a server. The server
-functions are simple, one client at a time and with no total time limit for a
-request: do not expose them to the Internet without a real web server in front.
+functions are simple: no total time limit for a request, and no limit on the number
+of visitors. Do not expose them to the Internet without a real web server in front.
 
 ## Resource limits
 

@@ -271,7 +271,7 @@ pub const FUNCTIONS: &[Builtin] = &[
     b("os_name", "os_name() -> String", "`\"linux\"`, `\"macos\"`, `\"windows\"`..."),
     b("now", "now() -> Int", "The date and time, in milliseconds since 1970."),
     b("clock", "clock() -> Int", "Milliseconds that never go back, to measure a duration."),
-    b("sleep", "sleep(milliseconds: Int) -> Unit", "Waits."),
+    b("sleep", "sleep(milliseconds: Int) -> Unit", "Waits. `await sleep(..)` lets the other tasks run."),
     b("format_date", "format_date(time: Int) -> String", "A date from `now()`, as in `2026-12-31T21:22:00Z` (universal time)."),
     b("parse_date", "parse_date(text: String) -> Result<Int, String>", "The opposite of `format_date`; the time may be left out."),
     b("date_parts", "date_parts(time: Int) -> (Int, Int, Int, Int, Int, Int)", "Year, month, day, hour, minute and second, in universal time."),

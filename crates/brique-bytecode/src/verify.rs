@@ -205,7 +205,7 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
                 }
             }
             // These push values of enum 0, which must be shaped like `Result`.
-            Op::Io(..) | Op::Str(..) if pushes_result(op) => {
+            Op::Io(..) | Op::IoStart(..) | Op::Str(..) if pushes_result(op) => {
                 let ok = module.enums.first().is_some_and(|d| {
                     d.variants.len() == 2 && d.variants.iter().all(|v| v.arity == 1)
                 });
@@ -330,7 +330,7 @@ fn verify_function(module: &Module, f: &crate::Function) -> FnResult<()> {
 /// Library instructions that construct a `Result` (a value of enum 0).
 fn pushes_result(op: Op) -> bool {
     match op {
-        Op::Io(f) => f.returns_result(),
+        Op::Io(f) | Op::IoStart(f) => f.returns_result(),
         Op::Str(f) => f.returns_result(),
         _ => false,
     }

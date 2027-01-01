@@ -6,9 +6,11 @@
 pub mod library;
 mod net;
 mod system;
+mod wait;
 
 pub use library::{Bounds, Fault, Stack};
 pub use net::Socket;
+pub use wait::Waits;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

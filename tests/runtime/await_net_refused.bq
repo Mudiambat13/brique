@@ -1,0 +1,2 @@
+// runtime-error: `http_get` refused
+print(await http_get("http://127.0.0.1"));

@@ -10,7 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use brique_types::IoFn;
 
-use crate::library::{fault, mismatch, Fault, Stack};
+use crate::library::{fault, flush, mismatch, Fault, Stack};
+use crate::net::{Answer, Job};
 use crate::{EnumVal, RuntimeErrorKind, Value};
 
 /// What the functions gave that depends on more than their arguments: the
@@ -42,6 +43,16 @@ pub(crate) fn journaled(f: IoFn) -> bool {
         f,
         IoFn::ReadLine | IoFn::Now | IoFn::Clock | IoFn::Sleep | IoFn::Random | IoFn::RandomInt
     )
+}
+
+/// Is there a journal?
+pub(crate) fn journaling() -> bool {
+    JOURNAL.with_borrow(Option::is_some)
+}
+
+/// A time to wait; nothing if it is negative.
+pub(crate) fn milliseconds_long(n: i64) -> Duration {
+    Duration::from_millis(u64::try_from(n).unwrap_or(0))
 }
 
 pub(crate) fn replay() -> Option<Value> {
@@ -200,6 +211,61 @@ impl Stack<'_> {
         Ok(Value::List(Rc::new(items?)))
     }
 
+    /// Like [`Stack::job`], for all the functions that may wait but `sleep`.
+    pub(crate) fn system_job(&mut self, f: IoFn) -> Result<Job, Fault> {
+        let limit = self.bounds.max_string_len;
+        let too_long = move || format!("more text than the limit of {limit} bytes");
+        Ok(match f {
+            IoFn::ReadLine => Box::new(move || {
+                let mut line = String::new();
+                match std::io::stdin().read_line(&mut line) {
+                    Ok(0) => Err("end of input".to_string()),
+                    Ok(_) => {
+                        line.truncate(line.trim_end_matches(['\n', '\r']).len());
+                        if line.len() > limit {
+                            return Err(too_long());
+                        }
+                        Ok(Answer::Text(line))
+                    }
+                    Err(e) => Err(format!("cannot read standard input: {e}")),
+                }
+            }),
+            IoFn::RunCommand => {
+                let Value::List(list) = self.pop()? else {
+                    return Err(mismatch("expected a list"));
+                };
+                let program = self.pop_str()?.to_string();
+                let mut command = std::process::Command::new(&program);
+                for a in list.iter() {
+                    let Value::Str(a) = a else {
+                        return Err(mismatch("expected a String"));
+                    };
+                    command.arg(&**a);
+                }
+                Box::new(move || {
+                    let o = command
+                        .output()
+                        .map_err(|e| format!("cannot run `{program}`: {e}"))?;
+                    let text = |b: &[u8]| {
+                        let text = String::from_utf8_lossy(b).into_owned();
+                        if text.len() > limit {
+                            return Err(format!("`{program}` wrote {}", too_long()));
+                        }
+                        Ok(Answer::Text(text))
+                    };
+                    // no code: ended by a signal
+                    let code = o.status.code().map_or(-1, i64::from);
+                    Ok(Answer::Tuple(vec![
+                        Answer::Int(code),
+                        text(&o.stdout)?,
+                        text(&o.stderr)?,
+                    ]))
+                })
+            }
+            _ => self.job(f)?,
+        })
+    }
+
     /// The functions of the `IO` instruction that are not about reading and
     /// writing.
     pub(crate) fn system_call<W: Write + ?Sized>(
@@ -207,11 +273,6 @@ impl Stack<'_> {
         f: IoFn,
         out: &mut W,
     ) -> Result<(), Fault> {
-        // what was printed must be visible before a wait
-        let mut flush = || {
-            out.flush()
-                .map_err(|e| fault(RuntimeErrorKind::Io, format!("write failed: {e}")))
-        };
         let value = match f {
             IoFn::ListDir => {
                 let path = self.pop_str()?;
@@ -297,33 +358,11 @@ impl Stack<'_> {
                     fields: value.into_iter().collect(),
                 }))
             }
-            IoFn::RunCommand => {
-                let Value::List(list) = self.pop()? else {
-                    return Err(mismatch("expected a list"));
-                };
-                let program = self.pop_str()?;
-                let mut command = std::process::Command::new(&*program);
-                for a in list.iter() {
-                    let Value::Str(a) = a else {
-                        return Err(mismatch("expected a String"));
-                    };
-                    command.arg(&**a);
-                }
-                flush()?;
-                let r = match command.output() {
-                    Ok(o) => {
-                        let text = |b: &[u8]| self.text(String::from_utf8_lossy(b).into_owned());
-                        // no code: ended by a signal
-                        let code = Value::Int(o.status.code().map_or(-1, i64::from));
-                        Ok(Value::Tuple(Rc::from(vec![
-                            code,
-                            text(&o.stdout)?,
-                            text(&o.stderr)?,
-                        ])))
-                    }
-                    Err(e) => Err(format!("cannot run `{program}`: {e}")),
-                };
-                self.push_result(r);
+            IoFn::ReadLine | IoFn::RunCommand => {
+                let job = self.system_job(f)?;
+                // what was printed must be visible before a wait
+                flush(out)?;
+                self.push_result(job().map(Answer::into_value));
                 return Ok(());
             }
             IoFn::Exit => {
@@ -347,8 +386,8 @@ impl Stack<'_> {
             }
             IoFn::Sleep => {
                 let n = self.pop_int()?;
-                flush()?;
-                std::thread::sleep(Duration::from_millis(u64::try_from(n).unwrap_or(0)));
+                flush(out)?;
+                std::thread::sleep(milliseconds_long(n));
                 Value::Unit
             }
             IoFn::FormatDate => {

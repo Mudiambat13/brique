@@ -212,7 +212,7 @@ Standard output is flushed before `read_line` waits, so prompts appear first.
 A failure (missing file, no permission, text that is not UTF-8, ...) is an `Err`
 holding a message; the message comes partly from the operating system, so do not
 depend on its exact text. Exceeding the string size limit is still a run-time
-error. A user function with one of these names takes precedence.
+error, except for `read_line`. A user function with one of these names takes precedence.
 
 ```
 match read_file("notes.txt") {
@@ -277,7 +277,7 @@ still needs a `return` after it.
 |---|---|---|
 | `now()` | → Int | milliseconds since 1970-01-01, universal time |
 | `clock()` | → Int | milliseconds from an unspecified start; never goes back |
-| `sleep(milliseconds)` | Int → Unit | the whole program waits, all its tasks included |
+| `sleep(milliseconds)` | Int → Unit | `await sleep(..)` lets the other tasks run |
 | `format_date(time)` | Int → String | `"2026-12-31T21:22:00Z"` |
 | `parse_date(text)` | String → Result<Int, String> | `"2026-12-31"`, alone or with `T` or a space and `21:22` or `21:22:00` |
 | `date_parts(time)` | Int → (Int, Int, Int, Int, Int, Int) | year, month, day, hour, minute, second |
@@ -316,8 +316,10 @@ Call `close` when you have finished. What you forget is closed once no variable
 holds it, at the latest when the function that holds it returns.
 
 Listening on `"127.0.0.1"` accepts only this computer; `"0.0.0.0"` accepts the
-whole network. These functions wait for real: the other tasks of the program wait
-too, so a server answers one client at a time.
+whole network.
+
+With `await` before them, the functions that wait let the other tasks run, so a
+server can answer several clients at once: see [Waiting](#waiting-without-stopping-the-others).
 
 #### HTTP
 
@@ -443,10 +445,43 @@ task returns its (copied) result, so a task can be awaited more than once.
 - A task can only await tasks it created or was handed, so tasks cannot wait
   for each other in a circle. The VM still reports a deadlock as a run-time
   error (only reachable with hand-made bytecode).
-- Blocking calls such as `read_line` block every task.
+- A function that waits stops every task, unless `await` is written before it; see
+  below.
 - `brique test` awaits `async fn test_*` functions.
 - In native code each task has a stack of 64 MB, of which only the part used
   takes memory; see [native code](../native.md).
+
+#### Waiting without stopping the others
+
+`await` also goes before the built-in functions that wait for something outside the
+program. It gives the same result, and the other tasks run meanwhile:
+
+```
+async fn welcome(visitor: Connection) {
+    match await http_read(visitor) {
+        Ok((method, path, query, headers, body)) => {
+            await http_reply(visitor, 200, {}, "You asked for {path}");
+        }
+        Err(why) => { close(visitor); }
+    }
+}
+loop {
+    welcome(unwrap(await tcp_accept(listener)));    // not awaited: on to the next one
+}
+```
+
+* These functions are `sleep`, `read_line`, `run_command`, `tcp_connect`,
+  `tcp_accept`, `tcp_read`, `tcp_read_line`, `tcp_write`, `udp_send`,
+  `udp_receive`, `http_get`, `http_request`, `http_read` and `http_reply`.
+* `await http_read(c)?` means `(await http_read(c))?`.
+* Your code is still run by one thread, and another task only takes over at an
+  `await` or a `yield_now()`: between two of them, nobody changes your variables.
+* The tasks go on in the order in which their waits end, which is not always the
+  same.
+* A connection can be read by one task while another writes. `close` ends what
+  other tasks wait for on it.
+* Each of these calls counts as a task in the limits above, and uses a thread of the
+  system while it waits (`sleep` does not).
 
 ### Maps and sets
 
