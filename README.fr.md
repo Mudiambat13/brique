@@ -11,7 +11,7 @@ exécution prévisible et d'un bytecode vérifié. Il a son propre analyseur, so
 vérificateur de types, son bytecode, sa machine virtuelle, un générateur de code
 natif fondé sur Cranelift, et son gestionnaire de paquets, Stone.
 
-> **État :** 0.14.0, avant la première version stable. Jusqu'à la 1.0.0, chaque
+> **État :** 0.15.0, avant la première version stable. Jusqu'à la 1.0.0, chaque
 > version peut changer le langage : voir le [journal des versions](CHANGELOG.md)
 > (en anglais).
 
@@ -422,6 +422,10 @@ détails.
 ## VS Code
 
 ![Un programme BRIQUE dans VS Code, avec une erreur soulignée](docs/images/vscode.png)
+
+`F9` puis `F5` arrêtent un programme sur une ligne et montrent ses variables :
+
+![Un programme arrêté sur une ligne, avec ses variables](docs/images/vscode-debug.png)
 
 L'extension colore les fichiers `.bq`, montre les erreurs pendant que vous écrivez,
 complète les noms, et donne les types et les définitions. [Guide d'installation](docs/fr/vscode.md).

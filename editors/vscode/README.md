@@ -27,6 +27,10 @@ this line and shows its variables. F10 goes to the next line, F11 into a functio
 Shift+F11 out of it. A run-time error stops the program where it happens. When the program
 waits for a line (`read_line`), write it at the bottom of the debug console.
 
+For a condition, right-click left of a line number, choose *Add Conditional Breakpoint*
+and write it, such as `price > 1000`. Conditions and the debug console take variables,
+operators, `len` and `contains`, not your functions.
+
 In a project, F5 runs the project's program. Arguments and permissions go in
 `.vscode/launch.json`:
 
@@ -48,8 +52,8 @@ In a project, F5 runs the project's program. Arguments and permissions go in
 
 `allow` takes `fs`, `env`, `run`, `net` and `ffi`, like the `--allow-` options of
 `brique run`. `"program": "${file}"` runs the open file, and `"stopOnEntry": true` stops
-at the first line. Breakpoints with a condition and changing a value are not there yet,
-and executables made by `brique build` cannot be debugged.
+at the first line. Changing a value is not possible yet, and
+executables made by `brique build` cannot be debugged.
 
 ## If errors are not shown
 

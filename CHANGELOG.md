@@ -6,10 +6,15 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.15.0] - 2027-01-01
+
+Programs can be debugged in VS Code: stop on a line, see the variables, go on step by step.
+
 ### Added
-- A debugger in VS Code: breakpoints, steps, calls in progress, variables, and a stop where
-  a run-time error happens. F5 starts it. `brique debug` offers the same to other editors,
-  through the Debug Adapter Protocol.
+- A debugger in VS Code: breakpoints, with a condition if wanted, steps, calls in
+  progress, variables, and a stop where a run-time error happens. F5 starts it. `brique debug` offers the same to other editors,
+  through the Debug Adapter Protocol. Conditions and the debug console calculate with
+  variables, operators, `len` and `contains`.
 
 ## [0.14.0] - 2027-01-01
 

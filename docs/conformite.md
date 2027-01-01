@@ -142,7 +142,7 @@ cahier, marchent aussi.
 | LSP | ✅ | diagnostics, complétion, survol, définitions, références, renommage, plan, mise en forme |
 | Extension VS Code, coloration | 🟡 | passe par `brique lsp` ; essayée dans VS Code (code-server) ; pas dans la boutique |
 | Autocomplétion, aller à la définition, références | ✅ | |
-| Débogage | 🟡 | points d'arrêt, pas à pas, variables, erreurs ; pas de conditions ni de code natif |
+| Débogage | 🟡 | points d'arrêt, pas à pas, conditions, variables, erreurs ; pas le code natif |
 
 ## Sections 16 et 17 : tests et sécurité
 
@@ -169,7 +169,7 @@ d'exemples complets (`examples/` contient `hello.bq`, `notes.bq`, `server.bq`, `
 ## Sections 19 et 20 : jalons et Git
 
 Le cahier ne considère un jalon terminé que lorsque ses tests d'acceptation
-passent. Les tags 0.5.0 à 0.14.0 couvrent des périmètres réduits.
+passent. Les tags 0.5.0 à 0.15.0 couvrent des périmètres réduits.
 
 | Jalon | État | Manque |
 |---|---|---|

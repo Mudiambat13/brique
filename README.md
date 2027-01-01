@@ -11,7 +11,7 @@ predictable execution and a verified bytecode architecture. It has its own
 lexer, parser, type checker, bytecode format, verifier and virtual machine, a
 native backend powered by Cranelift, and its own package manager, Stone.
 
-> **Status:** 0.14.0, before the first stable release. Until 1.0.0, any version
+> **Status:** 0.15.0, before the first stable release. Until 1.0.0, any version
 > may change the language: see the [changelog](CHANGELOG.md).
 
 ```rust bq
@@ -517,6 +517,10 @@ details.
 
 ![A BRIQUE program in VS Code, with an error underlined](docs/images/vscode.png)
 
+F9 and F5 stop a program on a line and show its variables:
+
+![A program stopped on a line, with its variables](docs/images/vscode-debug.png)
+
 The extension colors `.bq` files, shows errors while you type, completes names, and
 shows types and definitions. To install it,
 see [editors/vscode](editors/vscode/README.md).
@@ -575,6 +579,7 @@ examples of this page are run by the tests.
 | 0.12.0 | Patterns in `let`, strings on several lines, a tutorial in French | ✅ |
 | 0.13.0 | Renaming in editors, servers for several visitors, a tutorial in English | ✅ |
 | 0.14.0 | `https` to ask other servers, JSON | ✅ |
+| 0.15.0 | Debugger for VS Code | ✅ |
 | 1.0.0 | Stable language | Planned |
 
 Next: more examples.

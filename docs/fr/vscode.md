@@ -109,7 +109,9 @@ contient. Il faut BRIQUE 0.15.0 ou plus récent.
 | `Maj+F5` | arrêter le programme |
 
 * Passez la souris sur une variable pour voir sa valeur. En bas, la **console de
-  débogage** accepte aussi `article.nom` ou `liste[0]`, mais pas encore de calcul.
+  débogage** calcule aussi : `article.nom`, `prix * 3`, `len(liste) > 2`.
+* Pour ne s'arrêter que dans un cas, faites un clic droit à gauche du numéro de ligne,
+  puis **Ajouter un point d'arrêt conditionnel**, et écrivez par exemple `prix > 1000`.
 * Une erreur à l'exécution arrête le programme sur sa ligne, avec ses variables.
 * Quand le programme attend une ligne (`read_line`), écrivez-la en bas de la console
   de débogage.
@@ -138,8 +140,11 @@ des permissions, créez le fichier `.vscode/launch.json` :
 options `--allow-` de `brique run`. `"stopOnEntry": true` arrête à la première ligne,
 et `"program": "${file}"` lance le fichier ouvert.
 
-Il n'y a pas encore de points d'arrêt avec une condition, ni de changement d'une
-valeur pendant l'arrêt. Le débogueur utilise la machine virtuelle : il ne sert pas
+Les conditions et la console acceptent les variables, les opérateurs, `len` et
+`contains`, mais pas vos fonctions. Une condition impossible à calculer arrête le
+programme, et la console dit pourquoi.
+
+On ne peut pas encore changer une valeur pendant l'arrêt. Le débogueur utilise la machine virtuelle : il ne sert pas
 pour un exécutable de `brique build`.
 
 ## Réglages
