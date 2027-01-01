@@ -1,0 +1,36 @@
+import shop::stock;
+
+fn example() -> Result<List<stock::Item>, String> {
+    return stock::add(stock::add([], "Soap", 10, 500)?, "Sugar 1 kg", 4, 3_000);
+}
+
+fn test_add() -> Result<Unit, String> {
+    let s = example()?;
+    assert(len(s) == 2);
+    assert(stock::value(s) == 17_000);
+    // the same item: the quantity grows, the price changes
+    let t = stock::add(s, "Soap", 5, 600)?;
+    assert(len(t) == 2);
+    assert(t[0] == stock::Item { name: "Soap", quantity: 15, price: 600 });
+    assert(is_err(stock::add(s, "a;b", 1, 1)));
+    assert(is_err(stock::add(s, "Rice", 0, 1)));
+    return Ok();
+}
+
+fn test_sell() -> Result<Unit, String> {
+    let s = example()?;
+    assert(stock::sell(s, "Soap", 3)?[0].quantity == 7);
+    assert(is_err(stock::sell(s, "Soap", 11)));
+    assert(is_err(stock::sell(s, "Soap", -1)));
+    assert(is_err(stock::sell(s, "Rice", 1)));
+    return Ok();
+}
+
+fn test_text() -> Result<Unit, String> {
+    let s = example()?;
+    assert(stock::to_text(s) == "Soap;10;500\nSugar 1 kg;4;3000\n");
+    assert(stock::from_text(stock::to_text(s))? == s);
+    assert(is_err(stock::from_text("Soap;10")));
+    assert(is_err(stock::from_text("Soap;ten;500")));
+    return Ok();
+}

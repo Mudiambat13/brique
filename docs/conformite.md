@@ -164,7 +164,7 @@ cahier, marchent aussi.
 VM, code natif et Stone existent. En français : présentation, installation,
 extension VS Code, référence du langage, Stone, code natif et architecture.
 Manquent : philosophie du langage, page sur la bibliothèque standard, et plus
-d'exemples complets (`examples/` contient `hello.bq`, `notes.bq`, `server.bq` et `boutique`).
+d'exemples complets (`examples/` contient `hello.bq`, `notes.bq`, `server.bq`, `boutique` et `shop`).
 
 ## Sections 19 et 20 : jalons et Git
 
@@ -186,5 +186,5 @@ passent. Les tags 0.5.0 à 0.12.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Le tutoriel en anglais, et d'autres exemples.
+1. `https`, et d'autres exemples.
 2. Renommage et références dans le serveur de langage.

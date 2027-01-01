@@ -544,10 +544,11 @@ examples of this page are run by the tests.
 | 0.12.0 | Patterns in `let`, strings on several lines, a tutorial in French | ✅ |
 | 1.0.0 | Stable language | Planned |
 
-Next: the tutorial in English (it is in French for now) and more examples.
+Next: `https`, and more examples.
 
 ## Documentation
 
+- **[Learn BRIQUE step by step](docs/tutorial.md)**, for people who have never programmed
 - [Language reference](docs/specification/language.md)
 - [Grammar (EBNF)](docs/specification/grammar.ebnf)
 - [Stone, the package manager](docs/stone.md)

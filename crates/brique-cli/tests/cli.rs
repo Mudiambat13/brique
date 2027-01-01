@@ -1221,7 +1221,12 @@ fn build_makes_an_executable_that_runs_alone() {
 fn the_examples_of_the_readme_run() {
     let dir = std::env::temp_dir().join(format!("brique-readme-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    for name in ["README.md", "README.fr.md", "docs/fr/tutoriel.md"] {
+    for name in [
+        "README.md",
+        "README.fr.md",
+        "docs/fr/tutoriel.md",
+        "docs/tutorial.md",
+    ] {
         let text = fs::read_to_string(root().join(name)).unwrap();
         let text = text.replace("\r\n", "\n");
         let mut n = 0;
@@ -1650,34 +1655,76 @@ fn the_server_example() {
     assert!(answers[3].starts_with("HTTP/1.1 404 "), "{answers:?}");
 }
 
-/// The tutorial shows parts of `examples/boutique`: they must be the same.
-#[test]
-fn the_tutorial_shows_the_real_application() {
-    let app = root().join("examples/boutique");
-    let text = fs::read_to_string(root().join("docs/fr/tutoriel.md")).unwrap();
+/// A tutorial shows parts of its application: they must be the same.
+fn shows_the_real_application(guide: &str, app: &str, mark: &str) {
+    let app = root().join("examples").join(app);
+    let text = fs::read_to_string(root().join(guide)).unwrap();
     let mut n = 0;
-    for block in text
-        .split("bq` :\n\n```rust\n")
-        .collect::<Vec<_>>()
-        .windows(2)
-    {
+    for block in text.split(mark).collect::<Vec<_>>().windows(2) {
         let file = format!("{}bq", block[0].rsplit('`').next().unwrap());
         let code = block[1].split("\n```").next().unwrap();
         let whole = fs::read_to_string(app.join(&file)).unwrap();
         assert!(whole.contains(code), "{file} does not contain:\n{code}");
         n += 1;
     }
-    assert!(n >= 8, "only {n} parts found");
+    assert!(n >= 8, "only {n} parts found in {guide}");
 }
 
 #[test]
-fn the_shop_example() {
+fn the_tutorials_show_the_real_applications() {
+    shows_the_real_application("docs/fr/tutoriel.md", "boutique", "bq` :\n\n```rust\n");
+    shows_the_real_application("docs/tutorial.md", "shop", "bq`:\n\n```rust\n");
+}
+
+/// What the two versions of the application say.
+struct Shop {
+    folder: &'static str,
+    guide: &'static str,
+    add: &'static str,
+    sell: &'static str,
+    list: &'static str,
+    /// Names of the fields of the forms.
+    fields: [&'static str; 3],
+    shown: &'static str,
+    /// When only five are left.
+    left: &'static str,
+}
+
+#[test]
+fn the_shop_of_the_french_tutorial() {
+    shop(&Shop {
+        folder: "boutique",
+        guide: "docs/fr/tutoriel.md",
+        add: "ajouter",
+        sell: "vendre",
+        list: "liste",
+        fields: ["nom", "quantite", "prix"],
+        shown: "Savon : 7 à 500 FC\nSucre 1 kg : 4 à 3000 FC\nValeur du stock : 15500 FC\n",
+        left: "il ne reste que 5 Savon",
+    });
+}
+
+#[test]
+fn the_shop_of_the_english_tutorial() {
+    shop(&Shop {
+        folder: "shop",
+        guide: "docs/tutorial.md",
+        add: "add",
+        sell: "sell",
+        list: "list",
+        fields: ["name", "quantity", "price"],
+        shown: "Soap: 7 at $500\nSugar 1 kg: 4 at $3000\nValue of the stock: $15500\n",
+        left: "only 5 Soap left",
+    });
+}
+
+fn shop(t: &Shop) {
     use std::io::{BufRead, BufReader, Read, Write};
-    let dir = new_dir("shop");
+    let dir = new_dir(t.folder);
     for folder in ["src", "tests"] {
         fs::create_dir_all(dir.join(folder)).unwrap();
     }
-    let app = root().join("examples/boutique");
+    let app = root().join("examples").join(t.folder);
     for file in [
         "brique.toml",
         "src/main.bq",
@@ -1700,15 +1747,17 @@ fn the_shop_example() {
         all.extend(args);
         go(&all)
     };
-    assert_eq!(run(&["ajouter", "Savon", "10", "500"]).1, 0);
-    assert_eq!(run(&["ajouter", "Sucre 1 kg", "4", "3000"]).1, 0);
-    assert_eq!(run(&["vendre", "Savon", "3"]).1, 0);
-    assert_eq!(run(&["vendre", "Savon", "30"]).1, 1);
-    let list = "Savon : 7 à 500 FC\nSucre 1 kg : 4 à 3000 FC\nValeur du stock : 15500 FC\n";
-    assert_eq!(run(&["liste"]), (list.to_string(), 0));
+    let mut lines = t.shown.lines();
+    let mut item = || lines.next().unwrap().split(':').next().unwrap().trim_end();
+    let (soap, sugar) = (item(), item());
+    assert_eq!(run(&[t.add, soap, "10", "500"]).1, 0);
+    assert_eq!(run(&[t.add, sugar, "4", "3000"]).1, 0);
+    assert_eq!(run(&[t.sell, soap, "3"]).1, 0);
+    assert_eq!(run(&[t.sell, soap, "30"]).1, 1);
+    assert_eq!(run(&[t.list]), (t.shown.to_string(), 0));
     // what the tutorial shows
-    let guide = fs::read_to_string(root().join("docs/fr/tutoriel.md")).unwrap();
-    assert!(guide.contains(list));
+    let guide = fs::read_to_string(root().join(t.guide)).unwrap();
+    assert!(guide.contains(t.shown));
 
     let mut child = brique()
         .args(["run", "--allow-fs", "--allow-net", "--", "site", "0"])
@@ -1735,20 +1784,25 @@ fn the_shop_example() {
         let _ = s.read_to_string(&mut text);
         text
     };
+    // says nothing, and keeps nobody waiting
+    let _silent = std::net::TcpStream::connect(&address).unwrap();
+    let [name, quantity, price] = t.fields;
+    let (sell, add) = (format!("/{}", t.sell), format!("/{}", t.add));
     let answers = [
-        ask("POST", "/vendre", "nom=Savon&quantite=2"),
-        ask("POST", "/vendre", "nom=Savon&quantite=50"),
-        ask("POST", "/ajouter", "nom=%3Cb%3E&quantite=1&prix=5"),
+        ask("POST", &sell, &format!("{name}={soap}&{quantity}=2")),
+        ask("POST", &sell, &format!("{name}={soap}&{quantity}=50")),
+        ask(
+            "POST",
+            &add,
+            &format!("{name}=%3Cb%3E&{quantity}=1&{price}=5"),
+        ),
         ask("GET", "/", ""),
         ask("GET", "/x", ""),
     ];
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(answers[0].starts_with("HTTP/1.1 303 "), "{answers:?}");
-    assert!(
-        answers[1].contains("il ne reste que 5 Savon"),
-        "{answers:?}"
-    );
+    assert!(answers[1].contains(t.left), "{answers:?}");
     assert!(answers[2].starts_with("HTTP/1.1 303 "), "{answers:?}");
     assert!(answers[3].contains("<td>&lt;b></td>"), "{answers:?}");
     assert!(answers[4].starts_with("HTTP/1.1 404 "), "{answers:?}");
@@ -1760,11 +1814,8 @@ fn the_shop_example() {
         .current_dir(&dir)
         .output()
         .unwrap();
-    assert!(
-        stderr(&o).contains("write `import boutique::stock;`"),
-        "{}",
-        stderr(&o)
-    );
+    let advice = format!("write `import {}::stock;`", t.folder);
+    assert!(stderr(&o).contains(&advice), "{}", stderr(&o));
     fs::remove_dir_all(&dir).unwrap();
 }
 

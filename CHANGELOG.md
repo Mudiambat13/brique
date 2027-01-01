@@ -12,6 +12,7 @@ The bytecode format is now version 20: `.bbc` files from 0.12.0 must be recompil
 - `await` before the functions that wait, such as `sleep`, `tcp_accept` or
   `http_read`, lets the other tasks run: a server can answer several visitors at
   once. Without `await`, they work as before.
+- The tutorial in English, `docs/tutorial.md`, with its application, `examples/shop`.
 - Language server: all the uses of a name (Shift+F12 in VS Code) and renaming (F2),
   across the files of a project. The new name is tried first, and refused if the
   program would be wrong or would mean something else.

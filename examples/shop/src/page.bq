@@ -1,0 +1,46 @@
+//! The web page of the stock.
+
+import stock;
+
+// What somebody wrote must not become HTML.
+fn safe(text: String) -> String {
+    let no_and = replace(text, "&", "&amp;");
+    return replace(replace(no_and, "<", "&lt;"), "\"", "&quot;");
+}
+
+fn row(item: stock::Item) -> String {
+    let name = safe(item.name);
+    return """
+    <tr><td>{name}</td><td>{item.quantity}</td><td>${item.price}</td><td>
+      <form method="post" action="/sell">
+        <input type="hidden" name="name" value="{name}">
+        <input type="number" name="quantity" value="1" min="1" max="{item.quantity}">
+        <button>Sell</button>
+      </form>
+    </td></tr>
+    """;
+}
+
+pub fn home(items: List<stock::Item>, message: String) -> String {
+    let rows = join(map(items, |item| row(item)), "\n");
+    return """
+    <!doctype html>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title>My shop</title>
+    <style>
+      body {{ font-family: sans-serif; margin: 2em }}
+      td {{ padding: 0.3em 1em }}
+    </style>
+    <h1>My shop</h1>
+    <p><strong>{safe(message)}</strong></p>
+    <table>{rows}</table>
+    <p>Value of the stock: ${stock::value(items)}</p>
+    <form method="post" action="/add">
+      <input name="name" placeholder="Item" required>
+      <input type="number" name="quantity" placeholder="Quantity" min="1" required>
+      <input type="number" name="price" placeholder="Price" min="0" required>
+      <button>Add</button>
+    </form>
+    """;
+}

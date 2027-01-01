@@ -1,0 +1,123 @@
+//! The stock of a shop, from the keyboard or in a browser.
+
+import stock;
+import page;
+
+const FILE: String = "stock.txt";
+
+const HELP: String = """
+Usage:
+  list                        shows the stock
+  add NAME QUANTITY PRICE     adds an item
+  sell NAME QUANTITY          takes out what is sold
+  site [PORT]                 opens the stock in a browser
+""";
+
+fn load() -> Result<List<stock::Item>, String> {
+    if !file_exists(FILE) {
+        return Ok([]);
+    }
+    return stock::from_text(read_file(FILE)?);
+}
+
+fn save(items: List<stock::Item>) -> Result<Unit, String> {
+    return write_file(FILE, stock::to_text(items));
+}
+
+fn add(name: String, quantity: String, price: String) -> Result<Unit, String> {
+    let items = stock::add(load()?, name, parse_int(quantity)?, parse_int(price)?)?;
+    return save(items);
+}
+
+fn sell(name: String, quantity: String) -> Result<Unit, String> {
+    let items = stock::sell(load()?, name, parse_int(quantity)?)?;
+    return save(items);
+}
+
+fn show() -> Result<Unit, String> {
+    let items = load()?;
+    for item in items {
+        print("{item.name}: {item.quantity} at ${item.price}");
+    }
+    print("Value of the stock: ${stock::value(items)}");
+    return Ok();
+}
+
+// Does what a form of the page asks for.
+fn action(path: String, body: String) -> Result<Unit, String> {
+    let fields = url_query(body);
+    for name in ["name", "quantity"] {
+        if !contains(fields, name) {
+            return Err("missing: {name}");
+        }
+    }
+    if path == "/sell" {
+        return sell(fields["name"], fields["quantity"]);
+    }
+    if path == "/add" && contains(fields, "price") {
+        return add(fields["name"], fields["quantity"], fields["price"]);
+    }
+    return Err("unknown request");
+}
+
+async fn answer(visitor: Connection) -> Result<Unit, String> {
+    let (method, path, query, headers, body) = await http_read(visitor)?;
+    var message = "";
+    if method == "POST" {
+        match action(path, body) {
+            // the browser goes back to the page, which shows the new stock
+            Ok(_) => { return await http_reply(visitor, 303, { "Location": "/" }, ""); }
+            Err(why) => { message = why; }
+        }
+    } else if path != "/" {
+        return await http_reply(visitor, 404, {}, "There is no such page.");
+    }
+    let html = page::home(load()?, message);
+    return await http_reply(visitor, 200, { "Content-Type": "text/html; charset=utf-8" }, html);
+}
+
+async fn welcome(visitor: Connection) {
+    match await answer(visitor) {
+        Ok(_) => {}
+        Err(why) => {
+            print(why);
+            close(visitor);
+        }
+    }
+}
+
+fn site(port: Int) -> Result<Unit, String> {
+    let server = tcp_listen("127.0.0.1", port)?;
+    print("Open http://127.0.0.1:{local_port(server)}");
+    loop {
+        // the next visitor does not wait for this one
+        welcome(await tcp_accept(server)?);
+    }
+}
+
+fn run(words: List<String>) -> Result<Unit, String> {
+    if len(words) == 1 && words[0] == "list" {
+        return show();
+    }
+    if len(words) == 4 && words[0] == "add" {
+        return add(words[1], words[2], words[3]);
+    }
+    if len(words) == 3 && words[0] == "sell" {
+        return sell(words[1], words[2]);
+    }
+    if len(words) == 1 && words[0] == "site" {
+        return site(8080);
+    }
+    if len(words) == 2 && words[0] == "site" {
+        return site(parse_int(words[1])?);
+    }
+    return Err(HELP);
+}
+
+match run(args()) {
+    Ok(_) => {}
+    Err(why) => {
+        print(why);
+        exit(1);
+    }
+}

@@ -1,0 +1,84 @@
+//! The stock: a list of items, without files or screen.
+
+pub struct Item { name: String, quantity: Int, price: Int }
+
+/// The place of an item in the stock.
+fn place(stock: List<Item>, name: String) -> Option<Int> {
+    for i in 0..len(stock) {
+        if stock[i].name == name {
+            return Some(i);
+        }
+    }
+    return None;
+}
+
+/// Adds an item. If it is there already, its quantity grows and its price changes.
+pub fn add(
+    stock: List<Item>,
+    name: String,
+    quantity: Int,
+    price: Int
+) -> Result<List<Item>, String> {
+    if trim(name) == "" || contains(name, ";") || contains(name, "\n") {
+        return Err("this name is not possible: {name}");
+    }
+    if quantity <= 0 || price < 0 {
+        return Err("the quantity must be positive, and so must the price");
+    }
+    var changed = stock;
+    match place(stock, name) {
+        Some(i) => {
+            changed[i].quantity += quantity;
+            changed[i].price = price;
+        }
+        None => { push(changed, Item { name: name, quantity: quantity, price: price }); }
+    }
+    return Ok(changed);
+}
+
+/// Takes out what is sold, if there is enough.
+pub fn sell(stock: List<Item>, name: String, quantity: Int) -> Result<List<Item>, String> {
+    if quantity <= 0 {
+        return Err("the quantity must be positive");
+    }
+    match place(stock, name) {
+        None => { return Err("unknown item: {name}"); }
+        Some(i) => {
+            if stock[i].quantity < quantity {
+                return Err("only {stock[i].quantity} {name} left");
+            }
+            var changed = stock;
+            changed[i].quantity -= quantity;
+            return Ok(changed);
+        }
+    }
+}
+
+/// What the whole stock is worth.
+pub fn value(stock: List<Item>) -> Int {
+    return fold(stock, 0, |total, item| total + item.quantity * item.price);
+}
+
+/// One line for each item: `name;quantity;price`.
+pub fn to_text(stock: List<Item>) -> String {
+    return join(map(stock, |item| "{item.name};{item.quantity};{item.price}\n"), "");
+}
+
+/// The opposite of `to_text`.
+pub fn from_text(text: String) -> Result<List<Item>, String> {
+    var stock: List<Item> = [];
+    for line in split(text, "\n") {
+        if line == "" {
+            continue;
+        }
+        let parts = split(line, ";");
+        if len(parts) != 3 {
+            return Err("incorrect line: {line}");
+        }
+        push(
+            stock,
+            Item { name: parts[0], quantity: parse_int(parts[1])?, price: parse_int(parts[2])? }
+        );
+    }
+    return Ok(stock);
+}
