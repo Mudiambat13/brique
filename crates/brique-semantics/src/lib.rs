@@ -7066,6 +7066,12 @@ impl Checker {
                 result(Type::Bool),
             ),
             "secret_token" => (F::SecretToken, vec![], result(Type::String)),
+            "sha256" => (F::Sha256, vec![Type::String], Type::String),
+            "remote_address" => (
+                F::RemoteAddress,
+                vec![Type::Socket(K::Connection)],
+                Type::String,
+            ),
             _ => return None,
         };
         let Some(args) = self.library_args(name, checked, &params, span) else {

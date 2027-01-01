@@ -5,7 +5,7 @@
 //! in it, so it can grow later without losing the passwords already there.
 
 use pbkdf2::pbkdf2_hmac;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 const KIND: &str = "pbkdf2-sha256";
 /// What OWASP advises for this function.
@@ -45,6 +45,11 @@ fn derive(password: &str, salt: &[u8], rounds: u32) -> [u8; 32] {
 /// 256 bits that nobody can guess, as 64 letters and digits.
 pub(crate) fn token() -> Result<String, String> {
     Ok(hex(&random::<32>()?))
+}
+
+/// The SHA-256 of a text, in hexadecimal.
+pub(crate) fn sha256(text: &str) -> String {
+    hex(&Sha256::digest(text.as_bytes()))
 }
 
 pub(crate) fn hash(password: &str) -> Result<String, String> {
@@ -111,6 +116,14 @@ mod tests {
         ] {
             assert!(check("a", bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn sums() {
+        // from FIPS 180-2
+        let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(sha256("abc"), sum);
+        assert!(sha256("").starts_with("e3b0c44298fc1c14"));
     }
 
     #[test]

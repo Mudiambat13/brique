@@ -609,6 +609,10 @@ pub enum IoFn {
     /// `http_send_file(Connection, Int, Map<String, String>, String) ->
     /// Result<Unit, String>`
     HttpSendFile = 53,
+    /// `sha256(String) -> String`, in hexadecimal
+    Sha256 = 54,
+    /// `remote_address(Connection) -> String`: who is at the other end
+    RemoteAddress = 55,
 }
 
 /// What a program may do only if the person who runs it agrees.
@@ -625,7 +629,7 @@ pub enum Permission {
 }
 
 impl IoFn {
-    pub const ALL: [IoFn; 54] = [
+    pub const ALL: [IoFn; 56] = [
         IoFn::ReadLine,
         IoFn::ReadFile,
         IoFn::WriteFile,
@@ -680,6 +684,8 @@ impl IoFn {
         IoFn::PasswordCheck,
         IoFn::SecretToken,
         IoFn::HttpSendFile,
+        IoFn::Sha256,
+        IoFn::RemoteAddress,
     ];
 
     pub fn code(self) -> u8 {
@@ -842,6 +848,8 @@ impl IoFn {
             IoFn::PasswordCheck => "password_check",
             IoFn::SecretToken => "secret_token",
             IoFn::HttpSendFile => "http_send_file",
+            IoFn::Sha256 => "sha256",
+            IoFn::RemoteAddress => "remote_address",
         }
     }
 
@@ -1006,7 +1014,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(IoFn::from_code(54), None);
+        assert_eq!(IoFn::from_code(56), None);
     }
 
     #[test]

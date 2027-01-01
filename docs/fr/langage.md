@@ -347,6 +347,7 @@ Trois types représentent ce qui est ouvert : `Connection` (TCP), `Listener`
 | `udp_receive(u)` | UdpSocket → Result<(String, String, Int), String> | un message : texte, hôte et port de l'expéditeur |
 | `close(x)` | l'un des trois → Unit | fermer deux fois ne fait rien |
 | `local_port(x)` | l'un des trois → Int | 0 une fois fermé |
+| `remote_address(c)` | Connection → String | l'adresse de l'autre côté, comme `"203.0.113.7"` ; `""` une fois fermée |
 | `set_timeout(x, millisecondes)` | Connection ou UdpSocket → Unit | 30 secondes au départ ; 0 attend sans fin |
 
 Les fonctions qui ouvrent quelque chose demandent `--allow-net`. Les deux fonctions
@@ -471,6 +472,7 @@ fonctions.
 | `password_hash(mot_de_passe)` | String → Result<String, String> | le texte à garder à la place du mot de passe |
 | `password_check(mot_de_passe, gardé)` | String, String → Result<Bool, String> | `Err` si `gardé` ne vient pas de `password_hash` |
 | `secret_token()` | → Result<String, String> | 64 lettres et chiffres impossibles à deviner, venus du système |
+| `sha256(texte)` | String → String | le SHA-256 d'un texte, en hexadécimal ; rapide, donc pas pour les mots de passe |
 
 Ne gardez jamais un mot de passe lui-même. `password_hash` utilise PBKDF2-HMAC-SHA256,
 avec 600 000 tours et un sel au hasard : deux résultats pour le même mot de passe sont

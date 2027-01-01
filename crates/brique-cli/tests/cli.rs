@@ -1641,6 +1641,12 @@ print(password_check(\"a\", \"a\"));
 print(password_hash(\"\"));
 print(unwrap(secret_token()) == unwrap(secret_token()));
 print(len(unwrap(secret_token())));
+print(substr(sha256(\"abc\"), 0, 8));
+let listener = unwrap(tcp_listen(\"127.0.0.1\", 0));
+let c = unwrap(tcp_connect(\"127.0.0.1\", local_port(listener)));
+print(remote_address(c));
+close(c);
+print(remote_address(c) == \"\");
 // the others work meanwhile
 async fn slow() -> Bool {
     return unwrap(await password_check(\"été\", unwrap(await password_hash(\"été\"))));
@@ -1650,9 +1656,9 @@ yield_now();
 print(\"not yet\");
 print(await task);
 ";
-    let (out, err, code) = three_ways(&dir, src, &[], &[]);
+    let (out, err, code) = three_ways(&dir, src, &["--allow-net"], &[]);
     let want = "4\nOk(true)\nOk(false)\nErr(\"this is not what `password_hash` gives\")\n\
-        Err(\"a password has from 1 to 4096 bytes\")\nfalse\n64\nnot yet\ntrue\n";
+        Err(\"a password has from 1 to 4096 bytes\")\nfalse\n64\nba7816bf\n127.0.0.1\ntrue\nnot yet\ntrue\n";
     assert_eq!((out.as_str(), err.as_str(), code), (want, "", 0));
     fs::remove_dir_all(&dir).unwrap();
 }

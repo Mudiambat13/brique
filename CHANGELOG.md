@@ -6,6 +6,11 @@ release may change the language.
 
 ## [Unreleased]
 
+The bytecode format is now version 23: `.bbc` files from 0.17.0 must be recompiled.
+
+### Added
+- `sha256(text)`, and `remote_address(connection)` to know who is at the other end.
+
 ## [0.17.0] - 2027-01-01
 
 What a web framework needs: an error does not stop a server, passwords are safe, and

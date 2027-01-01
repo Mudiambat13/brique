@@ -1110,6 +1110,17 @@ impl Stack<'_> {
                 // 0: closed
                 Value::Int(address.map_or(0, |a| i64::from(a.port())))
             }
+            IoFn::RemoteAddress => {
+                let s = self.pop_socket()?;
+                let address = match &*s.open.borrow() {
+                    Some(Open::Connection(c)) => c.stream.peer_addr().ok(),
+                    _ => None,
+                };
+                // an IPv4 address that arrives on an IPv6 one is still itself;
+                // empty: closed
+                let text = address.map(|a| a.ip().to_canonical().to_string());
+                string(text.unwrap_or_default())
+            }
             IoFn::SetTimeout => {
                 let n = self.pop_int()?;
                 let s = self.pop_socket()?;

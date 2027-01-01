@@ -389,6 +389,10 @@ impl Stack<'_> {
                     fields: value.into_iter().collect(),
                 }))
             }
+            IoFn::Sha256 => {
+                let text = self.pop_str()?;
+                self.text(crate::secret::sha256(&text))?
+            }
             IoFn::SecretToken => {
                 self.push_result(crate::secret::token().map(|t| Value::Str(Rc::from(t))));
                 return Ok(());

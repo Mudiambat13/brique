@@ -315,6 +315,8 @@ pub const FUNCTIONS: &[Builtin] = &[
     b("http_send_file", "http_send_file(connection: Connection, status: Int, headers: Map<String, String>, path: String) -> Result<Unit, String>", "Answers with a file of any kind, such as an image, and closes the connection. Needs `--allow-fs`."),
     b("password_hash", "password_hash(password: String) -> Result<String, String>", "What to keep of a password: it cannot be found again from it. Slow on purpose; see `await`."),
     b("password_check", "password_check(password: String, kept: String) -> Result<Bool, String>", "Is it the password for which `password_hash` gave `kept`?"),
+    b("sha256", "sha256(text: String) -> String", "The SHA-256 of a text, in hexadecimal. Not for passwords: see `password_hash`."),
+    b("remote_address", "remote_address(connection: Connection) -> String", "The address of who is at the other end, as `203.0.113.7`; `\"\"` once closed."),
     b("secret_token", "secret_token() -> Result<String, String>", "64 letters and digits that nobody can guess, for a session or a key."),
     b("json_parse", "json_parse(text: String) -> Result<Json, String>", "Reads a JSON text, such as the answer of an online service."),
     b("json_text", "json_text(value: Json) -> String", "Writes JSON on one line. `Float` has no infinity in JSON: it becomes `null`."),

@@ -328,6 +328,7 @@ TCP connections) and `UdpSocket`.
 | `udp_receive(u)` | UdpSocket → Result<(String, String, Int), String> | one message: text, host and port of the sender |
 | `close(x)` | any of the three → Unit | closing twice does nothing |
 | `local_port(x)` | any of the three → Int | 0 once closed |
+| `remote_address(c)` | Connection → String | who is at the other end, as `"203.0.113.7"`; `""` once closed |
 | `set_timeout(x, milliseconds)` | Connection or UdpSocket → Unit | 30 seconds at first; 0 waits without end |
 
 The functions that open something need `--allow-net`. Both reading functions give
@@ -447,6 +448,7 @@ A program that declares its own type `Json` keeps it, and cannot use these funct
 | `password_hash(password)` | String → Result<String, String> | the text to keep instead of the password |
 | `password_check(password, kept)` | String, String → Result<Bool, String> | `Err` if `kept` does not come from `password_hash` |
 | `secret_token()` | → Result<String, String> | 64 letters and digits that nobody can guess, from the system |
+| `sha256(text)` | String → String | the SHA-256 of a text, in hexadecimal; fast, so not for passwords |
 
 Never keep a password itself. `password_hash` uses PBKDF2-HMAC-SHA256 with 600,000 rounds
 and a random salt: two hashes of one password are different, and finding it again takes
