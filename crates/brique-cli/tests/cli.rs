@@ -1237,7 +1237,11 @@ fn the_examples_of_the_readme_run() {
             let want = rest.split("```").next().unwrap();
             let file = dir.join("example.bq");
             fs::write(&file, code).unwrap();
-            let o = brique().arg("run").arg(&file).output().unwrap();
+            let o = brique()
+                .args(["run", "--allow-fs"])
+                .arg(&file)
+                .output()
+                .unwrap();
             assert!(o.status.success(), "{name}: {code}\n{}", stderr(&o));
             assert_eq!(stdout(&o), want, "{name}: {code}");
             n += 1;
@@ -1660,6 +1664,66 @@ print(await task);
     let want = "4\nOk(true)\nOk(false)\nErr(\"this is not what `password_hash` gives\")\n\
         Err(\"a password has from 1 to 4096 bytes\")\nfalse\n64\nba7816bf\n127.0.0.1\ntrue\nnot yet\ntrue\n";
     assert_eq!((out.as_str(), err.as_str(), code), (want, "", 0));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn databases() {
+    let dir = new_dir("databases");
+    let file = dir.join("fruits.db");
+    let src = r#"fn names(db: Sqlite, least: Int) -> Result<List<String>, String> {
+    var names: List<String> = [];
+    for row in sqlite_query(db, "SELECT name FROM fruits WHERE price >= ? ORDER BY name", [Json::Int(least)])? {
+        push(names, json_string(row["name"], "")?);
+    }
+    return Ok(names);
+}
+fn all() -> Result<Int, String> {
+    let path = args()[0];
+    if file_exists(path) { remove_file(path)?; }
+    let db = sqlite_open(path)?;
+    print(db);
+    sqlite_run(db, "CREATE TABLE fruits (id INTEGER PRIMARY KEY, name TEXT UNIQUE, price INTEGER, good REAL)", [])?;
+    let add = "INSERT INTO fruits (name, price) VALUES (?, ?)";
+    print(sqlite_run(db, add, [Json::Text("mangue"), Json::Int(500)])?);
+    // what a visitor writes stays a text
+    print(sqlite_run(db, add, [Json::Text("x'); DROP TABLE fruits; --"), Json::Null])?);
+    print(sqlite_run(db, add, [Json::Text("mangue"), Json::Int(1)]));
+    print(sqlite_run(db, add, [Json::Text("a")]));
+    print(sqlite_run(db, add, [Json::List([]), Json::Int(1)]));
+    print(sqlite_run(db, "SELECT 1; SELECT 2", []));
+    print(names(db, 100)?);
+    sqlite_run(db, "BEGIN", [])?;
+    print(sqlite_run(db, "UPDATE fruits SET price = ?, good = 1.5", [Json::Bool(true)])?);
+    sqlite_run(db, "ROLLBACK", [])?;
+    close(db);
+    print(sqlite_run(db, "BEGIN", []));
+    let again = sqlite_open(path)?;
+    print(sqlite_query(again, "SELECT * FROM fruits", [])?);
+    print(is_err(sqlite_open(path_parent(path))));
+    return Ok(0);
+}
+print(all());
+"#;
+    let path = [file.to_str().unwrap()];
+    let (out, err, code) = three_ways(&dir, src, &["--allow-fs"], &path);
+    let want = r#"<Sqlite>
+1
+1
+Err("UNIQUE constraint failed: fruits.name")
+Err("the SQL text has 2 `?`, but 1 values are given")
+Err("value 1 is a list: `json_text` makes a text of it")
+Err("one statement at a time")
+["mangue"]
+2
+Err("the database is closed")
+[{"good": Json::Null, "id": Json::Int(1), "name": Json::Text("mangue"), "price": Json::Int(500)}, {"good": Json::Null, "id": Json::Int(2), "name": Json::Text("x'); DROP TABLE fruits; --"), "price": Json::Null}]
+true
+Ok(0)
+"#;
+    assert_eq!((out.as_str(), err.as_str(), code), (want, "", 0));
+    let (_, err, code) = three_ways(&dir, "let _ = sqlite_open(\":memory:\");", &[], &[]);
+    assert!(err.contains("--allow-fs") && code != 0, "{err}");
     fs::remove_dir_all(&dir).unwrap();
 }
 

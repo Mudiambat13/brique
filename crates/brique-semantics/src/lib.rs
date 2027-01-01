@@ -6989,11 +6989,7 @@ impl Checker {
                 vec![Type::Socket(K::Udp)],
                 result(Type::Tuple(vec![Type::String, Type::String, Type::Int])),
             ),
-            "close" => (
-                F::Close,
-                vec![socket(&[K::Connection, K::Listener, K::Udp])],
-                Type::Unit,
-            ),
+            "close" => (F::Close, vec![socket(&K::ALL)], Type::Unit),
             "local_port" => (
                 F::LocalPort,
                 vec![socket(&[K::Connection, K::Listener, K::Udp])],
@@ -7072,6 +7068,7 @@ impl Checker {
                 vec![Type::Socket(K::Connection)],
                 Type::String,
             ),
+            "sqlite_open" => (F::SqliteOpen, vec![s], result(Type::Socket(K::Sqlite))),
             _ => return None,
         };
         let Some(args) = self.library_args(name, checked, &params, span) else {
@@ -7138,6 +7135,11 @@ impl Checker {
         }
         let json = Type::Enum(JSON.to_string());
         let at = vec![json.clone(), Type::String]; // a value, and a path in it
+        let statement = vec![
+            Type::Socket(brique_types::SocketKind::Sqlite),
+            Type::String,
+            Type::List(Box::new(json.clone())),
+        ];
         let (f, params, gives) = match name {
             "json_parse" => (F::Parse, vec![Type::String], json.clone()),
             "json_text" => (F::Text, vec![json.clone()], Type::String),
@@ -7148,6 +7150,11 @@ impl Checker {
             "json_float" => (F::Float, at, Type::Float),
             "json_string" => (F::String, at, Type::String),
             "json_list" => (F::List, at, Type::List(Box::new(json.clone()))),
+            "sqlite_run" => (F::SqliteRun, statement, Type::Int),
+            "sqlite_query" => {
+                let row = Type::Map(Box::new(Type::String), Box::new(json.clone()));
+                (F::SqliteQuery, statement, Type::List(Box::new(row)))
+            }
             _ => return None,
         };
         let def = match self.enums.get(JSON) {
@@ -7466,6 +7473,7 @@ impl Checker {
         let mut checked: Vec<Option<hir::Expr>> = Vec::with_capacity(args.len());
         let join_list = Type::List(Box::new(Type::String));
         let headers = Type::Map(Box::new(Type::String), Box::new(Type::String));
+        let values = Type::List(Box::new(Type::Enum(JSON.to_string())));
         for (i, a) in args.iter().enumerate() {
             // The fallback of `unwrap_or` has the `Ok` type of the first argument.
             let fallback_ty = match checked.first() {
@@ -7486,6 +7494,7 @@ impl Checker {
                     _ if sig.is_some() => None,
                     ("join", 0) | ("run_command", 1) => Some(&join_list),
                     ("http_request" | "http_reply", 2) => Some(&headers),
+                    ("sqlite_run" | "sqlite_query", 2) if self.json => Some(&values),
                     _ => None,
                 })
                 .or(match checked.first() {

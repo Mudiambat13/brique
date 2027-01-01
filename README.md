@@ -416,6 +416,40 @@ Err("`now` has no `temperature`")
 brique run --allow-net examples/weather.bq Kinshasa
 ```
 
+### Databases
+
+SQLite is inside BRIQUE: nothing to install, and a database is one file. Each `?` takes
+the next value, so nobody can slip SQL of their own into a value. Run it with
+`--allow-fs`.
+
+```rust bq
+fn shop() -> Result<Int, String> {
+    let db = sqlite_open(":memory:")?;
+    sqlite_run(db, "CREATE TABLE fruits (name TEXT, price INTEGER)", [])?;
+    let add = "INSERT INTO fruits VALUES (?, ?)";
+    sqlite_run(db, add, [Json::Text("mangue"), Json::Int(500)])?;
+    sqlite_run(db, add, [Json::Text("avocat"), Json::Int(300)])?;
+    for row in sqlite_query(db, "SELECT name FROM fruits WHERE price < ?", [Json::Int(400)])? {
+        print(json_string(row["name"], "")?);
+    }
+    return Ok(0);
+}
+
+print(shop());
+```
+
+```text
+avocat
+Ok(0)
+```
+
+[`examples/contacts.bq`](examples/contacts.bq) keeps people in a file:
+
+```sh
+brique run --allow-fs examples/contacts.bq add Alice 0991234567
+brique run --allow-fs examples/contacts.bq find ali
+```
+
 ### Calling C
 
 `extern fn` declares a C function on `Int`, `Int32`, `Float` or `Unit`.

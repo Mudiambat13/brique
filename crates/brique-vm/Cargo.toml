@@ -4,7 +4,8 @@ description = "BRIQUE bytecode virtual machine (reference backend)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version.workspace = true
+# As `brique-sqlite`.
+rust-version = "1.89"
 
 [lints]
 workspace = true
@@ -12,5 +13,6 @@ workspace = true
 [dependencies]
 brique-ffi.workspace = true
 brique-bytecode.workspace = true
+brique-sqlite.workspace = true
 brique-tls.workspace = true
 brique-values.workspace = true

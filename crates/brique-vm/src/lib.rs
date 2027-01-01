@@ -95,6 +95,7 @@ pub fn run_watched<W: Write, D: Watch>(
     watch: &mut D,
 ) -> Result<(), RuntimeError> {
     library::set_encryption(|host, stream| Ok(Box::new(brique_tls::connect(host, stream)?)));
+    library::set_sqlite(brique_sqlite::open);
     let m = module.module();
     let decode = |(i, f)| Decoded::new(i, f, if D::ON { watch.statements(i) } else { &[] });
     let decoded: Vec<Decoded> = m.functions.iter().enumerate().map(decode).collect();

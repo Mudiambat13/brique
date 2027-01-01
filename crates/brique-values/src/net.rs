@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use brique_types::{IoFn, SocketKind};
 
+use crate::database::Database;
 use crate::library::{fault, mismatch, Fault, Stack};
 use crate::{Key, RuntimeErrorKind, Value};
 
@@ -55,6 +56,7 @@ pub(crate) enum Open {
     Listener(Arc<Listening>),
     Connection(Arc<Connection>),
     Udp(Arc<Messages>),
+    Database(Arc<Mutex<Box<dyn Database>>>),
 }
 
 pub(crate) struct Listening {
@@ -122,6 +124,8 @@ impl Open {
     /// Ends the operations that wait for it in other threads.
     fn wake(&self) {
         match self {
+            // no task waits for one
+            Open::Database(_) => {}
             Open::Connection(c) => {
                 if Arc::strong_count(c) > 1 {
                     let _ = c.stream.shutdown(Shutdown::Both);
@@ -201,6 +205,10 @@ impl Socket {
     pub fn kind(&self) -> SocketKind {
         self.kind
     }
+
+    pub(crate) fn open(&self) -> Option<Open> {
+        self.open.borrow().clone()
+    }
 }
 
 impl std::fmt::Debug for Socket {
@@ -209,7 +217,7 @@ impl std::fmt::Debug for Socket {
     }
 }
 
-fn value(kind: SocketKind, open: Open) -> Value {
+pub(crate) fn value(kind: SocketKind, open: Open) -> Value {
     Value::Socket(Rc::new(Socket {
         kind,
         open: RefCell::new(Some(open)),
@@ -835,7 +843,7 @@ fn tuple(values: Vec<Value>) -> Value {
 }
 
 impl Stack<'_> {
-    fn pop_socket(&mut self) -> Result<Rc<Socket>, Fault> {
+    pub(crate) fn pop_socket(&mut self) -> Result<Rc<Socket>, Fault> {
         match self.pop()? {
             Value::Socket(s) => Ok(s),
             _ => Err(mismatch("expected a socket")),
@@ -1105,7 +1113,7 @@ impl Stack<'_> {
                     Some(Open::Listener(l)) => l.listener.local_addr(),
                     Some(Open::Connection(c)) => c.stream.local_addr(),
                     Some(Open::Udp(u)) => u.socket.local_addr(),
-                    None => Err(ErrorKind::NotConnected.into()),
+                    Some(Open::Database(_)) | None => Err(ErrorKind::NotConnected.into()),
                 };
                 // 0: closed
                 Value::Int(address.map_or(0, |a| i64::from(a.port())))

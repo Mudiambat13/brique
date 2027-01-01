@@ -441,6 +441,37 @@ A program that declares its own type `Json` keeps it, and cannot use these funct
 
 `examples/weather.bq` asks an online service for the weather.
 
+### Databases
+
+SQLite is inside `brique` and inside the programs that use it: there is nothing to
+install. A database is one file.
+
+| Function | Type | Notes |
+|---|---|---|
+| `sqlite_open(path)` | String → Result<Sqlite, String> | makes the file if needed; `":memory:"` keeps nothing; needs `--allow-fs` |
+| `sqlite_run(db, sql, values)` | Sqlite, String, List<Json> → Result<Int, String> | how many rows changed |
+| `sqlite_query(db, sql, values)` | Sqlite, String, List<Json> → Result<List<Map<String, Json>>, String> | the rows; each gives its columns by name |
+| `close(db)` | Sqlite → Unit | also done when nothing uses it any more |
+
+```brique
+let db = sqlite_open("shop.db")?;
+sqlite_run(db, "INSERT INTO fruits (name, price) VALUES (?, ?)", [Json::Text(name), Json::Int(500)])?;
+for row in sqlite_query(db, "SELECT name FROM fruits WHERE price < ?", [Json::Int(1000)])? {
+    print(json_string(row["name"], "")?);
+}
+```
+
+Each `?` in the SQL text takes the next value of the list. Never put a value in the text
+with `{..}`: whoever chose it could write SQL of their own. SQLite has no Bool: `true` is
+kept as 1. A list or an object is refused: `json_text` makes a text of it. Bytes that are
+not text cannot be read.
+
+One call runs one statement. `REFERENCES` is checked. For changes that belong together,
+run `BEGIN`, then `COMMIT`, or `ROLLBACK` to cancel them. If another program is writing
+in the file, a call waits up to 5 seconds. The other tasks do not run during a call.
+
+`examples/contacts.bq` keeps a list of people.
+
 ### Passwords and secrets
 
 | Function | Type | Notes |

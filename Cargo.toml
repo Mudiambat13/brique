@@ -11,6 +11,7 @@ members = [
     "crates/brique-vm",
     "crates/brique-compiler",
     "crates/brique-tls",
+    "crates/brique-sqlite",
     "crates/brique-values",
     "crates/brique-runtime",
     "crates/brique-native",
@@ -44,6 +45,7 @@ brique-bytecode = { path = "crates/brique-bytecode" }
 brique-vm = { path = "crates/brique-vm" }
 brique-compiler = { path = "crates/brique-compiler" }
 brique-tls = { path = "crates/brique-tls" }
+brique-sqlite = { path = "crates/brique-sqlite" }
 brique-values = { path = "crates/brique-values" }
 brique-runtime = { path = "crates/brique-runtime" }
 brique-native = { path = "crates/brique-native" }

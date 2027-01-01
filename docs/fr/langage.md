@@ -465,6 +465,38 @@ fonctions.
 
 `examples/weather.bq` demande la météo à un service en ligne.
 
+### Bases de données
+
+SQLite est dans `brique` et dans les programmes qui s'en servent : il n'y a rien à
+installer. Une base de données est un seul fichier.
+
+| Fonction | Type | Remarque |
+|---|---|---|
+| `sqlite_open(chemin)` | String → Result<Sqlite, String> | crée le fichier s'il le faut ; `":memory:"` ne garde rien ; demande `--allow-fs` |
+| `sqlite_run(db, sql, valeurs)` | Sqlite, String, List<Json> → Result<Int, String> | combien de lignes ont changé |
+| `sqlite_query(db, sql, valeurs)` | Sqlite, String, List<Json> → Result<List<Map<String, Json>>, String> | les lignes ; chacune donne ses colonnes par leur nom |
+| `close(db)` | Sqlite → Unit | se fait aussi quand plus rien ne l'utilise |
+
+```brique
+let db = sqlite_open("boutique.db")?;
+sqlite_run(db, "INSERT INTO fruits (nom, prix) VALUES (?, ?)", [Json::Text(nom), Json::Int(500)])?;
+for ligne in sqlite_query(db, "SELECT nom FROM fruits WHERE prix < ?", [Json::Int(1000)])? {
+    print(json_string(ligne["nom"], "")?);
+}
+```
+
+Chaque `?` du texte SQL prend la valeur suivante de la liste. Ne mettez jamais une valeur
+dans le texte avec `{..}` : la personne qui l'a choisie pourrait y écrire son propre SQL.
+SQLite n'a pas de Bool : `true` est gardé comme 1. Une liste ou un objet est refusé :
+`json_text` en fait un texte. Des octets qui ne sont pas du texte ne peuvent pas être lus.
+
+Un appel exécute une seule instruction. `REFERENCES` est vérifié. Pour des changements qui
+vont ensemble, exécutez `BEGIN`, puis `COMMIT`, ou `ROLLBACK` pour les annuler. Si un autre
+programme écrit dans le fichier, un appel attend jusqu'à 5 secondes. Les autres tâches ne
+travaillent pas pendant un appel.
+
+`examples/contacts.bq` garde une liste de personnes.
+
 ### Mots de passe et secrets
 
 | Fonction | Type | Remarque |

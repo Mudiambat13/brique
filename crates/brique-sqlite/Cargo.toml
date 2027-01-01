@@ -1,0 +1,16 @@
+[package]
+name = "brique-sqlite"
+description = "SQLite databases for the library of BRIQUE"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# That of `rusqlite`.
+rust-version = "1.89"
+
+[lints]
+workspace = true
+
+[dependencies]
+brique-values.workspace = true
+# SQLite itself is inside: nothing to install
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }

@@ -62,13 +62,16 @@ pub enum SocketKind {
     Connection,
     Listener,
     Udp,
+    /// Not on the network, but open as the others.
+    Sqlite,
 }
 
 impl SocketKind {
-    pub const ALL: [SocketKind; 3] = [
+    pub const ALL: [SocketKind; 4] = [
         SocketKind::Connection,
         SocketKind::Listener,
         SocketKind::Udp,
+        SocketKind::Sqlite,
     ];
 
     /// The name of its type in source code.
@@ -77,6 +80,7 @@ impl SocketKind {
             SocketKind::Connection => "Connection",
             SocketKind::Listener => "Listener",
             SocketKind::Udp => "UdpSocket",
+            SocketKind::Sqlite => "Sqlite",
         }
     }
 
@@ -380,10 +384,16 @@ pub enum JsonFn {
     String = 7,
     /// `json_list(Json, String) -> Result<List<Json>, String>`
     List = 8,
+    /// `sqlite_query(Sqlite, String, List<Json>) ->
+    /// Result<List<Map<String, Json>>, String>`: here because its rows hold `Json`
+    SqliteQuery = 9,
+    /// `sqlite_run(Sqlite, String, List<Json>) -> Result<Int, String>`: how many
+    /// rows changed
+    SqliteRun = 10,
 }
 
 impl JsonFn {
-    pub const ALL: [JsonFn; 9] = [
+    pub const ALL: [JsonFn; 11] = [
         JsonFn::Parse,
         JsonFn::Text,
         JsonFn::Pretty,
@@ -393,6 +403,8 @@ impl JsonFn {
         JsonFn::Float,
         JsonFn::String,
         JsonFn::List,
+        JsonFn::SqliteQuery,
+        JsonFn::SqliteRun,
     ];
 
     pub fn code(self) -> u8 {
@@ -406,6 +418,7 @@ impl JsonFn {
     pub fn arity(self) -> u32 {
         match self {
             JsonFn::Parse | JsonFn::Text | JsonFn::Pretty => 1,
+            JsonFn::SqliteQuery | JsonFn::SqliteRun => 3,
             _ => 2,
         }
     }
@@ -613,6 +626,8 @@ pub enum IoFn {
     Sha256 = 54,
     /// `remote_address(Connection) -> String`: who is at the other end
     RemoteAddress = 55,
+    /// `sqlite_open(String) -> Result<Sqlite, String>`
+    SqliteOpen = 56,
 }
 
 /// What a program may do only if the person who runs it agrees.
@@ -629,7 +644,7 @@ pub enum Permission {
 }
 
 impl IoFn {
-    pub const ALL: [IoFn; 56] = [
+    pub const ALL: [IoFn; 57] = [
         IoFn::ReadLine,
         IoFn::ReadFile,
         IoFn::WriteFile,
@@ -686,6 +701,7 @@ impl IoFn {
         IoFn::HttpSendFile,
         IoFn::Sha256,
         IoFn::RemoteAddress,
+        IoFn::SqliteOpen,
     ];
 
     pub fn code(self) -> u8 {
@@ -732,6 +748,7 @@ impl IoFn {
                 | IoFn::SecretToken
                 | IoFn::HttpSendFile
                 | IoFn::ParseDate
+                | IoFn::SqliteOpen
         )
     }
 
@@ -850,6 +867,7 @@ impl IoFn {
             IoFn::HttpSendFile => "http_send_file",
             IoFn::Sha256 => "sha256",
             IoFn::RemoteAddress => "remote_address",
+            IoFn::SqliteOpen => "sqlite_open",
         }
     }
 
@@ -868,7 +886,9 @@ impl IoFn {
             | IoFn::IsDir
             | IoFn::FileSize
             // its connection is already a permission for the network
-            | IoFn::HttpSendFile => Some(Permission::Files),
+            | IoFn::HttpSendFile
+            // its functions need a database, which only this gives
+            | IoFn::SqliteOpen => Some(Permission::Files),
             IoFn::EnvVar => Some(Permission::Env),
             IoFn::RunCommand => Some(Permission::Run),
             // the others need a socket, which only these give
@@ -1005,7 +1025,7 @@ mod tests {
             assert_eq!(f.code() as usize, i);
             assert_eq!(JsonFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(JsonFn::from_code(9), None);
+        assert_eq!(JsonFn::from_code(11), None);
     }
 
     #[test]
@@ -1014,7 +1034,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(IoFn::from_code(56), None);
+        assert_eq!(IoFn::from_code(57), None);
     }
 
     #[test]

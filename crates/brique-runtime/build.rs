@@ -32,6 +32,8 @@ fn dependencies(workspace: &Path, out: &Path) -> Vec<PathBuf> {
             "brique-values",
             "-p",
             "brique-tls",
+            "-p",
+            "brique-sqlite",
         ])
         // the same versions as the rest, which cargo has already downloaded
         .args(["--locked", "--offline"])
@@ -86,7 +88,12 @@ fn rustc(name: &str, source: &Path, out: &Path, libraries: &[PathBuf], more: &[&
             .arg("-L")
             .arg(format!("dependency={}", folder.display()));
     }
-    for used in ["brique_types", "brique_values", "brique_tls"] {
+    for used in [
+        "brique_types",
+        "brique_values",
+        "brique_tls",
+        "brique_sqlite",
+    ] {
         let named = |l: &&PathBuf| {
             let file = l.file_name().unwrap_or_default().to_string_lossy();
             file.starts_with(&format!("lib{used}.")) || file.starts_with(&format!("lib{used}-"))
@@ -112,6 +119,7 @@ fn main() {
     for name in [
         "brique-types",
         "brique-tls",
+        "brique-sqlite",
         "brique-values",
         "brique-runtime",
     ] {

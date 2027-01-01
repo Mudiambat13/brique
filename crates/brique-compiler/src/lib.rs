@@ -364,7 +364,7 @@ fn merge(file: &SourceFile) -> (brique_ast::Program, Vec<Diagnostic>) {
 /// does not stays as small as before, and one with a `Json` of its own keeps it.
 fn add_json(program: &mut brique_ast::Program, text: &str) {
     let json = brique_semantics::json_type();
-    let used = text.contains("Json") || text.contains("json_");
+    let used = text.contains("Json") || text.contains("json_") || text.contains("sqlite_");
     let taken = {
         let mut names = (program.enums.iter().map(|d| &d.name.name))
             .chain(program.structs.iter().map(|d| &d.name.name))

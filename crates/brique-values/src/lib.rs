@@ -3,6 +3,7 @@
 //! The VM and compiled programs both use this crate, so a list prints, compares
 //! and sorts the same way in both. It contains no `unsafe`.
 
+pub mod database;
 pub mod json;
 pub mod library;
 mod net;

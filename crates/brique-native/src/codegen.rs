@@ -147,6 +147,7 @@ struct Helpers {
     r#extern: FuncRef,
     fmod: FuncRef,
     https: FuncRef,
+    sqlite: FuncRef,
 }
 
 struct Shared<'p> {
@@ -606,6 +607,7 @@ fn declare_helpers(
         r#extern: import("rt_extern", &[p, i, i], Some(i))?,
         fmod: import("rt_fmod", &[f, f], Some(f))?,
         https: import("rt_https", &[], None)?,
+        sqlite: import("rt_sqlite", &[], None)?,
     })
 }
 
@@ -843,12 +845,13 @@ impl Gen<'_, '_> {
     /// Call the function `member` of a family of `rt_op` on expressions.
     /// What the function `f` needs besides the library.
     fn prepare(&mut self, f: brique_types::IoFn) {
-        if matches!(
-            f,
-            brique_types::IoFn::HttpGet | brique_types::IoFn::HttpRequest
-        ) {
-            self.b.ins().call(self.h.https, &[]);
-        }
+        use brique_types::IoFn;
+        let needed = match f {
+            IoFn::HttpGet | IoFn::HttpRequest => self.h.https,
+            IoFn::SqliteOpen => self.h.sqlite,
+            _ => return,
+        };
+        self.b.ins().call(needed, &[]);
     }
 
     fn library(&mut self, what: i64, args: &[Expr], ty: &Type, line: usize) -> Res<Operand> {

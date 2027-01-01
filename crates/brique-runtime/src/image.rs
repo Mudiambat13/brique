@@ -102,5 +102,5 @@ functions! {
     rt_clone rt_drop rt_print rt_concat rt_variant rt_code rt_field rt_index rt_unwrap
     rt_set_field rt_set_index rt_push rt_map_set rt_set_add rt_remove rt_op rt_fail
     rt_fail_conv rt_fail_assert rt_await rt_yield rt_extern rt_fmod rt_https
-    rt_attempt
+    rt_sqlite rt_attempt
 }

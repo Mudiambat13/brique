@@ -812,6 +812,12 @@ pub extern "C" fn rt_https() {
     library::set_encryption(|host, stream| Ok(Box::new(brique_tls::connect(host, stream)?)));
 }
 
+/// As `rt_https`, for `sqlite_open`.
+#[no_mangle]
+pub extern "C" fn rt_sqlite() {
+    library::set_sqlite(brique_sqlite::open);
+}
+
 #[no_mangle]
 pub extern "C" fn rt_fmod(a: f64, b: f64) -> f64 {
     a % b

@@ -13,6 +13,7 @@ use crate::{
 };
 
 /// Why a function failed; the caller adds where.
+pub use crate::database::set_sqlite;
 pub use crate::net::set_encryption;
 pub use crate::system::{set_arguments, set_input, with_journal, Journal};
 
@@ -346,7 +347,7 @@ impl Stack<'_> {
         Ok(())
     }
 
-    fn pop_list_owned(&mut self) -> Result<Vec<Value>, Fault> {
+    pub(crate) fn pop_list_owned(&mut self) -> Result<Vec<Value>, Fault> {
         match self.pop()? {
             Value::List(rc) => Ok(Rc::try_unwrap(rc).unwrap_or_else(|rc| (*rc).clone())),
             _ => Err(mismatch("expected a List operand")),
@@ -479,6 +480,7 @@ impl Stack<'_> {
                 self.stack
                     .push(Value::Bool(std::path::Path::new(&*path).exists()));
             }
+            IoFn::SqliteOpen => return self.sqlite_open(),
             _ => return self.system_call(f, out),
         }
         Ok(())

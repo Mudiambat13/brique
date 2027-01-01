@@ -98,7 +98,7 @@ Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installatio
 | `Result`, `Option` et `?` | ✅ |
 | Tâches `async` coopératives | ✅ un seul fil ; ni minuteurs ni canaux |
 | Appels C | ✅ nombres seulement |
-| Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps, TCP, UDP, HTTP, JSON, et `https` pour interroger |
+| Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps, TCP, UDP, HTTP, JSON, SQLite, et `https` pour interroger |
 | Code natif et exécutables | 🟡 tout le langage ; pas de compilation croisée |
 | Paquets (Stone) | ✅ locaux, git, et par leur nom grâce à un index |
 | Serveur de langage | ✅ erreurs, complétion, survol, définitions, utilisations, renommage, plan, mise en forme |
@@ -346,6 +346,38 @@ Err("`maintenant` has no `temperature`")
 
 ```sh
 brique run --allow-net examples/weather.bq Kinshasa
+```
+
+SQLite est dans BRIQUE : rien à installer, et une base de données est un seul fichier.
+Chaque `?` prend la valeur suivante : personne ne peut glisser son propre SQL dans une
+valeur. À lancer avec `--allow-fs`.
+
+```rust bq
+fn boutique() -> Result<Int, String> {
+    let db = sqlite_open(":memory:")?;
+    sqlite_run(db, "CREATE TABLE fruits (nom TEXT, prix INTEGER)", [])?;
+    let ajout = "INSERT INTO fruits VALUES (?, ?)";
+    sqlite_run(db, ajout, [Json::Text("mangue"), Json::Int(500)])?;
+    sqlite_run(db, ajout, [Json::Text("avocat"), Json::Int(300)])?;
+    for ligne in sqlite_query(db, "SELECT nom FROM fruits WHERE prix < ?", [Json::Int(400)])? {
+        print(json_string(ligne["nom"], "")?);
+    }
+    return Ok(0);
+}
+
+print(boutique());
+```
+
+```text
+avocat
+Ok(0)
+```
+
+[`examples/contacts.bq`](examples/contacts.bq) garde des personnes dans un fichier :
+
+```sh
+brique run --allow-fs examples/contacts.bq add Alice 0991234567
+brique run --allow-fs examples/contacts.bq find ali
 ```
 
 ## Projets et paquets

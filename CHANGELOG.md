@@ -9,6 +9,8 @@ release may change the language.
 The bytecode format is now version 23: `.bbc` files from 0.17.0 must be recompiled.
 
 ### Added
+- SQLite databases: `sqlite_open`, `sqlite_run` and `sqlite_query`, with nothing to
+  install. Values are given beside the SQL text, never inside it.
 - `sha256(text)`, and `remote_address(connection)` to know who is at the other end.
 
 ## [0.17.0] - 2027-01-01

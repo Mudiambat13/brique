@@ -1,0 +1,41 @@
+// Keeps people in a SQLite database: `contacts.db`, in this folder.
+//   brique run --allow-fs contacts.bq add Alice 0991234567
+//   brique run --allow-fs contacts.bq find ali
+fn open() -> Result<Sqlite, String> {
+    let db = sqlite_open("contacts.db")?;
+    sqlite_run(db, "CREATE TABLE IF NOT EXISTS people (name TEXT NOT NULL UNIQUE, phone TEXT NOT NULL)", [])?;
+    return Ok(db);
+}
+
+fn add(name: String, phone: String) -> Result<String, String> {
+    let db = open()?;
+    // the values are beside the SQL, never inside it
+    sqlite_run(db, "INSERT INTO people (name, phone) VALUES (?, ?)", [Json::Text(name), Json::Text(phone)])?;
+    return Ok("{name} is added.");
+}
+
+fn find(part: String) -> Result<String, String> {
+    let sql = "SELECT name, phone FROM people WHERE instr(lower(name), lower(?)) > 0 ORDER BY name";
+    let rows = sqlite_query(open()?, sql, [Json::Text(part)])?;
+    for row in rows {
+        let name = json_string(row["name"], "")?;
+        let phone = json_string(row["phone"], "")?;
+        print("{name}: {phone}");
+    }
+    return Ok("{len(rows)} found.");
+}
+
+fn answer(words: List<String>) -> Result<String, String> {
+    if len(words) == 3 && words[0] == "add" {
+        return add(words[1], words[2]);
+    }
+    if len(words) == 2 && words[0] == "find" {
+        return find(words[1]);
+    }
+    return Err("write `add NAME PHONE` or `find PART`");
+}
+
+match answer(args()) {
+    Ok(said) => { print(said); }
+    Err(problem) => { print("Problem: {problem}"); }
+}

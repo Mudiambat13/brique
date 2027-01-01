@@ -15,7 +15,7 @@ use crate::{EnumVal, Key, RuntimeErrorKind, Value};
 const MAX_DEPTH: usize = 200;
 
 /// The variants of `Json`, in the order of [`brique_types::JSON_VARIANTS`].
-mod variant {
+pub(crate) mod variant {
     pub const NULL: u8 = 0;
     pub const BOOL: u8 = 1;
     pub const INT: u8 = 2;
@@ -23,6 +23,15 @@ mod variant {
     pub const TEXT: u8 = 4;
     pub const LIST: u8 = 5;
     pub const OBJECT: u8 = 6;
+}
+
+/// A `Json`, which the program defines as `def`.
+pub(crate) fn make(def: u32, variant: u8, value: Option<Value>) -> Value {
+    Value::Enum(Rc::new(EnumVal {
+        def,
+        variant,
+        fields: value.into_iter().collect(),
+    }))
 }
 
 struct Reader<'a> {
@@ -35,11 +44,7 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn make(&self, variant: u8, value: Option<Value>) -> Value {
-        Value::Enum(Rc::new(EnumVal {
-            def: self.def,
-            variant,
-            fields: value.into_iter().collect(),
-        }))
+        make(self.def, variant, value)
     }
 
     fn peek(&self) -> Option<u8> {
@@ -303,7 +308,7 @@ fn read(text: &str, def: u32, max_len: usize) -> Result<Value, String> {
     })
 }
 
-fn parts(v: &Value) -> Result<(u8, Option<&Value>), Fault> {
+pub(crate) fn parts(v: &Value) -> Result<(u8, Option<&Value>), Fault> {
     match v {
         Value::Enum(e) => Ok((e.variant, e.fields.first())),
         _ => Err(mismatch("expected a Json")),
@@ -466,6 +471,7 @@ impl Stack<'_> {
     /// `Json` in the program.
     pub fn json_call(&mut self, f: JsonFn, def: u32) -> Result<(), Fault> {
         let wanted = match f {
+            JsonFn::SqliteQuery | JsonFn::SqliteRun => return self.sqlite_call(f, def),
             JsonFn::Parse => {
                 let text = self.pop_str()?;
                 let r = read(&text, def, self.bounds.max_collection_len);
