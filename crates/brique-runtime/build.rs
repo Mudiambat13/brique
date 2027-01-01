@@ -4,6 +4,7 @@
 //! it for a dependency, so this calls `cargo` for the crates it uses and `rustc`
 //! for itself.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -12,8 +13,8 @@ fn var(name: &str) -> String {
 }
 
 /// Compile the crates this one uses, without unwinding, in a folder of their
-/// own; returns where the libraries are.
-fn dependencies(workspace: &Path, out: &Path) -> PathBuf {
+/// own; returns the libraries it made.
+fn dependencies(workspace: &Path, out: &Path) -> Vec<PathBuf> {
     let target = var("TARGET");
     let folder = out.join("dependencies");
     // the last step optimizes everything together, and needs the bitcode
@@ -38,6 +39,8 @@ fn dependencies(workspace: &Path, out: &Path) -> PathBuf {
         .arg(workspace.join("Cargo.toml"))
         .arg("--target-dir")
         .arg(&folder)
+        // where it puts them depends on its version
+        .arg("--message-format=json")
         .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"))
         .env("CARGO_PROFILE_RELEASE_PANIC", "abort")
         .env("CARGO_PROFILE_RELEASE_LTO", "off")
@@ -48,24 +51,50 @@ fn dependencies(workspace: &Path, out: &Path) -> PathBuf {
         .expect("cannot run cargo");
     let text = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{text}");
-    folder.join(target).join("release")
+    let said = String::from_utf8_lossy(&output.stdout);
+    let mut made = Vec::new();
+    for line in said.lines() {
+        // `"filenames":["a","b"]`, where only `\` needs an escape
+        let Some((_, names)) = line.split_once("\"filenames\":[") else {
+            continue;
+        };
+        let names = names.split(']').next().unwrap_or("");
+        let names = names.split(',').map(|n| n.trim_matches('"'));
+        made.extend(
+            names
+                .filter(|n| n.ends_with(".rlib"))
+                .map(|n| PathBuf::from(n.replace("\\\\", "\\"))),
+        );
+    }
+    made
 }
 
 /// Compile `source` and return what `rustc` said.
-fn rustc(name: &str, source: &Path, out: &Path, libraries: &Path, more: &[&str]) -> String {
+fn rustc(name: &str, source: &Path, out: &Path, libraries: &[PathBuf], more: &[&str]) -> String {
     let mut command = Command::new(var("RUSTC"));
     command
         .args(["--edition", "2021", "--crate-name", name])
         .args(["--target", &var("TARGET")])
         .args(["-O", "-C", "panic=abort", "-C", "codegen-units=1"])
         .args(more)
-        .arg("-L")
-        .arg(format!("dependency={}", libraries.join("deps").display()))
         .arg("-o")
         .arg(out)
         .arg(source);
+    let folders: BTreeSet<&Path> = libraries.iter().filter_map(|l| l.parent()).collect();
+    for folder in folders {
+        command
+            .arg("-L")
+            .arg(format!("dependency={}", folder.display()));
+    }
     for used in ["brique_types", "brique_values", "brique_tls"] {
-        let file = libraries.join(format!("lib{used}.rlib"));
+        let named = |l: &&PathBuf| {
+            let file = l.file_name().unwrap_or_default().to_string_lossy();
+            file.starts_with(&format!("lib{used}.")) || file.starts_with(&format!("lib{used}-"))
+        };
+        let file = libraries
+            .iter()
+            .find(named)
+            .unwrap_or_else(|| panic!("cargo did not make {used}: {libraries:?}"));
         command
             .arg("--extern")
             .arg(format!("{used}={}", file.display()));
