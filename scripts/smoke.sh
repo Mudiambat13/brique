@@ -61,6 +61,11 @@ Ok(["one.txt"])' ]; then
 fi
 echo "ok: files and network"
 
+# the debugger answers
+ask='{"seq":1,"type":"request","command":"disconnect"}'
+printf 'Content-Length: %d\r\n\r\n%s' "${#ask}" "$ask" | brique debug | grep -q '"success":true'
+echo "ok: debugger"
+
 # JSON, run and in an executable
 cat > src/main.bq <<'BQ'
 let j = unwrap(json_parse("{{\"bricks\": [1, 2.5]}}"));

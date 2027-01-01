@@ -120,6 +120,7 @@ fn check_with(
     let mut c = Checker {
         scopes: vec![HashMap::new()],
         next_slot: 0,
+        names: Names::default(),
         loop_depth: 0,
         ret: None,
         fn_name: String::new(),
@@ -176,6 +177,7 @@ fn check_with(
     // Entry code first: function bodies can use its top-level variables.
     let body = c.stmts(&program.stmts);
     let local_count = c.next_slot;
+    let names = std::mem::take(&mut c.names).list();
     c.main_vars = c.scopes[0].clone();
 
     let mut functions = Vec::new();
@@ -202,6 +204,7 @@ fn check_with(
             warnings: std::mem::take(&mut c.warnings),
             body,
             local_count,
+            names,
             globals,
             tasks: c.fns.values().any(|f| f.is_async),
             functions,
@@ -268,6 +271,40 @@ struct Var {
     value: Option<hir::ExprKind>,
 }
 
+/// The names of the variables of a function, by slot.
+#[derive(Default)]
+struct Names(std::collections::BTreeMap<u32, (String, bool)>);
+
+impl Names {
+    fn add(&mut self, slot: u32, name: &str) {
+        // `$v` is a name of the checker
+        if !name.starts_with('$') {
+            self.0.insert(slot, (name.to_string(), false));
+        }
+    }
+
+    /// See [`hir::VarName::outlives_block`].
+    fn outlives_block(&mut self, slot: u32) {
+        if let Some((_, outlives)) = self.0.get_mut(&slot) {
+            *outlives = true;
+        }
+    }
+
+    /// Forget the slots from `slot`, which will be used for something else.
+    fn truncate(&mut self, slot: u32) {
+        self.0.split_off(&slot);
+    }
+
+    fn list(self) -> Vec<hir::VarName> {
+        let named = |(slot, (name, outlives_block))| hir::VarName {
+            slot,
+            name,
+            outlives_block,
+        };
+        self.0.into_iter().map(named).collect()
+    }
+}
+
 impl Var {
     /// A constant; `known` is `None` when its declaration had an error.
     fn constant(known: Option<(Type, hir::ExprKind)>) -> Var {
@@ -287,6 +324,7 @@ impl Var {
 struct Checker {
     scopes: Vec<HashMap<String, Var>>,
     next_slot: u32,
+    names: Names,
     /// How many loops enclose the statement being checked.
     loop_depth: u32,
     /// `None` while checking `main`; `Some(None)` inside a function whose
@@ -1503,6 +1541,7 @@ impl Checker {
             arity,
             params,
             local_count: arity,
+            names: Vec::new(),
             ret: want.ret.clone(),
             body,
         });
@@ -2228,6 +2267,7 @@ impl Checker {
         }
         self.scopes = vec![HashMap::new()];
         self.next_slot = 0;
+        self.names = Names::default();
         self.loop_depth = 0;
         self.cur_mod = module_of(&f.name.name).to_string();
         self.fn_name = display_fn(&f.name.name);
@@ -2237,6 +2277,7 @@ impl Checker {
         for (p, ty) in f.params.iter().zip(sig.params.iter()) {
             let slot = self.next_slot;
             self.next_slot += 1;
+            self.names.add(slot, &p.name.name);
             let scope = self.scopes.last_mut().expect("scope stack is never empty");
             if scope.contains_key(&p.name.name) {
                 self.diags.push(Diagnostic::error(
@@ -2288,6 +2329,7 @@ impl Checker {
             arity: f.params.len() as u32,
             params: sig.params.clone(),
             local_count: self.next_slot,
+            names: std::mem::take(&mut self.names).list(),
             ret: sig.ret,
             body,
         })
@@ -2354,6 +2396,7 @@ impl Checker {
             arity: f.params.len() as u32,
             params: sig.params.clone(),
             local_count: f.params.len() as u32,
+            names: Vec::new(),
             ret: sig.ret.clone(),
             body: Vec::new(),
         })
@@ -2560,6 +2603,7 @@ impl Checker {
                     return None;
                 }
                 let slot = self.hidden_slot();
+                self.names.add(slot, name);
                 binds.push((name.clone(), slot, ty.clone(), p.span));
                 Some(CPat::Bind(slot))
             }
@@ -3728,6 +3772,7 @@ impl Checker {
         let mut good = always;
         for (name, slot, ty, at) in binds {
             good &= self.declare(&name, at, slot, Some(ty), mutable, span.end);
+            self.names.outlives_block(slot);
         }
         if !good {
             return None;
@@ -3899,6 +3944,7 @@ impl Checker {
         ];
         // The loop variable lives in its own scope; the body may shadow it.
         self.note(var.span, &elem_ty);
+        self.names.add(var_slot, &var.name);
         self.scopes.push(HashMap::new());
         self.scopes.last_mut().expect("just pushed").insert(
             var.name.clone(),
@@ -4296,6 +4342,7 @@ impl Checker {
                 };
 
                 let slot = self.hidden_slot();
+                self.names.add(slot, &name.name);
                 if !self.declare(&name.name, name.span, slot, var_ty, *mutable, s.span.end) {
                     return None;
                 }
@@ -4784,6 +4831,7 @@ impl Checker {
         self.diags.truncate(errors);
         self.warnings.truncate(warnings);
         self.next_slot = slot;
+        self.names.truncate(slot);
         ty
     }
 

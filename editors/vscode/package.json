@@ -1,7 +1,7 @@
 {
   "name": "brique",
   "displayName": "BRIQUE",
-  "description": "Syntax highlighting and language server support for the BRIQUE programming language (.bq)",
+  "description": "Syntax highlighting, language server and debugger for the BRIQUE programming language (.bq)",
   "version": "0.14.0",
   "publisher": "brique",
   "license": "MIT",
@@ -15,10 +15,12 @@
     "vscode": "^1.80.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Debuggers"
   ],
   "activationEvents": [
-    "onLanguage:brique"
+    "onLanguage:brique",
+    "onDebug"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -52,10 +54,108 @@
         "brique.serverPath": {
           "type": "string",
           "default": "brique",
-          "description": "Path of the `brique` executable. The extension starts `brique lsp` for diagnostics."
+          "description": "Path of the `brique` executable. The extension starts `brique lsp` for diagnostics and `brique debug` to debug."
         }
       }
-    }
+    },
+    "breakpoints": [
+      {
+        "language": "brique"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "brique",
+        "label": "BRIQUE",
+        "languages": [
+          "brique"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .bq file to run, or the folder of a project (the one of brique.toml).",
+                "default": "${workspaceFolder}"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "What `args()` gives to the program.",
+                "default": []
+              },
+              "allow": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "fs",
+                    "env",
+                    "run",
+                    "net",
+                    "ffi"
+                  ]
+                },
+                "uniqueItems": true,
+                "description": "What the program may do, like the --allow- options of `brique run`: files, environment variables, other programs, network, C functions.",
+                "default": []
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The folder in which the program runs.",
+                "default": "${workspaceFolder}"
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Stop at the first line.",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "brique",
+            "request": "launch",
+            "name": "BRIQUE",
+            "program": "${workspaceFolder}",
+            "args": [],
+            "allow": []
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "BRIQUE: a project",
+            "description": "Run and debug the project of this folder",
+            "body": {
+              "type": "brique",
+              "request": "launch",
+              "name": "BRIQUE",
+              "program": "${workspaceFolder}",
+              "args": [],
+              "allow": []
+            }
+          },
+          {
+            "label": "BRIQUE: the open file",
+            "description": "Run and debug the file shown in the editor",
+            "body": {
+              "type": "brique",
+              "request": "launch",
+              "name": "BRIQUE: this file",
+              "program": "${file}",
+              "args": [],
+              "allow": []
+            }
+          }
+        ]
+      }
+    ]
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

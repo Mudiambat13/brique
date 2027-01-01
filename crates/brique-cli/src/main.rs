@@ -69,6 +69,7 @@ COMMANDS:
     doc [file.bq] [-o <out.md>]    Write Markdown documentation from `///` comments (and `//!`
                                    module comments) of the entry file and its modules
     lsp                            Language server for editors (LSP over stdin/stdout)
+    debug                          Debugger for editors (DAP over stdin/stdout)
     repl                           Interactive session (statements, declarations, expressions)
     new [--lib] <dir>              Create a project in a new directory
     init [--lib] [dir]             Create brique.toml and src/main.bq (--lib: src/lib.bq)
@@ -150,6 +151,10 @@ fn dispatch(args: &[String]) -> u8 {
                 u8::try_from(code).unwrap_or(1)
             }
             _ => usage_error("`brique lsp` takes no arguments"),
+        },
+        "debug" => match rest {
+            [] => brique_debug::serve(std::io::stdin().lock(), std::io::stdout()),
+            _ => usage_error("`brique debug` takes no arguments: the editor says what to run"),
         },
         "repl" => match rest {
             [] => repl::run_repl(),

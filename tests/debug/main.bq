@@ -1,0 +1,26 @@
+// the program of the debugger's tests, which count on these lines
+import util;
+
+var count = 0;
+
+fn bump(by: Int) -> Int {
+    count += by;
+    return count;
+}
+
+let items = [
+    util::Item { name: "brick", price: 2.5 },
+    util::Item { name: "sand", price: 10.0 },
+];
+print(util::total(items));
+let doubled = map([1, 2, 3], |x| x * 2);
+let (p, q) = (1, "two");
+match Some(5) {
+    Some(n) => { print(n + bump(2)); }
+    None => { print(0); }
+}
+let stock = {"a": items, "b": []};
+print("name?");
+let name = unwrap(read_line());
+print("hello {name}");
+print(doubled[count + 1]);

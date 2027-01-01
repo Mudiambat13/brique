@@ -10,11 +10,13 @@ use brique_bytecode::{
 };
 use brique_diagnostics::{Diagnostic, SourceFile, Span};
 use brique_semantics::hir::{
-    Conversion, Expr, ExprKind, ExternSig, Program, Stmt, StmtKind, GLOBAL_SLOT,
+    Conversion, Expr, ExprKind, ExternSig, Program, Stmt, StmtKind, VarName, GLOBAL_SLOT,
 };
 use brique_types::{NumFn, Type};
 
-pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> {
+use crate::debug::{DebugInfo, FunctionInfo, Place, Statement, Variable};
+
+pub fn emit(program: &Program, file: &SourceFile) -> Result<(Module, DebugInfo), Diagnostic> {
     // Arity of every function by bytecode index (0 = main), so call sites can
     // track the operand-stack depth.
     let mut arities = vec![0];
@@ -60,17 +62,31 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
         in_main: false,
         scratch: 0,
         scratch_used: false,
+        names: HashMap::new(),
+        info: FunctionInfo::default(),
+        lowered: None,
     };
 
     let mut functions = Vec::with_capacity(program.functions.len() + 1);
+    let mut debug = DebugInfo::default();
     e.in_main = true;
+    e.name_variables(&program.names);
     functions.push(e.function("main", 0, program.local_count, None, &program.body));
+    debug.functions.push(std::mem::take(&mut e.info));
+    for slot in &program.globals {
+        let name = program.names.iter().find(|n| n.slot == *slot);
+        debug
+            .globals
+            .push(name.map(|n| n.name.clone()).unwrap_or_default());
+    }
     e.in_main = false;
     for f in &program.functions {
         if let Some(x) = &f.ext {
             functions.push(e.extern_wrapper(f, x));
+            debug.functions.push(FunctionInfo::default());
             continue;
         }
+        e.name_variables(&f.names);
         functions.push(e.function(
             &f.name,
             f.arity,
@@ -78,6 +94,7 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
             Some(f.ret.clone()),
             &f.body,
         ));
+        debug.functions.push(std::mem::take(&mut e.info));
     }
 
     if let Some(d) = e.error {
@@ -92,14 +109,15 @@ pub fn emit(program: &Program, file: &SourceFile) -> Result<Module, Diagnostic> 
             Span::default(),
         ));
     }
-    Ok(Module {
+    let module = Module {
         global_count: u32::try_from(program.globals.len()).unwrap_or(u32::MAX),
         constants: e.constants,
         externs: e.externs,
         structs,
         enums,
         functions,
-    })
+    };
+    Ok((module, debug))
 }
 
 struct Emitter<'a> {
@@ -131,6 +149,13 @@ struct Emitter<'a> {
     /// and whether any instruction needed it.
     scratch: u32,
     scratch_used: bool,
+    /// Named slots of the current function; `true` see `VarName`.
+    names: HashMap<u32, (String, bool)>,
+    /// What a debugger will know about it.
+    info: FunctionInfo,
+    /// Inside an expression that the checker wrote as statements (`map(..)`):
+    /// those that only have its place in the source are not in the program.
+    lowered: Option<Span>,
 }
 
 /// Jump bookkeeping for one loop being emitted.
@@ -244,6 +269,34 @@ impl Emitter<'_> {
         }
     }
 
+    fn name_variables(&mut self, names: &[VarName]) {
+        let named = names
+            .iter()
+            .map(|n| (n.slot, (n.name.clone(), n.outlives_block)));
+        self.names = named.collect();
+    }
+
+    fn here(&self) -> u32 {
+        u32::try_from(self.code.here()).unwrap_or(u32::MAX)
+    }
+
+    /// The variable of `slot` exists from here on, if it has a name.
+    fn declared(&mut self, slot: u32) {
+        if let Some((name, outlives_block)) = self.names.get(&slot).cloned() {
+            let place = match self.global_of(slot) {
+                Some(g) => Place::Global(g),
+                None => Place::Local(slot),
+            };
+            self.info.variables.push(Variable {
+                name,
+                place,
+                start: self.here(),
+                end: u32::MAX,
+                outlives_block,
+            });
+        }
+    }
+
     /// Emit one whole function and return it.
     fn function(
         &mut self,
@@ -266,6 +319,11 @@ impl Emitter<'_> {
                 span,
             );
         }
+        self.info = FunctionInfo::default();
+        if let Some(s) = body.first() {
+            self.info.part = self.file.part_index(s.span.start);
+        }
+        (0..arity).for_each(|slot| self.declared(slot));
         self.stmts(body);
         match ret {
             None => {
@@ -313,17 +371,39 @@ impl Emitter<'_> {
     }
 
     fn stmts(&mut self, stmts: &[Stmt]) {
+        let before = self.info.variables.len();
         for s in stmts {
             self.stmt(s);
+        }
+        let end = self.here();
+        for v in &mut self.info.variables[before..] {
+            if !std::mem::take(&mut v.outlives_block) {
+                v.end = v.end.min(end);
+            }
         }
     }
 
     fn stmt(&mut self, s: &Stmt) {
         self.mark(s.span);
+        if self.lowered != Some(s.span) {
+            let line = u32::try_from(self.file.line_col(s.span.start).0).unwrap_or(u32::MAX);
+            let offset = self.here();
+            // of two that start together, the inner one says more
+            if self
+                .info
+                .statements
+                .last()
+                .is_some_and(|l| l.offset == offset)
+            {
+                self.info.statements.pop();
+            }
+            self.info.statements.push(Statement { offset, line });
+        }
         match &s.kind {
             StmtKind::Let { slot, init } => {
                 self.expr(init);
                 self.store(*slot);
+                self.declared(*slot);
             }
             StmtKind::Assign { slot, value } => {
                 self.expr(value);
@@ -506,7 +586,9 @@ impl Emitter<'_> {
                 }
             }
             ExprKind::Block { stmts, result } => {
+                let around = self.lowered.replace(e.span);
                 self.stmts(stmts);
+                self.lowered = around;
                 self.expr(result);
             }
             ExprKind::If {

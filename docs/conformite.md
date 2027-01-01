@@ -101,7 +101,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | `brique build`, `--release` | ✅ | `--allow-fs` donne accès aux fichiers |
 | `--target` | 🟡 | seulement le système où tourne `brique` |
 | Niveaux d'optimisation | ✅ | deux : sans, et `--release` |
-| Informations de débogage | ❌ | les erreurs donnent quand même la fonction et la ligne |
+| Informations de débogage | 🟡 | dans la VM (`brique debug`), pas dans le code natif |
 
 ## Sections 12 et 13 : CLI et Stone
 
@@ -142,7 +142,7 @@ cahier, marchent aussi.
 | LSP | ✅ | diagnostics, complétion, survol, définitions, références, renommage, plan, mise en forme |
 | Extension VS Code, coloration | 🟡 | passe par `brique lsp` ; essayée dans VS Code (code-server) ; pas dans la boutique |
 | Autocomplétion, aller à la définition, références | ✅ | |
-| Débogage | ❌ | |
+| Débogage | 🟡 | points d'arrêt, pas à pas, variables, erreurs ; pas de conditions ni de code natif |
 
 ## Sections 16 et 17 : tests et sécurité
 
@@ -177,7 +177,7 @@ passent. Les tags 0.5.0 à 0.14.0 couvrent des périmètres réduits.
 | 0.5.0 Modules | ✅ | |
 | 0.6.0 IR typée | 🟡 | BRIQUE IR, analyse du code mort |
 | 0.7.0 Natif | 🟡 | autres cibles |
-| 0.8.0 Outils | 🟡 | débogueur |
+| 0.8.0 Outils | ✅ | |
 | 0.9.0 Runtime | 🟡 | serveur `https`, parallélisme |
 | 1.0.0 Stable | ❌ | spécification figée, politique de compatibilité |
 

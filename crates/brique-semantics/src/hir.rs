@@ -10,12 +10,24 @@ use brique_types::Type;
 /// top-level one of the entry file; the other bits are its slot in `main`.
 pub const GLOBAL_SLOT: u32 = 1 << 31;
 
+/// The name of a variable, for a debugger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VarName {
+    pub slot: u32,
+    pub name: String,
+    /// Declared by `let (a, b) = ..`, which is a [`StmtKind::Block`]: the name
+    /// stays after this block.
+    pub outlives_block: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     /// Statements of the entry function (`main`, bytecode function 0).
     pub body: Vec<Stmt>,
     /// Number of local slots the entry function needs.
     pub local_count: u32,
+    /// The variables of the entry function.
+    pub names: Vec<VarName>,
     /// Slots of `main` whose variables functions use, in ascending order.
     /// Backends must give them storage that every function can reach.
     pub globals: Vec<u32>,
@@ -67,6 +79,8 @@ pub struct Function {
     /// Parameter types, in order (`params.len() == arity`).
     pub params: Vec<Type>,
     pub local_count: u32,
+    /// The parameters and variables that the source names.
+    pub names: Vec<VarName>,
     pub ret: Type,
     pub body: Vec<Stmt>,
 }

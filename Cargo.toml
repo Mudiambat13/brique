@@ -18,6 +18,7 @@ members = [
     "crates/brique-formatter",
     "crates/brique-doc",
     "crates/brique-lsp",
+    "crates/brique-debug",
     "crates/brique-stone",
     "crates/brique-cli",
 ]
@@ -50,6 +51,7 @@ brique-ffi = { path = "crates/brique-ffi" }
 brique-formatter = { path = "crates/brique-formatter" }
 brique-stone = { path = "crates/brique-stone" }
 brique-doc = { path = "crates/brique-doc" }
+brique-debug = { path = "crates/brique-debug" }
 brique-lsp = { path = "crates/brique-lsp" }
 
 [profile.release]

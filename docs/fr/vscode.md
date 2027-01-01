@@ -13,6 +13,7 @@ Elle apporte :
 * « aller à la définition », y compris dans un autre fichier ;
 * toutes les utilisations d'un nom, et le renommage dans tout le projet ;
 * le plan du fichier, et la mise en forme ;
+* le débogueur : arrêter un programme sur une ligne et voir ses variables ;
 * la fermeture automatique des parenthèses, accolades et guillemets ;
 * l'icône des fichiers BRIQUE.
 
@@ -27,6 +28,7 @@ Elle apporte :
 | renommer partout | `F2` |
 | mettre en forme | `Maj+Alt+F` |
 | trouver une fonction du fichier | `Ctrl+Maj+O` |
+| déboguer | `F9` sur une ligne, puis `F5` |
 
 Renommer change tous les fichiers du projet (le dossier qui contient `brique.toml`),
 même ceux qui ne sont pas ouverts. BRIQUE essaie le nouveau nom avant de le proposer, et refuse s'il a déjà un
@@ -84,6 +86,61 @@ Ou avec la souris :
 
 Pour exécuter le fichier, ouvrez le terminal de VS Code et tapez
 `brique run essai.bq`.
+
+## Déboguer
+
+Déboguer, c'est arrêter un programme pendant qu'il travaille et regarder ce qu'il
+contient. Il faut BRIQUE 0.15.0 ou plus récent.
+
+![Un programme arrêté sur une ligne, avec ses variables à gauche](../images/vscode-debug.png)
+
+1. Ouvrez un fichier `.bq` et cliquez à gauche d'un numéro de ligne : un point rouge
+   apparaît. C'est un **point d'arrêt**.
+2. Appuyez sur `F5`. Le programme s'arrête juste avant cette ligne.
+3. À gauche, **Variables** montre les valeurs, et **Pile des appels** quelles
+   fonctions ont mené jusqu'ici.
+
+| Touche | Effet |
+|---|---|
+| `F5` | continuer jusqu'au prochain point d'arrêt |
+| `F10` | passer à la ligne suivante |
+| `F11` | entrer dans la fonction appelée |
+| `Maj+F11` | sortir de la fonction |
+| `Maj+F5` | arrêter le programme |
+
+* Passez la souris sur une variable pour voir sa valeur. En bas, la **console de
+  débogage** accepte aussi `article.nom` ou `liste[0]`, mais pas encore de calcul.
+* Une erreur à l'exécution arrête le programme sur sa ligne, avec ses variables.
+* Quand le programme attend une ligne (`read_line`), écrivez-la en bas de la console
+  de débogage.
+* `Ctrl+F5` lance le programme sans s'arrêter.
+
+Dans un projet, `F5` lance le programme du projet. Pour lui donner des arguments ou
+des permissions, créez le fichier `.vscode/launch.json` :
+
+```json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "brique",
+      "request": "launch",
+      "name": "BRIQUE",
+      "program": "${workspaceFolder}",
+      "args": ["liste"],
+      "allow": ["fs"]
+    }
+  ]
+}
+```
+
+`allow` accepte `fs` (fichiers), `env`, `run`, `net` (réseau) et `ffi`, comme les
+options `--allow-` de `brique run`. `"stopOnEntry": true` arrête à la première ligne,
+et `"program": "${file}"` lance le fichier ouvert.
+
+Il n'y a pas encore de points d'arrêt avec une condition, ni de changement d'une
+valeur pendant l'arrêt. Le débogueur utilise la machine virtuelle : il ne sert pas
+pour un exécutable de `brique build`.
 
 ## Réglages
 

@@ -33,6 +33,7 @@ brique-compiler.workspace = true
 brique-formatter.workspace = true
 brique-doc.workspace = true
 brique-lsp.workspace = true
+brique-debug.workspace = true
 brique-lexer.workspace = true
 brique-vm.workspace = true
 

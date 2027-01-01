@@ -432,7 +432,9 @@ impl Server {
     }
 }
 
-fn read_message<R: BufRead>(r: &mut R) -> std::io::Result<Option<Result<Json, String>>> {
+/// The next message, as `Content-Length: N`, an empty line and `N` bytes of JSON.
+/// `None` at the end of the input, and an inner `Err` if it is not correct.
+pub fn read_message<R: BufRead>(r: &mut R) -> std::io::Result<Option<Result<Json, String>>> {
     let mut length: Option<usize> = None;
     loop {
         let mut line = String::new();
@@ -464,7 +466,8 @@ fn read_message<R: BufRead>(r: &mut R) -> std::io::Result<Option<Result<Json, St
     }))
 }
 
-fn write_message<W: Write>(w: &mut W, msg: &Json) -> std::io::Result<()> {
+/// Writes what [`read_message`] reads.
+pub fn write_message<W: Write>(w: &mut W, msg: &Json) -> std::io::Result<()> {
     let body = to_string(msg);
     write!(w, "Content-Length: {}\r\n\r\n{}", body.len(), body)?;
     w.flush()

@@ -1,0 +1,12 @@
+pub struct Item {
+    name: String,
+    price: Float,
+}
+
+pub fn total(items: List<Item>) -> Float {
+    var sum = 0.0;
+    for item in items {
+        sum += item.price;
+    }
+    return sum;
+}

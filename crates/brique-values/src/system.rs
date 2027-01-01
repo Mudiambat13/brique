@@ -73,6 +73,17 @@ pub(crate) fn record(v: &Value) {
     });
 }
 
+/// What replaces the standard input: it appends a line to the text.
+type Input = Box<dyn Fn(&mut String) -> std::io::Result<usize> + Send + Sync>;
+
+static INPUT: OnceLock<Input> = OnceLock::new();
+
+/// From now on `read_line` reads from `input`, in the whole process. Only the
+/// first call counts.
+pub fn set_input(input: impl Fn(&mut String) -> std::io::Result<usize> + Send + Sync + 'static) {
+    let _ = INPUT.set(Box::new(input));
+}
+
 static ARGUMENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// What `args()` gives, for the whole process.
@@ -218,7 +229,11 @@ impl Stack<'_> {
         Ok(match f {
             IoFn::ReadLine => Box::new(move || {
                 let mut line = String::new();
-                match std::io::stdin().read_line(&mut line) {
+                let read = match INPUT.get() {
+                    Some(input) => input(&mut line),
+                    None => std::io::stdin().read_line(&mut line),
+                };
+                match read {
                     Ok(0) => Err("end of input".to_string()),
                     Ok(_) => {
                         line.truncate(line.trim_end_matches(['\n', '\r']).len());

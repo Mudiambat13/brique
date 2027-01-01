@@ -641,6 +641,7 @@ impl Checker {
             arity: 0,
             params: Vec::new(),
             local_count: 0,
+            names: Vec::new(),
             ret: Type::Unit,
             body: Vec::new(),
         });

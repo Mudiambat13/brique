@@ -193,6 +193,12 @@ impl SourceFile {
             .unwrap_or(&self.parts[0])
     }
 
+    /// The index in [`SourceFile::parts`] of the part containing `offset`.
+    pub fn part_index(&self, offset: usize) -> usize {
+        let after = self.parts.iter().rposition(|p| p.start <= offset);
+        after.unwrap_or(0)
+    }
+
     /// Module name of the code at `offset`.
     pub fn module_at(&self, offset: usize) -> &str {
         &self.part_at(offset).module

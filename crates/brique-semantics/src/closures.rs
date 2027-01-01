@@ -32,6 +32,7 @@ pub(crate) struct Capture {
 pub(crate) struct Enclosing {
     scopes: Vec<HashMap<String, Var>>,
     next_slot: u32,
+    names: crate::Names,
     loop_depth: u32,
     ret: Option<Option<Type>>,
     infer_ret: bool,
@@ -250,6 +251,7 @@ impl Checker {
             arity: 0,
             params: Vec::new(),
             local_count: 0,
+            names: Vec::new(),
             ret: Type::Unit,
             body: Vec::new(),
         });
@@ -329,6 +331,7 @@ impl Checker {
         let frame = Enclosing {
             scopes: std::mem::replace(&mut self.scopes, vec![HashMap::new(), HashMap::new()]),
             next_slot: std::mem::replace(&mut self.next_slot, n as u32 + 1),
+            names: std::mem::take(&mut self.names),
             loop_depth: std::mem::take(&mut self.loop_depth),
             ret: self.ret.replace(declared.clone()),
             infer_ret: std::mem::replace(&mut self.infer_ret, declared.is_none()),
@@ -345,6 +348,7 @@ impl Checker {
             if let Some(t) = ty {
                 self.note(p.name.span, t);
             }
+            self.names.add(slot as u32, &p.name.name);
             let var = Var {
                 slot: slot as u32,
                 ty: ty.clone(),
@@ -364,6 +368,11 @@ impl Checker {
         let frame = self.outer.pop().expect("pushed above");
         let captures = std::mem::replace(&mut self.captures, frame.captures);
         let local_count = std::mem::replace(&mut self.next_slot, frame.next_slot);
+        let mut names = std::mem::replace(&mut self.names, frame.names);
+        for c in &captures {
+            names.add(c.inner, &c.name);
+        }
+        let names = names.list();
         self.scopes = frame.scopes;
         self.loop_depth = frame.loop_depth;
         self.ret = frame.ret;
@@ -420,6 +429,7 @@ impl Checker {
                 arity: params.len() as u32,
                 params,
                 local_count,
+                names,
                 ret,
                 body: stmts,
             };
@@ -567,6 +577,7 @@ impl Checker {
                         name: crate::display_fn(&key),
                         arity: params.len() as u32,
                         local_count: params.len() as u32,
+                        names: Vec::new(),
                         params,
                         ret: sig.ret,
                         body: vec![hir::Stmt { kind, span }],

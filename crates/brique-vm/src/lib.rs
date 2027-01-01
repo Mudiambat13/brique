@@ -11,6 +11,8 @@
 //! * `String` is immutable UTF-8; `+` concatenates, bounded by
 //!   [`Limits::max_string_len`].
 
+mod watch;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Write;
 use std::rc::Rc;
@@ -23,6 +25,8 @@ use brique_values::{
     StructVal, Value, Waits,
 };
 pub use brique_values::{RuntimeError, RuntimeErrorKind};
+use watch::Nobody;
+pub use watch::{FrameView, Paused, Watch};
 
 /// Resource limits applied to every run.
 #[derive(Debug, Clone, Copy)]
@@ -80,9 +84,20 @@ pub fn run<W: Write>(
     out: &mut W,
     limits: Limits,
 ) -> Result<(), RuntimeError> {
+    run_watched(module, out, limits, &mut Nobody)
+}
+
+/// Like [`run`], and `watch` sees each statement before it runs.
+pub fn run_watched<W: Write, D: Watch>(
+    module: &VerifiedModule,
+    out: &mut W,
+    limits: Limits,
+    watch: &mut D,
+) -> Result<(), RuntimeError> {
     library::set_encryption(|host, stream| Ok(Box::new(brique_tls::connect(host, stream)?)));
     let m = module.module();
-    let decoded: Vec<Decoded> = m.functions.iter().map(Decoded::new).collect();
+    let decode = |(i, f)| Decoded::new(i, f, if D::ON { watch.statements(i) } else { &[] });
+    let decoded: Vec<Decoded> = m.functions.iter().enumerate().map(decode).collect();
     let entry = &m.functions[0]; // verified: exists
     let mut frames = vec![Frame {
         func: entry,
@@ -90,6 +105,7 @@ pub fn run<W: Write>(
         stack: Vec::new(),
         locals: vec![Value::Unit; entry.local_count as usize],
         pc: 0,
+        seen: 0,
     }];
     let defs = Defs {
         structs: m
@@ -118,6 +134,8 @@ pub fn run<W: Write>(
     let mut globals = vec![Value::Unit; m.global_count as usize]; // verified: bounded
                                                                   // `frames` are those of the running task; the scheduler keeps the others.
     let mut sched = Scheduler::new();
+    // the statement at the current instruction has been seen
+    let mut seen = false;
     loop {
         // the limit is against programs that turn round without an end, not
         // against those that wait for somebody
@@ -126,7 +144,39 @@ pub fn run<W: Write>(
         }
         let depth = frames.len();
         let top = frames.last_mut().expect("frames is never empty here");
-        match top.exec(m, &mut globals, out, limits, &mut steps, &mut ffi, &defs)? {
+        let skip = std::mem::take(&mut seen);
+        let exit = top.exec::<W, D>(
+            m,
+            &mut globals,
+            out,
+            limits,
+            &mut steps,
+            &mut ffi,
+            &defs,
+            skip,
+        );
+        let exit = match exit {
+            Ok(exit) => exit,
+            Err(e) => {
+                if D::ON {
+                    watch.failed(&e, &Paused::new(&frames, &globals, &defs, sched.current));
+                }
+                return Err(e);
+            }
+        };
+        match exit {
+            Exit::Statement => {
+                let here = top.pc as u32;
+                let line = top.dec.lines[top.pc];
+                let fresh = match top.seen.checked_sub(1) {
+                    Some(last) => top.dec.lines[last as usize] != line || here <= last,
+                    None => true,
+                };
+                top.seen = here + 1;
+                let paused = Paused::new(&frames, &globals, &defs, sched.current);
+                watch.statement(&paused, line, fresh);
+                seen = true;
+            }
             Exit::Halt => return Ok(()),
             Exit::Call(index) => {
                 let at = top.pc - 1; // instruction index
@@ -181,6 +231,9 @@ pub fn run<W: Write>(
                     // the entry function returned
                     None if sched.current == 0 => return Ok(()),
                     None => {
+                        if D::ON {
+                            watch.task_ended(sched.current);
+                        }
                         sched.finish(value);
                         if !sched.resume(&mut frames) {
                             return Err(deadlock(m));
@@ -391,6 +444,8 @@ impl<'a> Scheduler<'a> {
 
 /// Why a frame stopped executing.
 enum Exit {
+    /// Before a statement, for [`Watch`].
+    Statement,
     Halt,
     Call(u32),
     Return(Value),
@@ -407,10 +462,15 @@ enum Exit {
 struct Decoded {
     ops: Vec<Op>,
     offs: Vec<u32>,
+    /// For [`Watch`], else empty: the line of the statement that starts at each
+    /// instruction, or 0.
+    lines: Vec<u32>,
+    /// The function's index.
+    index: usize,
 }
 
 impl Decoded {
-    fn new(f: &Function) -> Decoded {
+    fn new(index: usize, f: &Function, statements: &[(u32, u32)]) -> Decoded {
         let mut ops = Vec::new();
         let mut offs = Vec::new();
         let mut index_of = vec![u32::MAX; f.code.len() + 1];
@@ -442,7 +502,21 @@ impl Decoded {
         }
         ops.push(Op::Halt);
         offs.push(f.code.len() as u32);
-        Decoded { ops, offs }
+        let mut lines = Vec::new();
+        if !statements.is_empty() {
+            lines = vec![0; ops.len()];
+        }
+        for (offset, line) in statements {
+            if let Ok(i) = offs.binary_search(offset) {
+                lines[i] = *line;
+            }
+        }
+        Decoded {
+            ops,
+            offs,
+            lines,
+            index,
+        }
     }
 }
 
@@ -483,6 +557,7 @@ impl<'a> Frame<'a> {
             stack: spare.pop().unwrap_or_default(),
             locals,
             pc: 0,
+            seen: 0,
         })
     }
 }
@@ -493,6 +568,8 @@ struct Frame<'a> {
     stack: Vec<Value>,
     locals: Vec<Value>,
     pc: usize,
+    /// For [`Watch`]: the last statement, as an instruction index, plus one.
+    seen: u32,
 }
 
 impl Frame<'_> {
@@ -510,7 +587,7 @@ impl Frame<'_> {
     }
 
     #[allow(clippy::too_many_arguments)] // one call site, in the hot loop
-    fn exec<W: Write>(
+    fn exec<W: Write, D: Watch>(
         &mut self,
         module: &Module,
         globals: &mut [Value],
@@ -519,10 +596,15 @@ impl Frame<'_> {
         steps: &mut u64,
         ffi: &mut Ffi,
         defs: &Defs,
+        mut skip: bool,
     ) -> Result<Exit, RuntimeError> {
         let bounds = &bounds(&limits);
         loop {
             let pc = self.pc;
+            if D::ON && !std::mem::take(&mut skip) && self.dec.lines.get(pc).is_some_and(|l| *l > 0)
+            {
+                return Ok(Exit::Statement);
+            }
             let at = pc; // instruction index; `fail` maps it to a source line
             *steps += 1;
             if *steps > limits.max_steps {

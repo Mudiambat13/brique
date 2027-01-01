@@ -399,6 +399,7 @@ un compilateur C (`gcc` ou `clang`) ; sous Windows, rien de plus. Plus de détai
 | `brique doc [fichier]` | écrit la documentation à partir des commentaires `///` |
 | `brique repl` | session interactive |
 | `brique lsp` | serveur de langage |
+| `brique debug` | débogueur pour les éditeurs |
 | `stone new`, `init` | crée un projet ; `--lib` pour une bibliothèque |
 | `stone add`, `remove` | change les dépendances |
 | `stone install`, `update` | télécharge les dépendances |

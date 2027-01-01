@@ -1,0 +1,18 @@
+[package]
+name = "brique-debug"
+description = "BRIQUE debugger (Debug Adapter Protocol over stdio)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+brique-compiler.workspace = true
+brique-diagnostics.workspace = true
+brique-lsp.workspace = true
+brique-stone.workspace = true
+brique-values.workspace = true
+brique-vm.workspace = true

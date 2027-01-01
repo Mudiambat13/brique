@@ -6,6 +6,11 @@ release may change the language.
 
 ## [Unreleased]
 
+### Added
+- A debugger in VS Code: breakpoints, steps, calls in progress, variables, and a stop where
+  a run-time error happens. F5 starts it. `brique debug` offers the same to other editors,
+  through the Debug Adapter Protocol.
+
 ## [0.14.0] - 2027-01-01
 
 A program can use an online service: it asks over `https` and reads the answer in JSON.

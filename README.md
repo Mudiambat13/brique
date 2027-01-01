@@ -493,6 +493,7 @@ needs a C compiler (`gcc` or `clang`); Windows needs nothing. More in
 | `brique doc [file]` | Write documentation from `///` comments |
 | `brique repl` | Interactive session |
 | `brique lsp` | Language server for editors |
+| `brique debug` | Debugger for editors |
 | `stone new`, `init` | Create a project; `--lib` for a library |
 | `stone add`, `remove` | Change the dependencies |
 | `stone install`, `update` | Fetch the dependencies |
@@ -567,7 +568,7 @@ examples of this page are run by the tests.
 | 0.5.0 | Modules, manifest, lockfile | ✅ |
 | 0.6.0 | Optimizer and faster VM | ✅ |
 | 0.7.0 | Native code | 🟡 |
-| 0.8.0 | Developer tools | 🟡 no debugger |
+| 0.8.0 | Developer tools | ✅ |
 | 0.9.0 | Runtime and standard library | 🟡 no `https` server, no parallelism |
 | 0.10.0 | Generics, closures, packages, ready-made programs | ✅ |
 | 0.11.0 | Folders, processes, time and network in the standard library | ✅ |

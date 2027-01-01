@@ -52,6 +52,7 @@ version = "0.14.0"
 dependencies = [
  "brique-bytecode",
  "brique-compiler",
+ "brique-debug",
  "brique-diagnostics",
  "brique-doc",
  "brique-formatter",
@@ -74,6 +75,18 @@ dependencies = [
  "brique-semantics",
  "brique-stone",
  "brique-types",
+ "brique-vm",
+]
+
+[[package]]
+name = "brique-debug"
+version = "0.14.0"
+dependencies = [
+ "brique-compiler",
+ "brique-diagnostics",
+ "brique-lsp",
+ "brique-stone",
+ "brique-values",
  "brique-vm",
 ]
 
