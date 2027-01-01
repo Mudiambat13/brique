@@ -24,3 +24,5 @@ circle: 3.0
 (5, [5])
 true
 ["a", "b"]
+Ok()
+Err("too large")

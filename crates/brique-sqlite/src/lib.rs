@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use brique_values::database::{Cell, Database, Table};
+use rusqlite::functions::FunctionFlags;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Statement};
 
@@ -27,6 +28,16 @@ pub fn open(path: &str) -> Result<Box<dyn Database>, String> {
     Ok(Box::new(Sqlite::open(path)?))
 }
 
+/// A value as SQLite makes a text of it.
+fn written(value: ValueRef<'_>) -> Option<String> {
+    match value {
+        ValueRef::Null => None,
+        ValueRef::Integer(n) => Some(n.to_string()),
+        ValueRef::Real(x) => Some(format!("{x:?}")),
+        ValueRef::Text(t) | ValueRef::Blob(t) => Some(String::from_utf8_lossy(t).into_owned()),
+    }
+}
+
 impl Sqlite {
     fn open(path: &str) -> Result<Sqlite, String> {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -37,6 +48,16 @@ impl Sqlite {
             c.busy_timeout(PATIENCE)?;
             // without this SQLite does not check `REFERENCES`
             c.pragma_update(None, "foreign_keys", true)?;
+            // those of SQLite only know the letters of English
+            let flags = FunctionFlags::SQLITE_UTF8
+                | FunctionFlags::SQLITE_DETERMINISTIC
+                | FunctionFlags::SQLITE_INNOCUOUS;
+            c.create_scalar_function("lower", 1, flags, |a| {
+                Ok(written(a.get_raw(0)).map(|t| t.to_lowercase()))
+            })?;
+            c.create_scalar_function("upper", 1, flags, |a| {
+                Ok(written(a.get_raw(0)).map(|t| t.to_uppercase()))
+            })?;
             // a file that is something else is known now, not at the first query
             c.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
             Ok(Sqlite(c))
@@ -174,6 +195,8 @@ mod tests {
         assert!(wrong("SELECT CAST(x'ff' AS TEXT) AS b", &[]).contains("UTF-8"));
         let many = "WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n";
         assert_eq!(wrong(many, &[]), "more than 3 rows");
+        let (_, rows) = all(&d, "SELECT lower('ÉTÉ') AS a, upper(NULL) AS b", &[]).unwrap();
+        assert_eq!(rows, [[text("été"), Cell::Null]]);
         // extensions are code that nobody checked
         assert!(wrong("SELECT load_extension('x')", &[]).contains("not authorized"));
         assert!(Sqlite::open("/no/such/folder/x.db").is_err());

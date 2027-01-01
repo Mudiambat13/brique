@@ -80,9 +80,26 @@ for got in "$(brique run | tr -d '\r')" "$(./build/app | tr -d '\r')"; do
 done
 echo "ok: JSON"
 
+# a database, run and in an executable: each adds a line to the same file
+cat > src/main.bq <<'BQ'
+let db = unwrap(sqlite_open("bricks.db"));
+unwrap(sqlite_run(db, "CREATE TABLE IF NOT EXISTS bricks (color TEXT)", []));
+unwrap(sqlite_run(db, "INSERT INTO bricks VALUES (?)", [Json::Text("é'")]));
+print(unwrap(sqlite_query(db, "SELECT count(*) AS n, upper(max(color)) AS c FROM bricks", []))[0]);
+BQ
+brique build --release --allow-fs
+got=$( (brique run --allow-fs && ./build/app) | tr -d '\r')
+if [ "$got" != '{"c": Json::Text("É'"'"'"), "n": Json::Int(1)}
+{"c": Json::Text("É'"'"'"), "n": Json::Int(2)}' ]; then
+    echo "SQLite: $got"
+    exit 1
+fi
+echo "ok: SQLite"
+
 # the application of the tutorial comes with the programs
 if [ -n "${EXAMPLES:-}" ]; then
     brique check "$EXAMPLES/weather.bq"
+    brique check "$EXAMPLES/contacts.bq"
 
     cp -r "$EXAMPLES/boutique" "$dir/boutique"
     cd "$dir/boutique"

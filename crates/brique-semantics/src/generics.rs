@@ -139,6 +139,28 @@ impl Checker {
         }
     }
 
+    /// Is the type parameter `name` only where `Unit` can be: in a `Result`, or as
+    /// what a function gives?
+    fn unit_fits(&self, ty: &Type, name: &str) -> bool {
+        let is_it = |t: &Type| matches!(t, Type::Param(p) if p == name);
+        let side = |t: &Type| is_it(t) || self.unit_fits(t, name);
+        match ty {
+            Type::Param(_) => !is_it(ty),
+            Type::Result(ok, err) => side(ok) && side(err),
+            Type::Fn(params, ret) => params.iter().all(|p| self.unit_fits(p, name)) && side(ret),
+            Type::List(t) | Type::Set(t) | Type::Task(t) | Type::Option(t) => {
+                self.unit_fits(t, name)
+            }
+            Type::Map(k, v) => self.unit_fits(k, name) && self.unit_fits(v, name),
+            Type::Tuple(all) => all.iter().all(|t| self.unit_fits(t, name)),
+            Type::Struct(n) | Type::Enum(n) => {
+                let made = self.types.made.get(n);
+                made.is_none_or(|m| m.args.iter().all(|t| !is_it(t) && self.unit_fits(t, name)))
+            }
+            _ => true,
+        }
+    }
+
     /// Fill the type parameters of `pattern` with `types`; `None` while one of
     /// them is still unknown.
     pub(crate) fn substitute(
@@ -270,13 +292,15 @@ impl Checker {
     }
 
     /// The type of each parameter in `names`, once every value has been seen.
-    /// `place` is where they are needed, as in "call of `f`".
+    /// `place` is where they are needed, as in "call of `f`", and `maybe_unit`
+    /// has those that stand where there can be nothing.
     pub(crate) fn inferred(
         &mut self,
         names: &[String],
         known: &HashMap<String, Type>,
         hint: &HashMap<String, Type>,
         place: &str,
+        maybe_unit: &[String],
         span: Span,
     ) -> Option<Vec<Type>> {
         let mut types = Vec::with_capacity(names.len());
@@ -291,7 +315,7 @@ impl Checker {
                 );
                 return None;
             };
-            if ty == Type::Unit {
+            if ty == Type::Unit && !maybe_unit.contains(param) {
                 self.error(Diagnostic::error(
                     format!("`{param}` cannot be `Unit`"),
                     span,
@@ -550,7 +574,12 @@ impl Checker {
         let params = self.generics.list[g].params.clone();
         let names: Vec<String> = params.iter().map(|(p, _)| p.clone()).collect();
         let place = format!("call of `{name}`");
-        let types = self.inferred(&names, &known, &hint, &place, span)?;
+        let fits = |p: &&String| {
+            let mut parts = sig.params.iter().chain([&sig.ret]);
+            parts.all(|t| self.unit_fits(t, p))
+        };
+        let maybe_unit: Vec<String> = names.iter().filter(fits).cloned().collect();
+        let types = self.inferred(&names, &known, &hint, &place, &maybe_unit, span)?;
         for ((param, bounds), ty) in params.iter().zip(&types) {
             if self.holds_task(ty, &mut HashSet::new()) {
                 self.error(Diagnostic::error(

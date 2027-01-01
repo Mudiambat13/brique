@@ -466,7 +466,8 @@ with `{..}`: whoever chose it could write SQL of their own. SQLite has no Bool: 
 kept as 1. A list or an object is refused: `json_text` makes a text of it. Bytes that are
 not text cannot be read.
 
-One call runs one statement. `REFERENCES` is checked. For changes that belong together,
+One call runs one statement. `REFERENCES` is checked, and `lower` and
+`upper` know all the letters, as `to_lower` does. For changes that belong together,
 run `BEGIN`, then `COMMIT`, or `ROLLBACK` to cancel them. If another program is writing
 in the file, a call waits up to 5 seconds. The other tasks do not run during a call.
 
@@ -854,7 +855,9 @@ pair(1, "one")                    // A is Int, B is String
   `T` is direct and no type parameter exists at run time.
 * A trait name can be the type given to `T`: `largest(shapes)` with a
   `List<Shape>` chooses each method at run time.
-* `T` cannot be `Unit`, nor a type that holds task handles; `List<Task<T>>`
+* `T` can be `Unit` only if it stands in a `Result`, or as what a function gives:
+  `fn twice<T>(f: fn() -> Result<T, String>) -> Result<T, String>`. It cannot be
+  a type that holds task handles; `List<Task<T>>`
   is fine as a parameter, since `T` is then the result.
 * Methods of `impl Type` may be generic. Methods of a trait, and `extern`
   functions, may not.

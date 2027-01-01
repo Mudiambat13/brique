@@ -1,0 +1,8 @@
+// error: `T` cannot be `Unit`
+fn collect<T>(f: fn() -> T) -> List<T> {
+    return [];
+}
+
+fn g() {}
+
+print(collect(g));

@@ -6531,7 +6531,7 @@ impl Checker {
         if generic {
             let names = self.template_params(&skey);
             let place = format!("`{}`", name.name);
-            let args = self.inferred(&names, &known, &hint, &place, span)?;
+            let args = self.inferred(&names, &known, &hint, &place, &[], span)?;
             ty = self.instantiate(&skey, args, span)?;
             let Type::Struct(key) = &ty else {
                 return None;
@@ -6699,7 +6699,7 @@ impl Checker {
         if generic {
             let names = self.template_params(&ekey);
             let place = format!("`{}::{}`", ename.name, vname.name);
-            let args = self.inferred(&names, &known, &hint, &place, span)?;
+            let args = self.inferred(&names, &known, &hint, &place, &[], span)?;
             ty = self.instantiate(&ekey, args, span)?;
             let Type::Enum(key) = &ty else {
                 return None;

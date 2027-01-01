@@ -490,7 +490,8 @@ dans le texte avec `{..}` : la personne qui l'a choisie pourrait y écrire son p
 SQLite n'a pas de Bool : `true` est gardé comme 1. Une liste ou un objet est refusé :
 `json_text` en fait un texte. Des octets qui ne sont pas du texte ne peuvent pas être lus.
 
-Un appel exécute une seule instruction. `REFERENCES` est vérifié. Pour des changements qui
+Un appel exécute une seule instruction. `REFERENCES` est vérifié, et `lower` et
+`upper` connaissent toutes les lettres, comme `to_lower`. Pour des changements qui
 vont ensemble, exécutez `BEGIN`, puis `COMMIT`, ou `ROLLBACK` pour les annuler. Si un autre
 programme écrit dans le fichier, un appel attend jusqu'à 5 secondes. Les autres tâches ne
 travaillent pas pendant un appel.
@@ -882,7 +883,9 @@ paire(1, "un")                    // A est Int, B est String
   d'une méthode sur `T` est direct.
 * Le nom d'un trait peut être le type donné à `T` : `plus_grande(formes)` avec
   une `List<Forme>` choisit chaque méthode à l'exécution.
-* `T` ne peut être ni `Unit`, ni un type qui contient des tâches ;
+* `T` ne peut être `Unit` que s'il est dans un `Result`, ou s'il est ce que donne
+  une fonction : `fn deux<T>(f: fn() -> Result<T, String>) -> Result<T, String>`.
+  Il ne peut pas être un type qui contient des tâches ;
   `List<Task<T>>` convient comme paramètre, car `T` est alors le résultat.
 * Les méthodes d'un `impl Type` peuvent être génériques ; celles d'un trait et
   les fonctions `extern`, non.

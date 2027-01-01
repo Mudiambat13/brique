@@ -116,3 +116,17 @@ print(Counter { n: 4 }.tag("four"));
 print(Counter::tag(Counter { n: 5 }, [5]));
 print(even("x", 10));
 print(await gather());
+
+// a `T` in a `Result` can be nothing
+fn run_twice<T>(f: fn() -> Result<T, String>) -> Result<T, String> {
+    f()?;
+    return f();
+}
+fn small(n: Int) -> Result<Unit, String> {
+    if n > 9 {
+        return Err("too large");
+    }
+    return Ok();
+}
+print(run_twice(|| small(1)));
+print(run_twice(|| small(10)));
