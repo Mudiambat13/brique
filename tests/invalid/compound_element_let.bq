@@ -1,0 +1,3 @@
+// error: cannot assign to an element of immutable variable `xs`
+let xs = [1];
+xs[0] += 1;

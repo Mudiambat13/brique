@@ -1,0 +1,2 @@
+// error: this pattern does not match every `(Int, Int)`
+let (1, b) = (1, 2);

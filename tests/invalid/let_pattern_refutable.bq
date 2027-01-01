@@ -1,0 +1,2 @@
+// error: this pattern does not match every `Option<Int>`
+fn f(o: Option<Int>) { let Some(x) = o; print(x); }

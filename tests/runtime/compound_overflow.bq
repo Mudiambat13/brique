@@ -1,0 +1,3 @@
+// runtime-error: overflow
+var xs = [9223372036854775807];
+xs[0] += 1;

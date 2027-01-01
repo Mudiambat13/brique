@@ -1,0 +1,2 @@
+// error: unexpected suffix
+print(1_);

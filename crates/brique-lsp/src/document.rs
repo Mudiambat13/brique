@@ -174,11 +174,23 @@ struct Surroundings {
 }
 
 fn surroundings(before: &str) -> Surroundings {
-    let mut open: Vec<char> = Vec::new(); // '"' is a text around the rest
+    // '"' is a text around the rest, 'L' one on several lines
+    let mut open: Vec<char> = Vec::new();
     let mut chars = before.chars().peekable();
     let mut in_text = false;
     while let Some(c) = chars.next() {
-        if open.last() == Some(&'"') {
+        let long = c == '"' && chars.clone().take(2).eq(['"', '"']);
+        if long && open.last() != Some(&'"') {
+            chars.nth(1);
+            if open.last() == Some(&'L') {
+                open.pop();
+            } else {
+                open.push('L');
+            }
+            continue;
+        }
+        let inside = open.last().copied();
+        if matches!(inside, Some('"' | 'L')) {
             match c {
                 '\\' => {
                     chars.next();
@@ -188,7 +200,7 @@ fn surroundings(before: &str) -> Surroundings {
                 }
                 '{' => open.push('{'),
                 // a text ends with its line
-                '"' | '\n' => {
+                '"' | '\n' if inside == Some('"') => {
                     open.pop();
                 }
                 _ => {}
@@ -244,7 +256,7 @@ fn surroundings(before: &str) -> Surroundings {
         })
         .collect();
     Surroundings {
-        in_text: in_text || open.last() == Some(&'"'),
+        in_text: in_text || matches!(open.last(), Some('"' | 'L')),
         closers,
     }
 }

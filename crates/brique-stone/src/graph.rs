@@ -297,6 +297,8 @@ pub struct View {
     pub modules: PathBuf,
     /// Packages its files can import, as indices.
     pub imports: BTreeMap<String, usize>,
+    /// The project itself, seen from one of its tests.
+    pub own: bool,
 }
 
 /// The packages the program starting at `entry` can use, the entry file first.
@@ -355,6 +357,7 @@ pub fn discover(entry: &Path) -> Result<Vec<View>, String> {
             },
             modules: p.modules.clone(),
             imports: imports(&p.dependencies),
+            own: false,
         });
     }
     let source = m.entry.parent().unwrap_or(Path::new(""));
@@ -367,6 +370,7 @@ pub fn discover(entry: &Path) -> Result<Vec<View>, String> {
             prefix: import,
             modules: root.join(source),
             imports: imports(&direct),
+            own: true,
         });
     }
     Ok(views)

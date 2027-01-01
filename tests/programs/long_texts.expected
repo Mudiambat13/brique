@@ -1,0 +1,12 @@
+<h1 class="big">Bricks</h1>
+<ul>
+  <li>red</li><li>grey</li>
+</ul>
+
+<style>h1 { color: red }</style>
+Usage:
+  add NAME	adds
+  "quotes", """three""" and \ are fine
+0
+[x
+]

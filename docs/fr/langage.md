@@ -71,8 +71,9 @@ print(len(ys));                  // nombre d'éléments
 * `push(xs, v);` et `xs[i] = v;` demandent que `xs` soit une variable `var`. Ni
   un `let` ni un paramètre ne conviennent. L'affectation d'un élément marche
   aussi à travers les niveaux et les champs (`g[0][1] = v`, `p.items[0] = v`),
-  mais `push` n'accepte qu'une variable, et les formes comme `xs[i] += 1` sont
-  refusées : écrivez `xs[i] = xs[i] + 1`.
+  mais `push` n'accepte qu'une variable. `xs[i] += 1` marche aussi, pour les listes
+  et les dictionnaires : l'index est calculé une fois, puis la valeur, puis
+  l'élément est lu.
 * Un index hors de `0..len` (négatif compris) est une erreur à l'exécution. Une
   liste contient au plus 10 000 000 d'éléments. Le numéro d'un membre de tuple
   est vérifié à la compilation.
@@ -490,7 +491,7 @@ print(len(s));
 ```
 
 Un `{...}` n'est pas reconnu directement dans l'en-tête d'un `if`, `while` ou
-`for` : mettez-le entre parenthèses. `m[k] += v` n'est pas accepté.
+`for` : mettez-le entre parenthèses. `m[k] += v` demande que la clé existe.
 
 ### `match` comme expression
 
@@ -851,6 +852,7 @@ let rapport: Float32 = 0.1;
 let n = to_int(niveau) * 1000;     // Int
 ```
 
+* Un `_` peut séparer deux chiffres : `1_000_000`.
 * **Un nombre écrit prend le type que veut le contexte** : annotation, paramètre,
   champ, ou autre côté d'un opérateur. Seul, c'est un `Int` ou un `Float`. S'il
   n'entre pas, c'est une erreur de compilation (`let b: Byte = 300;`). Un entier
@@ -902,6 +904,22 @@ Une variable existe de la fin de sa déclaration à la fin du bloc (un corps de
 boucle est un bloc, neuf à chaque tour). Redéclarer un nom dans le *même* bloc est
 une erreur ; un bloc intérieur peut cacher un nom extérieur. La valeur de départ
 ne peut pas utiliser le nom déclaré.
+
+### Séparer une valeur
+
+Un motif sépare les parties d'une valeur :
+
+```
+let (quotient, reste) = diviser(17, 5);
+let (_, (nom, _)) = (1, ("Ada", true));      // `_` ignore une partie
+let Point { x, y: hauteur } = p;             // x, et y sous un autre nom
+var (a, b) = (1, 2);                         // les deux peuvent changer
+let (noms, ages): (List<String>, Map<String, Int>) = ([], {});
+```
+
+Les motifs sont ceux de [`match`](#enums-et-match), mais ils doivent convenir à
+toutes les valeurs du type : `let Some(x) = o;` est une erreur, et c'est `match` qu'il
+faut.
 
 ### Les variables du premier niveau
 
@@ -1106,8 +1124,27 @@ Le calcul se fait de gauche à droite. Les priorités sont dans la
 
 ## Les textes
 
-Échappements : `\n \t \r \0 \\ \"`. Un texte tient sur une ligne. `+` met bout à
-bout, `==` et `!=` comparent le contenu.
+Échappements : `\n \t \r \0 \\ \"`. `+` met bout à bout, `==` et `!=` comparent le
+contenu.
+
+### Les textes sur plusieurs lignes
+
+Entre `"`, un texte tient sur une ligne. Entre `"""`, il en a plusieurs :
+
+```
+let page = """
+    <h1 class="titre">{titre}</h1>
+      <p>Bonjour</p>
+    """;
+```
+
+* Le texte commence à la ligne qui suit le premier `"""`, et le dernier est seul au
+  début de la sienne. Les fins de ligne qui les touchent ne font pas partie du texte.
+* Les espaces placés avant le dernier `"""` sont retirés de chaque ligne : ici, la
+  première commence par `<h1`, et la deuxième par deux espaces. Une ligne qui en a
+  moins est une erreur, sauf si elle est vide. `brique fmt` déplace tout le texte
+  avec le code.
+* `"` s'écrit tel quel ; les autres échappements et `{..}` marchent comme ailleurs.
 
 ### L'interpolation
 

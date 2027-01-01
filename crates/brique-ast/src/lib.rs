@@ -278,6 +278,14 @@ pub enum StmtKind {
         ty: Option<TypeRef>,
         init: Expr,
     },
+    /// `let (a, b) = e;`: a pattern that takes a value apart.
+    LetPattern {
+        pattern: Pattern,
+        /// `true` for `var`, `false` for `let`.
+        mutable: bool,
+        ty: Option<TypeRef>,
+        init: Expr,
+    },
     /// `x = e;` (`op: None`) or `x += e;` (`op: Some(Add)`), etc.
     Assign {
         target: Ident,

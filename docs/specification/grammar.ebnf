@@ -38,7 +38,7 @@ statement      = let_stmt | const_decl | assign_stmt | if_stmt | while_stmt | lo
                | match_stmt
                | "break" , ";" | "continue" , ";"
                | "return" , [ expression ] , ";" | block | expr_stmt ;
-let_stmt       = ( "let" | "var" ) , identifier , [ ":" , type ] , "=" , expression , ";" ;
+let_stmt       = ( "let" | "var" ) , ( identifier | pattern ) , [ ":" , type ] , "=" , expression , ";" ;
 (* literals: map_lit = "{" [ expr ":" expr { "," expr ":" expr } [ "," ] ] "}" ;
    set_lit = "{" expr { "," expr } [ "," ] "}" ;  `{}` is empty; type comes from context *)
 assign_stmt    = identifier , { "[" , expression , "]" | "." , identifier } ,   (* at most 32 links *)
@@ -106,10 +106,12 @@ primary        = integer | float | character | string | "true" | "false"
      8  postfix [] . ?                                                    *)
 
 identifier     = ( letter | "_" ) , { letter | digit | "_" } ;
-integer        = digit , { digit } ;     (* must fit the type the context wants, or Int *)
-float          = digit , { digit } , ( "." , digit , { digit } , [ exponent ] | exponent ) ;
-exponent       = ( "e" | "E" ) , [ "+" | "-" ] , digit , { digit } ;
-string         = '"' , { char | escape | "{{" | "}}" | hole } , '"' ;
+integer        = digits ;     (* must fit the type the context wants, or Int *)
+digits         = digit , { [ "_" ] , digit } ;
+float          = digits , ( "." , digits , [ exponent ] | exponent ) ;
+exponent       = ( "e" | "E" ) , [ "+" | "-" ] , digits ;
+string         = '"' , { char | escape | "{{" | "}}" | hole } , '"'
+               | '"""' , newline , { char | newline | '"' | escape | "{{" | "}}" | hole } , newline , '"""' ;
 hole           = "{" , expression , "}" ;   (* interpolation; `char` excludes braces *)
 escape         = "\" , ( "n" | "t" | "r" | "0" | "\" | '"' ) ;
 character      = "'" , ( any - ( "'" | "\" | newline ) | escape | "\'"

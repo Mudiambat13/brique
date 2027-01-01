@@ -1,0 +1,36 @@
+import boutique::stock;
+
+fn exemple() -> Result<List<stock::Article>, String> {
+    return stock::ajouter(stock::ajouter([], "Savon", 10, 500)?, "Sucre 1 kg", 4, 3_000);
+}
+
+fn test_ajouter() -> Result<Unit, String> {
+    let s = exemple()?;
+    assert(len(s) == 2);
+    assert(stock::valeur(s) == 17_000);
+    // le même article : la quantité augmente, le prix change
+    let t = stock::ajouter(s, "Savon", 5, 600)?;
+    assert(len(t) == 2);
+    assert(t[0] == stock::Article { nom: "Savon", quantite: 15, prix: 600 });
+    assert(is_err(stock::ajouter(s, "a;b", 1, 1)));
+    assert(is_err(stock::ajouter(s, "Riz", 0, 1)));
+    return Ok();
+}
+
+fn test_vendre() -> Result<Unit, String> {
+    let s = exemple()?;
+    assert(stock::vendre(s, "Savon", 3)?[0].quantite == 7);
+    assert(is_err(stock::vendre(s, "Savon", 11)));
+    assert(is_err(stock::vendre(s, "Savon", -1)));
+    assert(is_err(stock::vendre(s, "Riz", 1)));
+    return Ok();
+}
+
+fn test_texte() -> Result<Unit, String> {
+    let s = exemple()?;
+    assert(stock::en_texte(s) == "Savon;10;500\nSucre 1 kg;4;3000\n");
+    assert(stock::depuis_texte(stock::en_texte(s))? == s);
+    assert(is_err(stock::depuis_texte("Savon;10")));
+    assert(is_err(stock::depuis_texte("Savon;dix;500")));
+    return Ok();
+}

@@ -1,0 +1,2 @@
+// error: `a` is bound more than once
+let (a, a) = (1, 2);

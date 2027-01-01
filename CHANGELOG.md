@@ -6,6 +6,19 @@ release may change the language.
 
 ## [Unreleased]
 
+### Added
+- `let (a, b) = pair;` and other patterns that take a value apart, with `let` and
+  `var`.
+- Strings on several lines, between `"""`.
+- `xs[i] += v` and the other compound forms on elements of lists and maps.
+- `1_000_000`: a `_` between digits.
+- A tutorial in French, `docs/fr/tutoriel.md`, and the application it builds,
+  `examples/boutique`: the stock of a shop, in the terminal and in a browser.
+
+### Changed
+- When a test imports a module of its project without the name of the project, the
+  message says what to write.
+
 ## [0.11.0] - 2027-01-01
 
 Programs can now use the computer and the network: folders, other programs, the

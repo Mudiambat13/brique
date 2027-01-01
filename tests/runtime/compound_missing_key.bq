@@ -1,0 +1,3 @@
+// runtime-error: key
+var m: Map<String, Int> = {};
+m["a"] += 1;

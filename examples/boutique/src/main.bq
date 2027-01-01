@@ -1,0 +1,119 @@
+//! Gestion du stock d'une boutique, au clavier ou dans un navigateur.
+
+import stock;
+import page;
+
+const FICHIER: String = "stock.txt";
+
+const AIDE: String = """
+Utilisation :
+  liste                       affiche le stock
+  ajouter NOM QUANTITE PRIX   ajoute un article
+  vendre NOM QUANTITE         retire ce qui est vendu
+  site [PORT]                 ouvre le stock dans un navigateur
+""";
+
+fn charger() -> Result<List<stock::Article>, String> {
+    if !file_exists(FICHIER) {
+        return Ok([]);
+    }
+    return stock::depuis_texte(read_file(FICHIER)?);
+}
+
+fn enregistrer(articles: List<stock::Article>) -> Result<Unit, String> {
+    return write_file(FICHIER, stock::en_texte(articles));
+}
+
+fn ajouter(nom: String, quantite: String, prix: String) -> Result<Unit, String> {
+    let articles = stock::ajouter(charger()?, nom, parse_int(quantite)?, parse_int(prix)?)?;
+    return enregistrer(articles);
+}
+
+fn vendre(nom: String, quantite: String) -> Result<Unit, String> {
+    let articles = stock::vendre(charger()?, nom, parse_int(quantite)?)?;
+    return enregistrer(articles);
+}
+
+fn lister() -> Result<Unit, String> {
+    let articles = charger()?;
+    for a in articles {
+        print("{a.nom} : {a.quantite} à {a.prix} FC");
+    }
+    print("Valeur du stock : {stock::valeur(articles)} FC");
+    return Ok();
+}
+
+// Fait ce que demande un formulaire de la page.
+fn action(chemin: String, corps: String) -> Result<Unit, String> {
+    let champs = url_query(corps);
+    for nom in ["nom", "quantite"] {
+        if !contains(champs, nom) {
+            return Err("il manque : {nom}");
+        }
+    }
+    if chemin == "/vendre" {
+        return vendre(champs["nom"], champs["quantite"]);
+    }
+    if chemin == "/ajouter" && contains(champs, "prix") {
+        return ajouter(champs["nom"], champs["quantite"], champs["prix"]);
+    }
+    return Err("demande inconnue");
+}
+
+fn repondre(visiteur: Connection) -> Result<Unit, String> {
+    let (methode, chemin, parametres, en_tetes, corps) = http_read(visiteur)?;
+    var message = "";
+    if methode == "POST" {
+        match action(chemin, corps) {
+            // le navigateur revient à la page, qui montre le nouveau stock
+            Ok(_) => { return http_reply(visiteur, 303, { "Location": "/" }, ""); }
+            Err(raison) => { message = raison; }
+        }
+    } else if chemin != "/" {
+        return http_reply(visiteur, 404, {}, "Cette page n'existe pas.");
+    }
+    let html = page::accueil(charger()?, message);
+    return http_reply(visiteur, 200, { "Content-Type": "text/html; charset=utf-8" }, html);
+}
+
+fn site(port: Int) -> Result<Unit, String> {
+    let serveur = tcp_listen("127.0.0.1", port)?;
+    print("Ouvrez http://127.0.0.1:{local_port(serveur)}");
+    loop {
+        let visiteur = tcp_accept(serveur)?;
+        match repondre(visiteur) {
+            Ok(_) => {}
+            Err(raison) => {
+                print(raison);
+                close(visiteur);
+            }
+        }
+    }
+}
+
+fn executer(mots: List<String>) -> Result<Unit, String> {
+    if len(mots) == 1 && mots[0] == "liste" {
+        return lister();
+    }
+    if len(mots) == 4 && mots[0] == "ajouter" {
+        return ajouter(mots[1], mots[2], mots[3]);
+    }
+    if len(mots) == 3 && mots[0] == "vendre" {
+        return vendre(mots[1], mots[2]);
+    }
+    if len(mots) == 1 && mots[0] == "site" {
+        return site(8080);
+    }
+    if len(mots) == 2 && mots[0] == "site" {
+        return site(parse_int(mots[1])?);
+    }
+    return Err(AIDE);
+}
+
+match executer(args()) {
+    Ok(_) => {}
+    Err(raison) => {
+        print(raison);
+        exit(1);
+    }
+}

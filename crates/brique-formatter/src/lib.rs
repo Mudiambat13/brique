@@ -338,6 +338,30 @@ impl Out {
         self.at_line_start = true;
     }
 
+    /// A text on several lines. What counts is how far its lines are from the
+    /// last one, so they all move with the code around them.
+    fn long_text(&mut self, text: &str) {
+        let line = self.text.rfind('\n').map_or(0, |i| i + 1);
+        let line = &self.text[line..];
+        let indent = line[..line.len() - line.trim_start().len()].to_string();
+        let last = text.rfind('\n').map_or("", |i| &text[i + 1..]);
+        let old = last.len() - last.trim_start().len();
+        for (i, l) in text.split('\n').enumerate() {
+            if i > 0 {
+                self.text.push('\n');
+                self.line += 1;
+                if !l.trim().is_empty() {
+                    self.text.push_str(&indent);
+                }
+            }
+            self.text.push_str(match i {
+                0 => l.trim_end(),
+                _ if l.trim().is_empty() => "",
+                _ => l.get(old..).unwrap_or(l),
+            });
+        }
+    }
+
     fn begin_line(&mut self, exclude: Option<usize>) {
         if self.at_line_start {
             for _ in 0..self.indent_level(exclude) {
@@ -500,7 +524,11 @@ pub fn format(source: &str) -> Result<String, FormatError> {
             }
         }
         after_inline_comment = false;
-        out.text.push_str(text);
+        if text.contains('\n') {
+            out.long_text(text);
+        } else {
+            out.text.push_str(text);
+        }
         prev_text = text;
         if matches!(
             kind,
@@ -557,6 +585,16 @@ mod tests {
 
     fn f(s: &str) -> String {
         format(s).unwrap()
+    }
+
+    #[test]
+    fn texts_on_several_lines_move_with_the_code() {
+        let src = "fn f() {\nlet a = \"\"\"\n  x\n\n    \"y\" {1+1}  \n  \"\"\";\nprint(a);\n}\n";
+        let want = "fn f() {\n    let a = \"\"\"\n    x\n\n      \"y\" {1+1}  \n    \"\"\";\n    print(a);\n}\n";
+        assert_eq!(f(src), want);
+        assert_eq!(f(want), want);
+        let call = "g(\n    \"\"\"\n    a\n    \"\"\",\n    [1, 2]\n);\n";
+        assert_eq!(f(call), call);
     }
 
     #[test]

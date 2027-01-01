@@ -542,6 +542,29 @@ struct ArmView<'a> {
     body: ArmBody<'a>,
 }
 
+/// The names a pattern binds, as written.
+fn pattern_names(p: &ast::Pattern) -> Vec<(String, Span)> {
+    use ast::PatKind as P;
+    let mut found = Vec::new();
+    let mut todo = vec![p];
+    while let Some(p) = todo.pop() {
+        match &p.kind {
+            P::Bind(n) => found.push((n.clone(), p.span)),
+            P::Tuple(ps) | P::Variant { args: ps, .. } => todo.extend(ps),
+            P::Struct(s) => {
+                for (name, sub) in &s.fields {
+                    match sub {
+                        Some(p) => todo.push(p),
+                        None => found.push((name.name.clone(), name.span)),
+                    }
+                }
+            }
+            P::Wild | P::Int(_) | P::Char(_) | P::Bool(_) | P::Str(_) => {}
+        }
+    }
+    found
+}
+
 fn wildcard_is_useful(
     rows: &[Vec<&CPat>],
     tys: &[Type],
@@ -3550,6 +3573,131 @@ impl Checker {
         })
     }
 
+    /// Makes `name` a variable of the current scope; `false`, with an error, if
+    /// it is one already.
+    fn declare(
+        &mut self,
+        name: &str,
+        span: Span,
+        slot: u32,
+        ty: Option<Type>,
+        mutable: bool,
+        end: usize,
+    ) -> bool {
+        let top_level = self.ret.is_none() && self.scopes.len() == 1;
+        let taken = top_level && self.consts.contains_key(name);
+        let scope = self.scopes.last_mut().expect("scope stack is never empty");
+        if scope.contains_key(name) || taken {
+            self.diags.push(
+                Diagnostic::error(format!("`{name}` is already declared in this scope"), span)
+                    .with_note(
+                        "choose a different name, or declare it in an inner block to shadow it",
+                    ),
+            );
+            return false;
+        }
+        if let (Some(noted), Some(ty)) = (&mut self.noted, &ty) {
+            noted.insert((span.start, span.end), ty.clone());
+        }
+        scope.insert(
+            name.to_string(),
+            Var {
+                slot,
+                ty,
+                mutable,
+                value: None,
+            },
+        );
+        if top_level {
+            self.main_decl_end.insert(slot, end);
+        }
+        true
+    }
+
+    /// `let (a, b) = e;`: like a `match` with one arm whose names stay.
+    fn let_pattern(
+        &mut self,
+        pattern: &ast::Pattern,
+        mutable: bool,
+        ty: Option<&ast::TypeRef>,
+        init: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let declared = ty.map(|t| self.resolve_type(t));
+        let init = self.expr_with(init, declared.as_ref().and_then(|d| d.as_ref()));
+        let mut binds = Vec::new();
+        let checked = match (&declared, &init) {
+            (Some(None), _) | (_, None) => None,
+            (Some(Some(d)), Some(e)) if e.ty != *d => {
+                self.error(
+                    Diagnostic::error(
+                        format!("mismatched types: expected `{d}`, found `{}`", e.ty),
+                        e.span,
+                    )
+                    .with_note("there are no implicit conversions"),
+                );
+                None
+            }
+            (_, Some(e)) => self.check_pattern(pattern, &e.ty, &mut binds),
+        };
+        let (Some(init), Some(pat)) = (init, checked) else {
+            // the names exist, so that using them is not one more error
+            for (name, span) in pattern_names(pattern) {
+                let slot = self.hidden_slot();
+                let known = self.scopes.last().is_some_and(|s| s.contains_key(&name));
+                if !known {
+                    self.declare(&name, span, slot, None, mutable, span.end);
+                }
+            }
+            return None;
+        };
+        let env = TypeEnv {
+            structs: &self.structs,
+            enums: &self.enums,
+        };
+        let mut budget = EXHAUSTIVENESS_BUDGET;
+        let always = wildcard_is_useful(
+            &[vec![&pat]],
+            std::slice::from_ref(&init.ty),
+            &env,
+            &mut budget,
+        ) == Ok(false);
+        if !always {
+            self.error(
+                Diagnostic::error(
+                    format!("this pattern does not match every `{}`", init.ty),
+                    pattern.span,
+                )
+                .with_note("use `match` to say what happens with the other values"),
+            );
+        }
+        let mut good = always;
+        for (name, slot, ty, at) in binds {
+            good &= self.declare(&name, at, slot, Some(ty), mutable, span.end);
+        }
+        if !good {
+            return None;
+        }
+        let whole = hir::Expr {
+            kind: hir::ExprKind::Local(self.hidden_slot()),
+            ty: init.ty.clone(),
+            span: init.span,
+        };
+        let hir::ExprKind::Local(slot) = whole.kind else {
+            return None;
+        };
+        let mut block = vec![hir::Stmt {
+            kind: hir::StmtKind::Let { slot, init },
+            span,
+        }];
+        // no conditions: the pattern always matches
+        self.lower_pattern(&pat, &whole, &mut Vec::new(), &mut block);
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Block(block),
+            span,
+        })
+    }
+
     fn hidden_slot(&mut self) -> u32 {
         let slot = self.next_slot;
         self.next_slot += 1;
@@ -4093,37 +4241,9 @@ impl Checker {
                     (None, None) => None,
                 };
 
-                let top_level = self.ret.is_none() && self.scopes.len() == 1;
-                let taken = top_level && self.consts.contains_key(&name.name);
-                let scope = self.scopes.last_mut().expect("scope stack is never empty");
-                if scope.contains_key(&name.name) || taken {
-                    self.diags.push(
-                        Diagnostic::error(
-                            format!("`{}` is already declared in this scope", name.name),
-                            name.span,
-                        )
-                        .with_note(
-                            "choose a different name, or declare it in an inner block to shadow it",
-                        ),
-                    );
+                let slot = self.hidden_slot();
+                if !self.declare(&name.name, name.span, slot, var_ty, *mutable, s.span.end) {
                     return None;
-                }
-                let slot = self.next_slot;
-                self.next_slot += 1;
-                if let (Some(noted), Some(ty)) = (&mut self.noted, &var_ty) {
-                    noted.insert((name.span.start, name.span.end), ty.clone());
-                }
-                scope.insert(
-                    name.name.clone(),
-                    Var {
-                        slot,
-                        ty: var_ty,
-                        mutable: *mutable,
-                        value: None,
-                    },
-                );
-                if self.ret.is_none() && self.scopes.len() == 1 {
-                    self.main_decl_end.insert(slot, s.span.end);
                 }
                 let init = init?;
                 Some(hir::Stmt {
@@ -4131,6 +4251,12 @@ impl Checker {
                     span: s.span,
                 })
             }
+            AS::LetPattern {
+                pattern,
+                mutable,
+                ty,
+                init,
+            } => self.let_pattern(pattern, *mutable, ty.as_ref(), init, s.span),
             AS::Assign {
                 target,
                 index,
@@ -4739,6 +4865,81 @@ impl Checker {
         })
     }
 
+    /// `xs[i] += v;`: the index, then the value, are computed once; then it is
+    /// `xs[i] = xs[i] + v;`.
+    fn compound_index_stmt(
+        &mut self,
+        target: &ast::Ident,
+        index: &ast::Expr,
+        op: BinaryOp,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let expr = |kind: AE, span: Span| ast::Expr { kind, span };
+        let var = self.lookup(&target.name);
+        if !var.is_some_and(|v| v.mutable && v.value.is_none()) {
+            // reports what is wrong with the variable
+            self.assign_index_stmt(target, index, None, value, span);
+            return None;
+        }
+        let place = expr(
+            AE::Index {
+                base: Box::new(expr(AE::Ident(target.name.clone()), target.span)),
+                index: Box::new(index.clone()),
+            },
+            target.span.merge(index.span),
+        );
+        let ty = self.peek_type(&place);
+        self.scopes.push(HashMap::new());
+        let mut body = Vec::new();
+        let mut keep = |this: &mut Self, name: &str, e: &ast::Expr, ty: Option<&Type>| {
+            let init = this.expr_with(e, ty);
+            let slot = this.hidden_slot();
+            let var = Var {
+                slot,
+                ty: init.as_ref().map(|v| v.ty.clone()),
+                mutable: false,
+                value: None,
+            };
+            if let Some(scope) = this.scopes.last_mut() {
+                scope.insert(name.to_string(), var);
+            }
+            body.extend(init.map(|init| hir::Stmt {
+                kind: hir::StmtKind::Let { slot, init },
+                span: e.span,
+            }));
+            expr(AE::Ident(name.to_string()), e.span)
+        };
+        let index = if is_literal(index) {
+            index.clone()
+        } else {
+            keep(self, "$i", index, None)
+        };
+        let value = keep(self, "$v", value, ty.as_ref());
+        let now = expr(
+            AE::Index {
+                base: Box::new(expr(AE::Ident(target.name.clone()), target.span)),
+                index: Box::new(index.clone()),
+            },
+            place.span,
+        );
+        let sum = expr(
+            AE::Binary {
+                op,
+                lhs: Box::new(now),
+                rhs: Box::new(value),
+            },
+            span,
+        );
+        let change = self.assign_index_stmt(target, &index, None, &sum, span);
+        self.scopes.pop();
+        body.push(change?);
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Block(body),
+            span,
+        })
+    }
+
     /// `xs[i] = v;`
     fn assign_index_stmt(
         &mut self,
@@ -4748,6 +4949,9 @@ impl Checker {
         value: &ast::Expr,
         span: Span,
     ) -> Option<hir::Stmt> {
+        if let Some(op) = op {
+            return self.compound_index_stmt(target, index, op, value, span);
+        }
         let elem_expected = match self.lookup(&target.name).and_then(|v| v.ty) {
             Some(Type::List(t)) => Some(*t),
             Some(Type::Map(_, v)) => Some(*v),
@@ -4759,19 +4963,6 @@ impl Checker {
         };
         let index = self.expr_with(index, key_expected.as_ref());
         let value = self.expr_with(value, elem_expected.as_ref());
-        if op.is_some() {
-            self.error(
-                Diagnostic::error(
-                    "compound assignment to a list element is not supported",
-                    span,
-                )
-                .with_note(format!(
-                    "write `{0}[i] = {0}[i] + value` explicitly",
-                    target.name
-                )),
-            );
-            return None;
-        }
         let Some(var) = self.lookup(&target.name) else {
             self.unknown_variable(&target.name, target.span);
             return None;
@@ -7989,7 +8180,7 @@ mod tests {
         assert!(errors("let xs = [1]; push(xs, 2);")[0].contains("immutable"));
         assert!(errors("let xs = [1]; xs[0] = 2;")[0].contains("immutable"));
         assert!(errors("var xs = [1]; push(xs, \"a\");")[0].contains("holds `Int`"));
-        assert!(errors("var xs = [1]; xs[0] += 1;")[0].contains("not supported"));
+        assert!(errors("var xs = [1]; xs[0] += \"a\";")[0].contains("`+` cannot be applied"));
         assert!(errors("var n = 1; push(n, 1);")[0].contains("needs a list"));
         assert!(errors("let x = len(1);")[0].contains("expects a list, map or set"));
         assert!(errors("let x: List = [1];")[0].contains("exactly 1 type argument"));
@@ -8006,7 +8197,7 @@ mod tests {
         ok("var s = {1, 2}; insert(s, 3); print(contains(s, 3)); print(len(s)); for x in s { print(x); }");
         ok("let m = {1: [2]}; print(values(m)); print(keys(m));");
         assert!(errors("let s: Set<List<Int>> = {};")[0].contains("cannot be used as a set key"));
-        assert!(errors("var m = {1: 2}; m[1] += 1;")[0].contains("compound assignment"));
+        assert!(errors("var m = {1: 2}; m[\"a\"] += 1;")[0].contains("`Int`"));
         assert!(errors("var m = {1: 2}; m[\"a\"] = 1;")[0].contains("has `Int` keys"));
         assert!(errors("var m = {1: 2}; insert(m, 1);")[0].contains("needs a set"));
         assert!(errors("let m = {1: 2}; print(values({1, 2}));")[0].contains("expects a map"));

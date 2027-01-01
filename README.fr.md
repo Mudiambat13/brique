@@ -397,6 +397,7 @@ complète les noms, et donne les types et les définitions. [Guide d'installatio
 
 ## Documentation
 
+- **[Apprendre BRIQUE pas à pas](docs/fr/tutoriel.md)**, sans rien connaître à la programmation
 - [Installer BRIQUE](docs/fr/installation.md)
 - [Installer l'extension VS Code](docs/fr/vscode.md)
 - [Référence du langage](docs/fr/langage.md)

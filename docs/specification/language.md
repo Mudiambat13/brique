@@ -58,8 +58,8 @@ print(len(ys));                  // number of elements
 * `push(xs, v);` and `xs[i] = v;` require `xs` to be a plain `var` variable
   holding a list. They cannot target a `let` or a parameter. Element
   assignment also works through nesting and fields (`g[0][1] = v`,
-  `p.items[0] = v`), but `push` takes a list variable only, and compound forms
-  like `xs[i] += 1` are rejected; write `xs[i] = xs[i] + 1`.
+  `p.items[0] = v`), but `push` takes a list variable only. `xs[i] += 1` also works, on lists and
+  maps: the index is computed once, then the value, then the element is read.
 * Indexing outside `0..len` (including negative indexes) is a runtime error.
   A list may hold at most 10,000,000 elements. Tuple field numbers are checked
   at compile time.
@@ -469,7 +469,7 @@ print(len(s));
 ```
 
 A literal `{...}` is not recognised directly in `if`/`while`/`for` headers;
-wrap it in parentheses. Compound assignment to `m[k]` is not supported.
+wrap it in parentheses. `m[k] += v` needs the key to be there.
 
 ### `match` as an expression
 
@@ -842,7 +842,8 @@ let n = to_int(level) * 1000;    // Int
 * **A number literal takes the type the context wants**: an annotation, a
   parameter, a field, or the other side of an operator. Alone, it is an `Int` or
   a `Float`. A literal that does not fit is a compile error (`let b: Byte =
-  300;`). An integer literal is never a float.
+  300;`). An integer literal is never a float. One `_` may stand between two digits:
+  `1_000_000`.
 * **Two different types never mix**, even `Int8` and `Int16`. Convert with
   `to_` and the name of the type in lower case: `to_int`, `to_int8`, `to_uint`,
   `to_uint32`, `to_byte`, `to_float`, `to_float32`... They take a value of any
@@ -894,6 +895,19 @@ enclosing block (loop bodies are blocks; each iteration gets fresh bindings for
 names declared inside the body). Redeclaring a name in the *same* block is an error; an inner
 block may shadow an outer name. The initializer cannot refer to the name being
 declared.
+
+A pattern takes a value apart:
+
+```
+let (quotient, rest) = divide(17, 5);
+let (_, (name, _)) = (1, ("Ada", true));     // `_` ignores a part
+let Point { x, y: height } = p;              // x, and y under another name
+var (a, b) = (1, 2);                         // both can change
+let (names, ages): (List<String>, Map<String, Int>) = ([], {});
+```
+
+The patterns are those of [`match`](#enums-and-match), but they must match every
+value of the type: `let Some(x) = o;` is an error, for which there is `match`.
 
 ### Top-level variables
 
@@ -1101,8 +1115,25 @@ when the left decides the result. Precedence is in `grammar.ebnf`.
 
 ## Strings
 
-Escapes: `\n \t \r \0 \\ \"`. A string literal cannot span lines. `+`
-concatenates and `==`/`!=` compare by content.
+Escapes: `\n \t \r \0 \\ \"`. `+` concatenates and `==`/`!=` compare by content.
+
+### Strings on several lines
+
+A string between `"` stays on one line. Between `"""` it has several:
+
+```
+let page = """
+    <h1 class="title">{title}</h1>
+      <p>Hello</p>
+    """;
+```
+
+* The text starts on the line after the first `"""`, and the last one is alone
+  before its own line. The ends of line next to them are not part of the text.
+* The spaces before the last `"""` are taken off every line: here the first line
+  starts with `<h1`, and the second with two spaces. A line with less space is an
+  error, except an empty one. `brique fmt` moves the whole text with the code.
+* `"` needs no escape; the other escapes and `{..}` work as usual.
 
 ### Interpolation
 

@@ -1,3 +1,0 @@
-// error: compound assignment to a list element is not supported
-var xs = [1];
-xs[0] += 1;

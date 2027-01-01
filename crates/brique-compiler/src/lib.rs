@@ -174,7 +174,8 @@ pub fn load_project_text(entry: &Path, text: String, suffix: &str) -> Result<Sou
         for imp in &program.imports {
             let written = imp.written();
             let at = locate(imp, files[next].package, &views)?;
-            let exists = at.path.exists();
+            // a test called like the module it tests would import itself
+            let exists = at.path.exists() && (at.package != 0 || at.path != entry);
             // A script (statements at top level) cannot be a module, so one
             // that happens to be called `strings.bq` does not hide `strings`.
             if at.package == files[next].package
@@ -187,12 +188,23 @@ pub fn load_project_text(entry: &Path, text: String, suffix: &str) -> Result<Sou
             {
                 continue;
             }
-            if at.module != written {
+            // a test reaches the project through its name
+            let instead = views[files[next].package]
+                .imports
+                .iter()
+                .filter(|(_, v)| !exists && at.package == 0 && views[**v].own)
+                .find(|(_, v)| {
+                    let inside = views[**v].modules.join(written.replace("::", "/"));
+                    inside.with_extension("bq").exists()
+                })
+                .map(|(name, _)| format!("import {name}::{written};"));
+            if at.module != written || instead.is_some() {
                 files[next].imports.insert(
                     written,
                     ImportTarget {
                         module: at.module.clone(),
                         path: at.path.display().to_string(),
+                        instead,
                     },
                 );
             }
@@ -289,6 +301,9 @@ fn merge(file: &SourceFile) -> (brique_ast::Program, Vec<Diagnostic>) {
             if !modules.contains(imp.target().as_str()) {
                 let written = imp.written();
                 let note = match part.imports.get(&written) {
+                    Some(ImportTarget {
+                        instead: Some(i), ..
+                    }) => format!("to use the project's own module, write `{i}`"),
                     Some(t) => format!("expected the file `{}`", t.path),
                     None => format!(
                         "expected the file `{}.bq` next to the entry file, or a package in [dependencies]",

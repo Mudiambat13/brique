@@ -733,6 +733,15 @@ impl Walker<'_> {
                 let keyword = if *mutable { "var" } else { "let" };
                 self.declare(&name.name, name.span, rest, keyword);
             }
+            StmtKind::LetPattern {
+                pattern, ty, init, ..
+            } => {
+                if let Some(t) = ty {
+                    self.type_ref(t);
+                }
+                self.expr(init);
+                self.pattern(pattern, rest);
+            }
             StmtKind::Assign {
                 target,
                 index,

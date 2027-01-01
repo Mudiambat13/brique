@@ -543,7 +543,7 @@ examples of this page are run by the tests.
 | 0.11.0 | Folders, processes, time and network in the standard library | ✅ |
 | 1.0.0 | Stable language | Planned |
 
-Next: tutorials and more complete examples.
+Next: the tutorial in English (it is in French for now) and more examples.
 
 ## Documentation
 

@@ -1,0 +1,4 @@
+// error: uses the variable `c`, which is not initialized
+fn f() -> Int { return c; }
+print(f());
+let (c, d) = (1, 2);

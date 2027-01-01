@@ -1133,6 +1133,17 @@ impl Parser {
         let kw = self.advance(); // `let` or `var`
         let start = kw.span.start;
         let mutable = kw.kind == TokenKind::Var;
+        // a lone name is the common case; the rest is a pattern
+        let pattern = match (&self.cur().kind, self.peek_kind(1)) {
+            (TokenKind::LParen, _) | (TokenKind::Ident(_), TokenKind::ColonColon) => true,
+            (TokenKind::Ident(n), TokenKind::LParen | TokenKind::LBrace) => {
+                n.starts_with(|c: char| c.is_uppercase())
+            }
+            _ => false,
+        };
+        if pattern {
+            return self.let_pattern(start, mutable);
+        }
         let name = self.ident(if mutable {
             "after `var`"
         } else {
@@ -1151,6 +1162,30 @@ impl Parser {
             span: Span::new(start, self.prev_end()),
             kind: StmtKind::Let {
                 name,
+                mutable,
+                ty,
+                init,
+            },
+        })
+    }
+
+    /// `let (a, b) = e;`, its keyword already read.
+    #[inline(never)]
+    fn let_pattern(&mut self, start: usize, mutable: bool) -> PResult<Stmt> {
+        let pattern = self.pattern()?;
+        let ty = if self.at(&TokenKind::Colon) {
+            self.advance();
+            Some(self.type_ref()?)
+        } else {
+            None
+        };
+        self.expect(TokenKind::Assign, " (variables must be initialized)")?;
+        let init = self.expr()?;
+        self.expect_semi(" after variable declaration")?;
+        Ok(Stmt {
+            span: Span::new(start, self.prev_end()),
+            kind: StmtKind::LetPattern {
+                pattern,
                 mutable,
                 ty,
                 init,

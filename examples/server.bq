@@ -31,16 +31,10 @@ fn answer(path: String, query: String) -> (Int, String) {
 
 fn serve(visitor: Connection) -> Result<Unit, String> {
     set_timeout(visitor, 5000);
-    match http_read(visitor)? {
-        (method, path, query, headers, body) => {
-            match answer(path, query) {
-                (status, text) => {
-                    print("{format_date(now())} {method} {path} {status}");
-                    return http_reply(visitor, status, { "Content-Type": HTML }, text);
-                }
-            }
-        }
-    }
+    let (method, path, query, headers, body) = http_read(visitor)?;
+    let (status, text) = answer(path, query);
+    print("{format_date(now())} {method} {path} {status}");
+    return http_reply(visitor, status, { "Content-Type": HTML }, text);
 }
 
 var port = 8080;

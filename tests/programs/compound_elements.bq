@@ -1,0 +1,35 @@
+var xs = [1, 2, 3];
+xs[0] += 10;
+xs[2] *= 5;
+print(xs);
+
+var count: Map<String, Int> = {"a": 1};
+count["a"] -= 4;
+let key = "a";
+count[key] %= 2;
+print(count);
+
+var names = ["a", "b"];
+names[1] += "!";
+print(names);
+var lists = [[1], [2]];
+lists[1][0] += 7;
+print(lists);
+var bytes: List<UInt8> = [1, 2];
+bytes[0] += 4;
+print(bytes);
+
+// the index is computed once, then the value, then the element is read
+var calls = 0;
+fn next() -> Int {
+    calls += 1;
+    return calls;
+}
+xs[next()] += next() * 100;
+print("{xs} {calls}");
+fn change() -> Int {
+    xs[0] = 1000;
+    return 1;
+}
+xs[0] += change();
+print(xs[0]);

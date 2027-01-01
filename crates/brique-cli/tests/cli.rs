@@ -1221,7 +1221,7 @@ fn build_makes_an_executable_that_runs_alone() {
 fn the_examples_of_the_readme_run() {
     let dir = std::env::temp_dir().join(format!("brique-readme-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    for name in ["README.md", "README.fr.md"] {
+    for name in ["README.md", "README.fr.md", "docs/fr/tutoriel.md"] {
         let text = fs::read_to_string(root().join(name)).unwrap();
         let text = text.replace("\r\n", "\n");
         let mut n = 0;
@@ -1646,4 +1646,122 @@ fn the_server_example() {
     assert!(answers[1].contains("Hello &lt;b>Jo!"), "{answers:?}");
     assert_eq!(answers[2], "");
     assert!(answers[3].starts_with("HTTP/1.1 404 "), "{answers:?}");
+}
+
+/// The tutorial shows parts of `examples/boutique`: they must be the same.
+#[test]
+fn the_tutorial_shows_the_real_application() {
+    let app = root().join("examples/boutique");
+    let text = fs::read_to_string(root().join("docs/fr/tutoriel.md")).unwrap();
+    let mut n = 0;
+    for block in text
+        .split("bq` :\n\n```rust\n")
+        .collect::<Vec<_>>()
+        .windows(2)
+    {
+        let file = format!("{}bq", block[0].rsplit('`').next().unwrap());
+        let code = block[1].split("\n```").next().unwrap();
+        let whole = fs::read_to_string(app.join(&file)).unwrap();
+        assert!(whole.contains(code), "{file} does not contain:\n{code}");
+        n += 1;
+    }
+    assert!(n >= 8, "only {n} parts found");
+}
+
+#[test]
+fn the_shop_example() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let dir = new_dir("shop");
+    for folder in ["src", "tests"] {
+        fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    let app = root().join("examples/boutique");
+    for file in [
+        "brique.toml",
+        "src/main.bq",
+        "src/stock.bq",
+        "src/page.bq",
+        "tests/stock.bq",
+    ] {
+        fs::copy(app.join(file), dir.join(file)).unwrap();
+    }
+    let go = |args: &[&str]| {
+        let o = brique().args(args).current_dir(&dir).output().unwrap();
+        (stdout(&o), o.status.code().unwrap())
+    };
+    assert_eq!(go(&["fmt", "--check"]).1, 0);
+    let (text, code) = go(&["test"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("3 passed, 0 failed"), "{text}");
+    let run = |args: &[&str]| {
+        let mut all = vec!["run", "--allow-fs", "--"];
+        all.extend(args);
+        go(&all)
+    };
+    assert_eq!(run(&["ajouter", "Savon", "10", "500"]).1, 0);
+    assert_eq!(run(&["ajouter", "Sucre 1 kg", "4", "3000"]).1, 0);
+    assert_eq!(run(&["vendre", "Savon", "3"]).1, 0);
+    assert_eq!(run(&["vendre", "Savon", "30"]).1, 1);
+    let list = "Savon : 7 à 500 FC\nSucre 1 kg : 4 à 3000 FC\nValeur du stock : 15500 FC\n";
+    assert_eq!(run(&["liste"]), (list.to_string(), 0));
+    // what the tutorial shows
+    let guide = fs::read_to_string(root().join("docs/fr/tutoriel.md")).unwrap();
+    assert!(guide.contains(list));
+
+    let mut child = brique()
+        .args(["run", "--allow-fs", "--allow-net", "--", "site", "0"])
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let address = line.trim().rsplit('/').next().unwrap().to_string();
+    let ask = |method: &str, path: &str, body: &str| {
+        let mut s = std::net::TcpStream::connect(&address).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(20)))
+            .unwrap();
+        let length = body.len();
+        write!(
+            s,
+            "{method} {path} HTTP/1.1\r\nContent-Length: {length}\r\n\r\n{body}"
+        )
+        .unwrap();
+        let mut text = String::new();
+        let _ = s.read_to_string(&mut text);
+        text
+    };
+    let answers = [
+        ask("POST", "/vendre", "nom=Savon&quantite=2"),
+        ask("POST", "/vendre", "nom=Savon&quantite=50"),
+        ask("POST", "/ajouter", "nom=%3Cb%3E&quantite=1&prix=5"),
+        ask("GET", "/", ""),
+        ask("GET", "/x", ""),
+    ];
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(answers[0].starts_with("HTTP/1.1 303 "), "{answers:?}");
+    assert!(
+        answers[1].contains("il ne reste que 5 Savon"),
+        "{answers:?}"
+    );
+    assert!(answers[2].starts_with("HTTP/1.1 303 "), "{answers:?}");
+    assert!(answers[3].contains("<td>&lt;b></td>"), "{answers:?}");
+    assert!(answers[4].starts_with("HTTP/1.1 404 "), "{answers:?}");
+
+    // a test that forgets the name of the project is told what to write
+    fs::write(dir.join("tests/stock.bq"), "import stock;\n").unwrap();
+    let o = brique()
+        .args(["check", "tests/stock.bq"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        stderr(&o).contains("write `import boutique::stock;`"),
+        "{}",
+        stderr(&o)
+    );
+    fs::remove_dir_all(&dir).unwrap();
 }

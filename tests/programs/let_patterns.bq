@@ -1,0 +1,76 @@
+struct Point { x: Int, y: Int }
+struct Line { from: Point, to: Point }
+
+fn divide(a: Int, b: Int) -> (Int, Int) {
+    return (a / b, a % b);
+}
+
+let (q, r) = divide(17, 5);
+print("{q} {r}");
+
+// parts may be ignored or taken apart too
+let (_, (name, _), xs) = (1, ("Ada", true), [1, 2]);
+print("{name} {xs}");
+let Point { x, y: height } = Point { x: 3, y: 4 };
+print(x + height);
+let Line { from: Point { x: start, .. }, .. } = Line { from: Point { x: 7, y: 8 }, to: Point { x: 9, y: 10 } };
+print(start);
+
+// `var`: each name can change, the value taken apart does not
+let pair = ([1], 2);
+var (list, n) = pair;
+push(list, 5);
+n += 10;
+print("{list} {n} {pair}");
+
+// with a type, and with an empty list that needs one
+let (names, ages): (List<String>, Map<String, Int>) = ([], {});
+print("{len(names)} {len(ages)}");
+
+// the whole value is computed first: names can be exchanged
+var a = 1;
+var b = 2;
+if true {
+    let (c, d) = (b, a);
+    a = c;
+    b = d;
+}
+print("{a} {b}");
+
+// in functions, closures, generic functions, loops and tasks
+fn swap<T, U>(p: (T, U)) -> (U, T) {
+    let (first, second) = p;
+    return (second, first);
+}
+print(swap((1, "one")));
+fn total() -> Int {
+    return q + r;
+}
+print(total());
+let sums = map([(1, 2), (3, 4)], |p| {
+    let (u, v) = p;
+    return u + v;
+});
+print(sums);
+for p in [("a", 1), ("b", 2)] {
+    let (k, v) = p;
+    if k == "a" { continue; }
+    print("{k}={v}");
+}
+fn parts(text: String) -> Result<Int, String> {
+    let (scheme, host, port, path, query) = url_parse(text)?;
+    return Ok(port);
+}
+print(parts("http://a:81"));
+print(is_err(parts("?")));
+async fn later() -> (Int, String) { return (1, "later"); }
+let (_, word) = await later();
+print(word);
+
+// one `_` may separate digits
+print(1_000_000 + 1_0);
+print(1_234.5_6);
+print(1_0e1_0);
+print((1, (2, 3)).1.0);
+let big: UInt = 18_446_744_073_709_551_615;
+print(big);

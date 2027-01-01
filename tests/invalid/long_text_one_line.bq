@@ -1,0 +1,2 @@
+// error: starts on the next line
+print("""a""");

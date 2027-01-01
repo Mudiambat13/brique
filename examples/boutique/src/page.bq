@@ -1,0 +1,46 @@
+//! La page web du stock.
+
+import stock;
+
+// Ce que quelqu'un a écrit ne doit pas devenir du HTML.
+fn propre(texte: String) -> String {
+    let sans_et = replace(texte, "&", "&amp;");
+    return replace(replace(sans_et, "<", "&lt;"), "\"", "&quot;");
+}
+
+fn ligne(a: stock::Article) -> String {
+    let nom = propre(a.nom);
+    return """
+    <tr><td>{nom}</td><td>{a.quantite}</td><td>{a.prix} FC</td><td>
+      <form method="post" action="/vendre">
+        <input type="hidden" name="nom" value="{nom}">
+        <input type="number" name="quantite" value="1" min="1" max="{a.quantite}">
+        <button>Vendre</button>
+      </form>
+    </td></tr>
+    """;
+}
+
+pub fn accueil(articles: List<stock::Article>, message: String) -> String {
+    let lignes = join(map(articles, |a| ligne(a)), "\n");
+    return """
+    <!doctype html>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title>Ma boutique</title>
+    <style>
+      body {{ font-family: sans-serif; margin: 2em }}
+      td {{ padding: 0.3em 1em }}
+    </style>
+    <h1>Ma boutique</h1>
+    <p><strong>{propre(message)}</strong></p>
+    <table>{lignes}</table>
+    <p>Valeur du stock : {stock::valeur(articles)} FC</p>
+    <form method="post" action="/ajouter">
+      <input name="nom" placeholder="Article" required>
+      <input type="number" name="quantite" placeholder="Quantité" min="1" required>
+      <input type="number" name="prix" placeholder="Prix" min="0" required>
+      <button>Ajouter</button>
+    </form>
+    """;
+}

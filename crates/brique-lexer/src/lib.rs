@@ -220,6 +220,27 @@ fn hole_end(src: &str, from: usize, depth: usize) -> Result<usize, HoleError> {
     Err(HoleError::Unclosed)
 }
 
+/// What surrounds a text on several lines.
+const LONG: &str = "\"\"\"";
+
+/// Offset of the `"""` that closes a text whose inside starts at `from`.
+fn long_end(src: &str, from: usize) -> Option<usize> {
+    let bytes = src.as_bytes();
+    let mut i = from;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' if src[i..].starts_with(LONG) => return Some(i),
+            b'\\' | b'{' if bytes.get(i + 1) == Some(&bytes[i]) => i += 1,
+            b'\\' if bytes.get(i + 1) == Some(&b'"') => i += 1,
+            // a broken hole is reported later, as plain text
+            b'{' => i = hole_end(src, i + 1, 1).unwrap_or(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 /// Offset of the quote closing a string whose text starts at `from`.
 fn string_end(src: &str, from: usize, depth: usize) -> Result<usize, HoleError> {
     let bytes = src.as_bytes();
@@ -407,23 +428,27 @@ impl Lexer<'_> {
         self.push(kind, start);
     }
 
-    fn number(&mut self) {
-        let start = self.pos;
-        while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+    /// Digits; with `separated`, one `_` may stand between two of them.
+    fn digits(&mut self, separated: bool) {
+        let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+        while digit(self.peek()) || separated && self.peek() == Some('_') && digit(self.peek2()) {
             self.bump();
         }
-        let mut is_float = false;
+    }
+
+    fn number(&mut self) {
+        let start = self.pos;
         // After a `.` (tuple field access: `t.0.1`) only plain integers are
         // lexed, so `0.1` is not mistaken for a float.
         let after_dot = matches!(self.tokens.last(), Some(t) if t.kind == TokenKind::Dot);
+        self.digits(!after_dot);
+        let mut is_float = false;
         if !after_dot
             && self.peek() == Some('.')
             && matches!(self.peek2(), Some(c) if c.is_ascii_digit())
         {
             self.bump();
-            while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
-                self.bump();
-            }
+            self.digits(true);
             is_float = true;
         }
         // Exponent: `e`/`E`, optional sign, at least one digit.
@@ -438,9 +463,7 @@ impl Lexer<'_> {
                 if matches!(self.peek(), Some('+' | '-')) {
                     self.bump();
                 }
-                while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
-                    self.bump();
-                }
+                self.digits(true);
                 is_float = true;
             }
         }
@@ -448,12 +471,20 @@ impl Lexer<'_> {
             while matches!(self.peek(), Some(c) if c.is_alphanumeric() || c == '_') {
                 self.bump();
             }
-            self.error("invalid number literal: unexpected suffix", start);
+            let underscore = self.src[start..self.pos]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'_');
+            let d = self.error("invalid number literal: unexpected suffix", start);
+            if underscore {
+                d.notes
+                    .push("one `_` may separate two digits, as in `1_000_000`".into());
+            }
             self.push(TokenKind::Int(0), start);
             return;
         }
+        let text = self.src[start..self.pos].replace('_', "");
         if is_float {
-            match self.src[start..self.pos].parse::<f64>() {
+            match text.parse::<f64>() {
                 Ok(f) if f.is_finite() => self.push(TokenKind::Float(f), start),
                 _ => {
                     self.error("float literal is out of range for `Float`", start);
@@ -462,9 +493,9 @@ impl Lexer<'_> {
             }
             return;
         }
-        match self.src[start..self.pos].parse::<i64>() {
+        match text.parse::<i64>() {
             Ok(n) => self.push(TokenKind::Int(n), start),
-            Err(_) => match self.src[start..self.pos].parse::<u64>() {
+            Err(_) => match text.parse::<u64>() {
                 Ok(n) => self.push(TokenKind::LargeInt(n), start),
                 Err(_) => {
                     self.error("integer literal is too large", start)
@@ -557,6 +588,9 @@ impl Lexer<'_> {
     }
 
     fn string(&mut self) {
+        if self.src[self.pos..].starts_with(LONG) {
+            return self.long_string();
+        }
         let start = self.pos;
         self.bump(); // opening quote
         let mut value = String::new();
@@ -571,63 +605,13 @@ impl Lexer<'_> {
                     self.bump();
                     break;
                 }
-                Some(c @ ('{' | '}')) if self.peek2() == Some(c) => {
-                    self.bump();
-                    self.bump();
-                    value.push(c);
-                }
-                Some('{') => self.hole(&mut value, &mut parts),
-                Some('}') => {
-                    let brace = self.pos;
-                    self.bump();
-                    self.error(
-                        "unmatched `}` in a string (write `}}` for a literal brace)",
-                        brace,
-                    );
-                }
-                Some('\\') => {
-                    let esc_start = self.pos;
-                    self.bump();
-                    match self.peek() {
-                        Some('n') => {
-                            self.bump();
-                            value.push('\n');
-                        }
-                        Some('t') => {
-                            self.bump();
-                            value.push('\t');
-                        }
-                        Some('r') => {
-                            self.bump();
-                            value.push('\r');
-                        }
-                        Some('0') => {
-                            self.bump();
-                            value.push('\0');
-                        }
-                        Some('\\') => {
-                            self.bump();
-                            value.push('\\');
-                        }
-                        Some('"') => {
-                            self.bump();
-                            value.push('"');
-                        }
-                        Some(c) if c != '\n' => {
-                            self.bump();
-                            self.error(format!("unknown escape sequence `\\{c}`"), esc_start);
-                        }
-                        _ => {
-                            // backslash at end of line / file: the loop reports unterminated
-                        }
-                    }
-                }
-                Some(c) => {
-                    self.bump();
-                    value.push(c);
-                }
+                _ => self.text(&mut value, &mut parts),
             }
         }
+        self.push_string(value, parts, start);
+    }
+
+    fn push_string(&mut self, value: String, mut parts: Vec<StrPart>, start: usize) {
         let kind = if parts.is_empty() {
             TokenKind::Str(value)
         } else {
@@ -637,6 +621,141 @@ impl Lexer<'_> {
             TokenKind::Interp(parts)
         };
         self.push(kind, start);
+    }
+
+    /// A text on several lines. Both `"""` stand alone at the end and at the
+    /// start of a line; the spaces before the second are taken off every line.
+    fn long_string(&mut self) {
+        let start = self.pos;
+        self.pos += LONG.len();
+        let Some(close) = long_end(self.src, self.pos) else {
+            self.error("unterminated `\"\"\"` text", start);
+            self.pos = self.src.len();
+            self.push(TokenKind::Str(String::new()), start);
+            return;
+        };
+        let after = close + LONG.len();
+        let inside = &self.src[self.pos..close];
+        let first = inside.find('\n').filter(|n| inside[..*n].trim().is_empty());
+        let last = inside
+            .rfind('\n')
+            .filter(|n| inside[n + 1..].trim().is_empty());
+        let (Some(first), Some(last)) = (first, last) else {
+            self.pos = after;
+            self.error(
+                "the text between `\"\"\"` starts on the next line, and the last `\"\"\"` is alone before its line",
+                start,
+            );
+            self.push(TokenKind::Str(String::new()), start);
+            return;
+        };
+        let indent = &inside[last + 1..];
+        let end = self.pos + last;
+        self.pos += first + 1;
+        let mut value = String::new();
+        let mut parts = Vec::new();
+        let mut line_start = true;
+        while self.pos < end || line_start && self.pos == end {
+            if line_start {
+                line_start = false;
+                let rest = &self.src[self.pos..end];
+                let line = rest.split('\n').next().unwrap_or(rest);
+                if line.trim().is_empty() {
+                    self.pos += line.len();
+                } else if line.starts_with(indent) {
+                    self.pos += indent.len();
+                } else {
+                    let at = self.pos;
+                    self.pos += line.len() - line.trim_start().len();
+                    self.error(
+                        "this line has less space before it than the last `\"\"\"`",
+                        at,
+                    );
+                }
+                continue;
+            }
+            match self.peek() {
+                Some('\n') => {
+                    self.bump();
+                    value.push('\n');
+                    line_start = true;
+                }
+                // the same text, whatever the system that saved the file
+                Some('\r') if self.peek2() == Some('\n') => {
+                    self.bump();
+                }
+                Some('\\') if matches!(self.peek2(), Some('\n' | '\r')) => {
+                    let at = self.pos;
+                    self.bump();
+                    self.error("a `\\` cannot end a line", at);
+                }
+                _ => self.text(&mut value, &mut parts),
+            }
+        }
+        self.pos = after;
+        self.push_string(value, parts, start);
+    }
+
+    /// One character, escape or hole of a text.
+    fn text(&mut self, value: &mut String, parts: &mut Vec<StrPart>) {
+        match self.peek() {
+            None => {}
+            Some(c @ ('{' | '}')) if self.peek2() == Some(c) => {
+                self.bump();
+                self.bump();
+                value.push(c);
+            }
+            Some('{') => self.hole(value, parts),
+            Some('}') => {
+                let brace = self.pos;
+                self.bump();
+                self.error(
+                    "unmatched `}` in a string (write `}}` for a literal brace)",
+                    brace,
+                );
+            }
+            Some('\\') => {
+                let esc_start = self.pos;
+                self.bump();
+                match self.peek() {
+                    Some('n') => {
+                        self.bump();
+                        value.push('\n');
+                    }
+                    Some('t') => {
+                        self.bump();
+                        value.push('\t');
+                    }
+                    Some('r') => {
+                        self.bump();
+                        value.push('\r');
+                    }
+                    Some('0') => {
+                        self.bump();
+                        value.push('\0');
+                    }
+                    Some('\\') => {
+                        self.bump();
+                        value.push('\\');
+                    }
+                    Some('"') => {
+                        self.bump();
+                        value.push('"');
+                    }
+                    Some(c) if c != '\n' => {
+                        self.bump();
+                        self.error(format!("unknown escape sequence `\\{c}`"), esc_start);
+                    }
+                    _ => {
+                        // backslash at the end of a line or file: the caller reports it
+                    }
+                }
+            }
+            Some(c) => {
+                self.bump();
+                value.push(c);
+            }
+        }
     }
 
     /// `{code}` inside a string.
@@ -765,6 +884,46 @@ mod tests {
         let (t, d) = lex(src);
         assert!(d.is_empty(), "unexpected diagnostics: {d:?}");
         t.into_iter().map(|t| t.kind).collect()
+    }
+
+    #[test]
+    fn texts_on_several_lines() {
+        let text = |src: &str| match &kinds(src)[0] {
+            TokenKind::Str(s) => s.clone(),
+            k => panic!("{k:?}"),
+        };
+        let q = "\"\"\"";
+        assert_eq!(
+            text(&format!("{q}\n  a\n    b \"c\"\n\n  d\n  {q}")),
+            "a\n  b \"c\"\n\nd"
+        );
+        assert_eq!(text(&format!("{q}\r\n  a\r\n  b\r\n  {q}")), "a\nb");
+        assert_eq!(text(&format!("{q}\n{q}")), "");
+        assert_eq!(text(&format!("{q}\n\n{q}")), "");
+        assert_eq!(text(&format!("{q}\n\n\n{q}")), "\n");
+        let escapes = format!("{q}\n{{{{a}}}}\\n\\\"\"\"b\n{q}");
+        assert_eq!(text(&escapes), "{a}\n\"\"\"b");
+        let k = kinds(&format!("{q}\n  a {{f(\"}}}}\")}}\n  b\n  {q};"));
+        let TokenKind::Interp(parts) = &k[0] else {
+            panic!("{k:?}")
+        };
+        assert_eq!(parts[0], StrPart::Lit("a ".into()));
+        assert_eq!(parts[2], StrPart::Lit("\nb".into()));
+        assert_eq!(k[1], TokenKind::Semi);
+        for (bad, why) in [
+            (format!("{q}a\n{q}"), "starts on the next line"),
+            (format!("{q}\na{q}"), "alone before its line"),
+            (format!("{q}{q}"), "starts on the next line"),
+            (format!("{q}\na"), "unterminated"),
+            (format!("{q}\n a\n  {q}"), "less space"),
+            (format!("{q}\na\\\n{q}"), "cannot end a line"),
+            (format!("{q}\n{{a\n{q}"), "unterminated `{`"),
+            (format!("{q}\n}}\n{q}"), "unmatched `}`"),
+            (format!("{q}\n\\q\n{q}"), "unknown escape"),
+        ] {
+            let (_, d) = lex(&bad);
+            assert!(d.iter().any(|d| d.message.contains(why)), "{bad}: {d:?}");
+        }
     }
 
     #[test]

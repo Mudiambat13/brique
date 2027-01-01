@@ -1,0 +1,25 @@
+fn page(title: String, rows: List<String>) -> String {
+    return """
+    <h1 class="big">{title}</h1>
+    <ul>
+      {join(map(rows, |r| "<li>{r}</li>"), "")}
+    </ul>
+
+    <style>h1 {{ color: red }}</style>
+    """;
+}
+print(page("Bricks", ["red", "grey"]));
+
+const HELP: String = """
+Usage:
+  add NAME\tadds
+  "quotes", \"""three\""" and \\ are fine
+""";
+print(HELP);
+print(len("""
+"""));
+// a last line that stays empty adds an end of line
+print("[" + """
+x
+
+""" + "]");

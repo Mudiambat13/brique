@@ -110,6 +110,8 @@ pub struct ImportTarget {
     pub module: String,
     /// The file that holds it, or should.
     pub path: String,
+    /// What to write instead, if it is known.
+    pub instead: Option<String>,
 }
 
 impl SourceFile {

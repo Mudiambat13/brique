@@ -1,0 +1,5 @@
+// error: less space before it than the last
+print("""
+  a
+ b
+  """);

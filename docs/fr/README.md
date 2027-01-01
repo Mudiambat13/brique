@@ -3,6 +3,7 @@
 | Page | Contenu |
 |---|---|
 | [Présentation](../../README.fr.md) | ce qu'est BRIQUE, avec des exemples |
+| [Apprendre BRIQUE pas à pas](tutoriel.md) | de zéro à une application avec une page web |
 | [Installer BRIQUE](installation.md) | Linux, macOS et Windows, pas à pas |
 | [L'extension VS Code](vscode.md) | construire, installer, régler, dépanner |
 | [Référence du langage](langage.md) | tout ce que le langage accepte |

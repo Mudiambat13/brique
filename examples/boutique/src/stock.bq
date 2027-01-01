@@ -1,0 +1,84 @@
+//! Le stock : une liste d'articles, sans fichier ni écran.
+
+pub struct Article { nom: String, quantite: Int, prix: Int }
+
+/// La place d'un article dans le stock.
+fn place(stock: List<Article>, nom: String) -> Option<Int> {
+    for i in 0..len(stock) {
+        if stock[i].nom == nom {
+            return Some(i);
+        }
+    }
+    return None;
+}
+
+/// Ajoute un article. S'il existe déjà, sa quantité augmente et son prix change.
+pub fn ajouter(
+    stock: List<Article>,
+    nom: String,
+    quantite: Int,
+    prix: Int
+) -> Result<List<Article>, String> {
+    if trim(nom) == "" || contains(nom, ";") || contains(nom, "\n") {
+        return Err("ce nom n'est pas possible : {nom}");
+    }
+    if quantite <= 0 || prix < 0 {
+        return Err("la quantité doit être positive, et le prix aussi");
+    }
+    var nouveau = stock;
+    match place(stock, nom) {
+        Some(i) => {
+            nouveau[i].quantite += quantite;
+            nouveau[i].prix = prix;
+        }
+        None => { push(nouveau, Article { nom: nom, quantite: quantite, prix: prix }); }
+    }
+    return Ok(nouveau);
+}
+
+/// Retire ce qui est vendu, s'il y en a assez.
+pub fn vendre(stock: List<Article>, nom: String, quantite: Int) -> Result<List<Article>, String> {
+    if quantite <= 0 {
+        return Err("la quantité doit être positive");
+    }
+    match place(stock, nom) {
+        None => { return Err("article inconnu : {nom}"); }
+        Some(i) => {
+            if stock[i].quantite < quantite {
+                return Err("il ne reste que {stock[i].quantite} {nom}");
+            }
+            var nouveau = stock;
+            nouveau[i].quantite -= quantite;
+            return Ok(nouveau);
+        }
+    }
+}
+
+/// Ce que vaut tout le stock.
+pub fn valeur(stock: List<Article>) -> Int {
+    return fold(stock, 0, |total, a| total + a.quantite * a.prix);
+}
+
+/// Une ligne par article : `nom;quantité;prix`.
+pub fn en_texte(stock: List<Article>) -> String {
+    return join(map(stock, |a| "{a.nom};{a.quantite};{a.prix}\n"), "");
+}
+
+/// Le contraire de `en_texte`.
+pub fn depuis_texte(texte: String) -> Result<List<Article>, String> {
+    var stock: List<Article> = [];
+    for ligne in split(texte, "\n") {
+        if ligne == "" {
+            continue;
+        }
+        let parts = split(ligne, ";");
+        if len(parts) != 3 {
+            return Err("ligne incorrecte : {ligne}");
+        }
+        push(
+            stock,
+            Article { nom: parts[0], quantite: parse_int(parts[1])?, prix: parse_int(parts[2])? }
+        );
+    }
+    return Ok(stock);
+}

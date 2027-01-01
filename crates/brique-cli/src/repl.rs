@@ -101,7 +101,13 @@ impl Session {
 
 /// Number of brackets still open in `text` (0 when balanced or unlexable).
 pub fn open_brackets(text: &str) -> i64 {
-    let (tokens, _) = lex(text);
+    let (tokens, diags) = lex(text);
+    if diags
+        .iter()
+        .any(|d| d.message.starts_with("unterminated `\"\"\"`"))
+    {
+        return 1;
+    }
     tokens.iter().fold(0, |d, t| match t.kind {
         TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket => d + 1,
         TokenKind::RParen | TokenKind::RBrace | TokenKind::RBracket => d - 1,
