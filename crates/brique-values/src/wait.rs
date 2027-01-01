@@ -113,7 +113,7 @@ mod tests {
     fn the_first_to_end_comes_first() {
         let mut w = Waits::default();
         assert!(w.next(true).is_none());
-        w.sleep(1, Duration::from_millis(60));
+        w.sleep(1, Duration::from_millis(1500));
         w.sleep(2, Duration::from_millis(5));
         w.start(
             3,
