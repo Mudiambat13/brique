@@ -6,6 +6,10 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.19.0] - 2027-01-01
+
+A site can receive photos from its visitors.
+
 The bytecode format is now version 24: `.bbc` files from 0.18.0 must be recompiled.
 
 ### Added
