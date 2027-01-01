@@ -172,7 +172,8 @@ jobs:
           # it exists already when the tag was made on the Releases page
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" dist/* --clobber
-            gh release edit "$tag" --title "$title" --notes-file notes.md
+            # made as a pre-release, it only becomes the latest once it has its files
+            gh release edit "$tag" --title "$title" --notes-file notes.md --prerelease=false --latest
           else
             gh release create "$tag" dist/* --verify-tag --title "$title" --notes-file notes.md
           fi
