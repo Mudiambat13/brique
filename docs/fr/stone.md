@@ -44,7 +44,10 @@ Les contraintes, séparées par des virgules s'il y en a plusieurs :
 | Commande | Effet |
 |---|---|
 | `stone new [--lib] DOSSIER` | crée un projet |
+| `stone add NOM` | ajoute un paquet connu de l'index, dans sa dernière version ; à refaire pour passer à une plus récente |
 | `stone add NOM --path DOSSIER` ou `--git URL` | ajoute ou remplace une dépendance, et l'installe |
+| `stone search [MOTS]` | cherche dans l'index |
+| `stone publish` | vérifie votre bibliothèque et dit quoi ajouter à l'index |
 | `stone remove NOM` | l'enlève |
 | `stone install` | télécharge ce qui manque, écrit `brique.lock` |
 | `stone update [NOM]` | de même, avec les commits les plus récents |
@@ -63,6 +66,44 @@ Son fichier `src/lib.bq` est ce que donne `import geometrie;`, et
 `import geometrie::formes;` donne `src/formes.bq`. Seul ce qui est `pub` est
 utilisable. Une application peut aussi avoir un `lib.bq` à côté de son
 `main.bq`.
+
+## L'index
+
+[stone-index](https://github.com/Mudiambat13/stone-index) est la liste des paquets
+connus par leur nom : leur adresse, leurs versions et le commit exact de chacune.
+
+```sh
+stone search couleurs
+stone add couleurs
+stone add couleurs --version "~1.2"
+```
+
+`stone add` écrit l'adresse trouvée dans `brique.toml`. Ensuite, le projet n'a plus
+besoin de l'index : `stone install` va droit au paquet. Si l'auteur a déplacé une
+version publiée vers un autre commit, `stone add` la refuse.
+
+### Publier un paquet
+
+1. C'est une bibliothèque (`src/lib.bq`), dans un dépôt git public, avec
+   `brique.toml` à la racine.
+2. La première ligne de `src/lib.bq` dit à quoi elle sert :
+   `//! Des couleurs pour le terminal.`
+3. Donnez à la version son tag, et envoyez-le :
+
+   ```sh
+   git tag v1.0.0
+   git push origin main v1.0.0
+   ```
+
+4. Lancez `stone publish`. Il vérifie tout cela, puis donne le texte à ajouter et la
+   page où le proposer. Il n'envoie rien lui-même.
+
+Une version publiée ne change plus : pour corriger, publiez la suivante. Une version
+à éviter reçoit `withdrawn = "la raison"` dans l'index : `stone add` ne la choisit
+plus, et les projets qui l'ont déjà la gardent.
+
+`stone check-index DOSSIER` vérifie un index entier. La variable `STONE_INDEX` donne
+l'adresse d'un autre index, par exemple celui d'une entreprise.
 
 ## La résolution
 
@@ -99,6 +140,6 @@ manifestes et le même `brique.lock` donnent les mêmes sources partout.
 
 ## Ce qui n'existe pas encore
 
-Un registre, la publication, plusieurs versions d'un même paquet dans un
+Plusieurs versions d'un même paquet dans un
 programme, les dépendances réservées au développement, et les paquets placés
 dans un sous-dossier d'un dépôt.

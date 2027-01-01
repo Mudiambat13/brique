@@ -6,6 +6,15 @@ release may change the language.
 
 ## [Unreleased]
 
+### Added
+- Packages by their name: `stone add colors` finds the address in an
+  [index](https://github.com/Mudiambat13/stone-index), and `stone search` looks there.
+- `stone publish` checks a library and says what to add to the index.
+
+### Changed
+- A package cannot be called `paths`, `time`, `random`, `networking` or `json`, which are
+  standard modules.
+
 ## [0.15.0] - 2027-01-01
 
 Programs can be debugged in VS Code: stop on a line, see the variables, go on step by step.

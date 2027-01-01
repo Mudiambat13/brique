@@ -73,7 +73,8 @@ COMMANDS:
     repl                           Interactive session (statements, declarations, expressions)
     new [--lib] <dir>              Create a project in a new directory
     init [--lib] [dir]             Create brique.toml and src/main.bq (--lib: src/lib.bq)
-    add, remove, install, update   Manage the dependencies: the same as `stone add`, etc.
+    add, remove, install, update, search, publish
+                                   Manage the dependencies: the same as `stone add`, etc.
                                    (see `stone help`)
     build [file.bq] [-o <out>] [--release] [--allow-..] [--target T]
                                    Make an executable; except on Windows, it needs `cc` to link.

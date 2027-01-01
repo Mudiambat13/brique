@@ -126,6 +126,56 @@ fn fetch_in(
     Ok((commit, target))
 }
 
+/// The latest state of a repository, without its history, in `dir/name`.
+pub(crate) fn copy(dir: &Path, url: &str, name: &str) -> Result<(), String> {
+    let options = ["--quiet", "--depth", "1", "--no-tags", "--template="];
+    let mut args = vec!["clone"];
+    args.extend(options);
+    args.extend(["--", url, name]);
+    git(dir, &args).map(|_| ())
+}
+
+/// The current commit of the package in `dir`, if all of it is committed.
+pub(crate) fn ready(dir: &Path) -> Result<String, String> {
+    if !git(dir, &["rev-parse", "--show-prefix"])?.is_empty() {
+        return Err("the package must be at the top of its git repository".into());
+    }
+    if !git(dir, &["status", "--porcelain"])?.is_empty() {
+        return Err("some changes are not committed: `git status` shows them".into());
+    }
+    git(dir, &["rev-parse", "--verify", "HEAD^{commit}"])
+}
+
+pub(crate) fn commit_of_tag(dir: &Path, tag: &str) -> Option<String> {
+    let name = format!("refs/tags/{tag}^{{commit}}");
+    git(dir, &["rev-parse", "--quiet", "--verify", &name]).ok()
+}
+
+/// The address of the repository that `git push` uses.
+pub(crate) fn origin(dir: &Path) -> Result<String, String> {
+    git(dir, &["remote", "get-url", "origin"])
+        .map_err(|_| "the repository has no address yet: `git remote add origin URL`".into())
+}
+
+/// The commit of a tag in the repository at `url`.
+pub(crate) fn remote_tag(url: &str, tag: &str) -> Result<Option<String>, String> {
+    let name = format!("refs/tags/{tag}");
+    let inside = format!("{name}^{{}}");
+    // it must work from any folder
+    let found = git(
+        Path::new("."),
+        &["ls-remote", "--quiet", "--", url, &name, &inside],
+    )?;
+    let commit = |wanted: &str| {
+        let mut lines = found.lines().filter_map(|l| l.split_once('\t'));
+        lines
+            .find(|(_, n)| *n == wanted)
+            .map(|(c, _)| c.to_string())
+    };
+    // a tag with a message is an object that names the commit
+    Ok(commit(&inside).or_else(|| commit(&name)))
+}
+
 /// A full commit name (SHA-1 or SHA-256).
 pub fn is_commit(s: &str) -> bool {
     (s.len() == 40 || s.len() == 64)

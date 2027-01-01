@@ -100,7 +100,7 @@ Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installatio
 | Appels C | ✅ nombres seulement |
 | Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps, TCP, UDP, HTTP, JSON, et `https` pour interroger |
 | Code natif et exécutables | 🟡 tout le langage ; pas de compilation croisée |
-| Paquets (Stone) | 🟡 locaux et git ; pas de registre |
+| Paquets (Stone) | ✅ locaux, git, et par leur nom grâce à un index |
 | Serveur de langage | ✅ erreurs, complétion, survol, définitions, utilisations, renommage, plan, mise en forme |
 | Parallélisme | ❌ prévu |
 
@@ -360,9 +360,15 @@ cd mon-app
 brique run
 ```
 
-**Stone** prend les dépendances dans un dossier ou dans un dépôt git :
+**Stone** trouve les paquets par leur nom dans un
+[index](https://github.com/Mudiambat13/stone-index), et les prend aussi dans un dossier
+ou dans n'importe quel dépôt git :
 
 ```sh
+# par son nom
+stone search couleur
+stone add couleurs
+
 # un dossier
 stone add geometrie --path ../geometrie
 

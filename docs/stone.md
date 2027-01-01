@@ -44,7 +44,10 @@ Constraints, separated by commas when there are several:
 | Command | Effect |
 |---|---|
 | `stone new [--lib] DIR` | create a project |
+| `stone add NAME` | add a package that the index knows, in its latest version; again to move to a newer one |
 | `stone add NAME --path DIR` or `--git URL` | add or replace a dependency, install it |
+| `stone search [WORDS]` | look in the index |
+| `stone publish` | check your library, and say what to add to the index |
 | `stone remove NAME` | remove it |
 | `stone install` | fetch what is missing, write `brique.lock` |
 | `stone update [NAME]` | the same, but with the newest commits |
@@ -61,6 +64,43 @@ Constraints, separated by commas when there are several:
 Its `src/lib.bq` is what `import geometry;` gives; `import geometry::shapes;`
 gives `src/shapes.bq`. Only `pub` items can be used. An application can have a
 `lib.bq` next to its `main.bq` too.
+
+## The index
+
+[stone-index](https://github.com/Mudiambat13/stone-index) lists the packages known by
+their name: their address, their versions, and the exact commit of each.
+
+```sh
+stone search colors
+stone add colors
+stone add colors --version "~1.2"
+```
+
+`stone add` writes the address it found in `brique.toml`. From then on the project does
+not need the index: `stone install` goes straight to the package. If the author moved a
+published version to another commit, `stone add` refuses it.
+
+### Publish a package
+
+1. It is a library (`src/lib.bq`) in a public git repository, with `brique.toml` at the
+   top.
+2. The first line of `src/lib.bq` says what it is for: `//! Colors for the terminal.`
+3. Give the version its tag, and send it:
+
+   ```sh
+   git tag v1.0.0
+   git push origin main v1.0.0
+   ```
+
+4. Run `stone publish`. It checks all this, then gives the text to add and the page
+   where to propose it. It sends nothing itself.
+
+A published version does not change any more: to correct it, publish the next one. A
+version to avoid gets `withdrawn = "the reason"` in the index: `stone add` does not
+choose it any more, and the projects that have it keep it.
+
+`stone check-index DIR` checks a whole index. The variable `STONE_INDEX` gives the
+address of another index, such as that of a company.
 
 ## Resolution
 
@@ -94,5 +134,5 @@ lockfile give the same sources on every machine.
 
 ## Not available
 
-A registry, publishing, several versions of one package in a program,
+Several versions of one package in a program,
 development-only dependencies, and packages in a subdirectory of a repository.

@@ -84,7 +84,7 @@ pub fn import_name(package: &str) -> String {
 
 /// Whether `name` can be written after `import`, and is not taken by the
 /// standard library.
-fn importable(name: &str) -> Result<(), String> {
+pub(crate) fn importable(name: &str) -> Result<(), String> {
     let id = import_name(name);
     let (tokens, errors) = brique_lexer::lex(&id);
     let plain = errors.is_empty()
@@ -110,6 +110,11 @@ const STANDARD_NAMES: &[&str] = &[
     "io",
     "filesystem",
     "system",
+    "paths",
+    "time",
+    "random",
+    "networking",
+    "json",
 ];
 
 fn plain_text(s: &str) -> bool {
@@ -118,7 +123,7 @@ fn plain_text(s: &str) -> bool {
 
 /// A tag, branch or commit name that `git` cannot take for an option or a
 /// range.
-fn valid_reference(s: &str) -> bool {
+pub(crate) fn valid_reference(s: &str) -> bool {
     plain_text(s)
         && !s.starts_with(['-', '/', '.'])
         && !s.ends_with(['/', '.'])
@@ -127,7 +132,7 @@ fn valid_reference(s: &str) -> bool {
         && !s.contains(|c: char| c.is_whitespace() || "~^:?*[#".contains(c))
 }
 
-fn valid_url(url: &str) -> Result<(), String> {
+pub(crate) fn valid_url(url: &str) -> Result<(), String> {
     let rest = ["https://", "ssh://", "file://"]
         .iter()
         .find_map(|p| url.strip_prefix(p))
@@ -191,7 +196,7 @@ impl Dependency {
             (Some(_), Some(_)) => return Err("give either `path` or `git`, not both".into()),
             (None, None) => {
                 return Err(format!(
-                    "`{name}` needs a `path` or a `git` address: there is no package registry yet"
+                    "`{name}` needs a `path` or a `git` address; `stone add {name}` looks for it in the index"
                 ))
             }
             (Some(p), None) => {
@@ -217,8 +222,14 @@ impl Dependency {
     }
 }
 
+/// The text between quotes.
+pub(crate) fn quoted(s: &str) -> Option<&str> {
+    let s = s.strip_prefix('"')?.strip_suffix('"')?;
+    (!s.contains(['"', '\\'])).then_some(s)
+}
+
 /// `{ key = "value", .. }`
-fn inline_table(s: &str) -> Option<Vec<(String, String)>> {
+pub(crate) fn inline_table(s: &str) -> Option<Vec<(String, String)>> {
     let mut rest = s.strip_prefix('{')?.trim_start();
     let mut keys = Vec::new();
     loop {
@@ -315,11 +326,7 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
             return Err(at("expected `key = \"value\"`"));
         };
         let (key, value) = (key.trim(), value.trim());
-        let value = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .filter(|v| !v.contains(['"', '\\']))
-            .ok_or_else(|| at("the value must be a plain \"string\""))?;
+        let value = quoted(value).ok_or_else(|| at("the value must be a plain \"string\""))?;
         let slot = match key {
             "name" => &mut name,
             "version" => &mut version,
@@ -522,7 +529,7 @@ mod tests {
         assert!(e("[dependencies]\n[dependencies]\n").contains("duplicate"));
         assert!(e(&format!("{OK}edition = \"2021\"\n")).contains("unknown edition `2021`"));
         assert!(e(&format!("{OK}[dependencies]\nhttp = \"1.0\"\n"))
-            .contains("there is no package registry yet"));
+            .contains("`stone add http` looks for it"));
     }
 
     #[test]

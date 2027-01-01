@@ -126,7 +126,7 @@ cargo install --path crates/brique-cli
 | C calls | ✅ numbers only |
 | Standard library | 🟡 strings, lists, math, files, folders, processes, time, TCP, UDP, HTTP, and `https` to ask |
 | Native code and executables | 🟡 the whole language; no cross-compilation |
-| Packages (Stone) | 🟡 local and git; no registry |
+| Packages (Stone) | ✅ local, git, and by name with an index |
 | Language server | ✅ errors, completion, hover, definitions, references, renaming, outline, formatting |
 | Closures and functions as values | ✅ `map`, `filter`, `fold`, `any`, `all` |
 | Parallelism | ❌ planned |
@@ -452,10 +452,15 @@ used from other files.
   <img src="assets/stone-banner.svg" alt="Stone, the BRIQUE package manager" width="100%">
 </p>
 
-**Stone**, the package manager, takes dependencies from a local directory or a
-git repository:
+**Stone**, the package manager, finds packages by their name in an
+[index](https://github.com/Mudiambat13/stone-index), and also takes them from a local
+directory or any git repository:
 
 ```sh
+# by name
+stone search color
+stone add colors
+
 # from a directory
 stone add geometry --path ../geometry
 

@@ -118,7 +118,7 @@ cahier, marchent aussi.
 | Stone : installation, retrait, contraintes de version | ✅ | une seule version de chaque paquet par programme |
 | Stone : dépendances locales et Git | ✅ | Git passe par la commande `git` |
 | Stone : lockfile, intégrité, reproductibilité | ✅ | commit exact et SHA-256 ; pas de somme pour un dossier local, fait pour être modifié |
-| Stone : registre, publication | ❌ | le cahier demande de stabiliser d'abord le format |
+| Stone : registre, publication | 🟡 | un index de noms (`stone-index`), sans toucher au format des paquets ; la publication passe par GitHub |
 
 ## Section 14 : bibliothèque standard
 

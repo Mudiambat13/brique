@@ -3,6 +3,7 @@
 //! * `brique.toml` says which packages a project needs ([`manifest`]).
 //! * `stone install` finds them, copies the ones that come from git into
 //!   `.brique/packages`, and writes `brique.lock` ([`lock`]).
+//! * `stone add NAME` finds the address of a package in the [`index`].
 //! * Compiling never downloads or writes anything: [`discover`] reads what was
 //!   installed, and refuses a package that is not exactly the locked one.
 //!
@@ -11,12 +12,14 @@
 
 mod git;
 mod graph;
+pub mod index;
 pub mod lock;
 pub mod manifest;
 mod sha256;
 pub mod version;
 
 pub use graph::{discover, Graph, Package, View};
+pub use index::Index;
 pub use manifest::{Dependency, Manifest};
 
 use graph::Mode;
@@ -70,8 +73,40 @@ pub fn add(dir: &Path, name: &str, dependency: &Dependency) -> Result<Graph, Str
     if !manifest::valid_name(name) {
         return Err(format!("invalid package name `{name}`"));
     }
+    add_checked(dir, name, dependency, None)
+}
+
+/// Add the package `name` of the index, in its latest version or the latest one
+/// that `version` accepts. Adding it again moves to a newer one.
+pub fn add_by_name(
+    dir: &Path,
+    name: &str,
+    version: Option<version::Constraint>,
+) -> Result<Graph, String> {
+    manifest::parse(&read_manifest(dir)?)?;
+    let (dependency, commit) = Index::download()?.dependency(name, version)?;
+    add_checked(dir, name, &dependency, Some(&commit))
+}
+
+fn add_checked(
+    dir: &Path,
+    name: &str,
+    dependency: &Dependency,
+    commit: Option<&str>,
+) -> Result<Graph, String> {
     let text = manifest::set_dependency(&read_manifest(dir)?, name, Some(dependency));
-    let graph = apply(dir, &text, &Mode::Install)?;
+    let m = manifest::parse(&text)?;
+    let old = lock::read(dir)?;
+    let graph = graph::resolve(dir, &m, old.as_deref().unwrap_or_default(), &Mode::Install)?;
+    let source = graph.packages.get(name).map_or("", |p| &p.source);
+    if let (Some(commit), Some((from, found))) = (commit, source.split_once('#')) {
+        if found != commit {
+            let tag = from.rsplit("?tag=").next().unwrap_or("");
+            let why = index::moved(tag, commit, found);
+            return Err(format!("`{name}` was not added: {why}"));
+        }
+    }
+    write_lock(dir, &graph, old.is_none())?;
     write_whole(&dir.join(manifest::FILE_NAME), &text)?;
     Ok(graph)
 }
@@ -91,10 +126,15 @@ fn apply(dir: &Path, text: &str, mode: &Mode) -> Result<Graph, String> {
     let m = manifest::parse(text)?;
     let old = lock::read(dir)?;
     let graph = graph::resolve(dir, &m, old.as_deref().unwrap_or_default(), mode)?;
+    write_lock(dir, &graph, old.is_none())?;
+    Ok(graph)
+}
+
+fn write_lock(dir: &Path, graph: &Graph, first: bool) -> Result<(), String> {
     let new = graph.locked();
-    if !(new.is_empty() && old.is_none()) {
+    if !(new.is_empty() && first) {
         write_whole(&dir.join(lock::FILE_NAME), &lock::render(&new))?;
     }
-    graph::forget_others(dir, &graph);
-    Ok(graph)
+    graph::forget_others(dir, graph);
+    Ok(())
 }
