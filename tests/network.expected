@@ -1,0 +1,29 @@
+true
+(<Listener>, <Connection>)
+true
+Ok()
+Ok("one")
+Ok("two")
+été
+Err("cannot read: no answer in time")
+Err("end of connection")
+Err("the connection is closed")
+Err("the connection is closed")
+0
+Ok(("POST", "/a", "b=c", {"content-length": "3", "host": "x"}, "ét"))
+true
+true
+Ok()
+Err("the connection is closed")
+HTTP/1.1 404 Not Found|X-A: é|Content-Type: text/plain; charset=utf-8|Content-Length: 4|Connection: close||<no>
+Ok(("HEAD", "/", "", {}, ""))
+Ok()
+HTTP/1.1 200 OK|content-type: text/html|Content-Length: 6|Connection: close||
+Err("the request is not HTTP")
+Err("end of connection")
+Ok()
+("salut é", "127.0.0.1", true)
+Err("cannot receive: no answer in time")
+Err("the socket is closed")
+Err("the listener is closed")
+true

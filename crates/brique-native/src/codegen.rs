@@ -235,6 +235,7 @@ pub fn object(program: &hir::Program, file: &SourceFile, options: crate::Options
             ffi: options.allow_ffi,
             env: options.allow_env,
             run: options.allow_run,
+            net: options.allow_net,
         },
     );
     let length = (bytes.len() as u64).to_le_bytes().to_vec();

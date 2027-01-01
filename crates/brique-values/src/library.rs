@@ -29,6 +29,8 @@ pub struct Bounds {
     pub allow_env: bool,
     /// Whether other programs may be run.
     pub allow_run: bool,
+    /// Whether the network may be used.
+    pub allow_net: bool,
 }
 
 impl Bounds {
@@ -374,6 +376,9 @@ impl Stack<'_> {
             }
             Some(Permission::Run) if !self.bounds.allow_run => {
                 Some(("running programs is", "--allow-run"))
+            }
+            Some(Permission::Net) if !self.bounds.allow_net => {
+                Some(("the network is", "--allow-net"))
             }
             _ => None,
         };

@@ -124,7 +124,7 @@ cargo install --path crates/brique-cli
 | `Result`, `Option` and `?` | ✅ |
 | Cooperative `async` tasks | ✅ one thread; no timers or channels |
 | C calls | ✅ numbers only |
-| Standard library | 🟡 strings, lists, math, files, folders, processes, time; no network |
+| Standard library | 🟡 strings, lists, math, files, folders, processes, time, TCP, UDP, HTTP; no `https` |
 | Native code and executables | 🟡 the whole language; no cross-compilation |
 | Packages (Stone) | 🟡 local and git; no registry |
 | Language server | ✅ errors, completion, hover, definitions, outline, formatting |
@@ -360,6 +360,32 @@ brique run --allow-fs examples/notes.bq add buy bricks
 brique run --allow-fs examples/notes.bq list
 ```
 
+### Network
+
+```rust bq
+let page = "http://brique.example/hello?name=Ada+Lovelace";
+match url_parse(page) {
+    Ok((scheme, host, port, path, query)) => {
+        print("{host}, {port}, {path}");
+        print(url_query(query)["name"]);
+    }
+    Err(why) => { print(why); }
+}
+```
+
+```text
+brique.example, 80, /hello
+Ada Lovelace
+```
+
+`http_get` and `http_request` ask other servers; `tcp_listen`, `http_read` and
+`http_reply` make one. There is no `https` yet, and a server answers one client at
+a time. [`examples/server.bq`](examples/server.bq) is a small web site:
+
+```sh
+brique run --allow-net examples/server.bq    # then open http://127.0.0.1:8080
+```
+
 ### Calling C
 
 `extern fn` declares a C function on `Int`, `Int32`, `Float` or `Unit`.
@@ -418,7 +444,8 @@ brique build --release
 ```
 
 The executable runs without BRIQUE. Add `--allow-fs` if the
-program uses files, and likewise `--allow-env`, `--allow-run` or `--allow-ffi`. On Linux and macOS, linking
+program uses files, and likewise `--allow-env`, `--allow-run`, `--allow-net` or
+`--allow-ffi`. On Linux and macOS, linking
 needs a C compiler (`gcc` or `clang`); Windows needs nothing. More in
 [docs/native.md](docs/native.md).
 
@@ -441,7 +468,7 @@ needs a C compiler (`gcc` or `clang`); Windows needs nothing. More in
 | `stone install`, `update` | Fetch the dependencies |
 
 Options of `run`: `--allow-fs` (files), `--allow-env` (environment variables),
-`--allow-run` (other programs), `--allow-ffi` (C calls), `--max-steps N`,
+`--allow-run` (other programs), `--allow-net` (network), `--allow-ffi` (C calls), `--max-steps N`,
 `--max-depth N`. What follows the file goes to the program. `brique help` and `stone help` give the
 details.
 
@@ -511,11 +538,11 @@ examples of this page are run by the tests.
 | 0.6.0 | Optimizer and faster VM | ✅ |
 | 0.7.0 | Native code | 🟡 |
 | 0.8.0 | Developer tools | 🟡 language server without renaming or references |
-| 0.9.0 | Runtime and standard library | 🟡 no network, no parallelism |
+| 0.9.0 | Runtime and standard library | 🟡 no `https`, no parallelism |
 | 0.10.0 | Generics, closures, packages, ready-made programs | ✅ |
 | 1.0.0 | Stable language | Planned |
 
-Next: the network in the standard library.
+Next: release 0.11.0, then tutorials and more complete examples.
 
 ## Documentation
 

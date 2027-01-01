@@ -305,6 +305,91 @@ une autre heure, ajoutez le décalage : `now() + 2 * 3600000` pour Lubumbashi.
 Les nombres au hasard conviennent aux jeux et aux échantillons, **pas** aux mots
 de passe ni aux clés.
 
+### Réseau
+
+Trois types représentent ce qui est ouvert : `Connection` (TCP), `Listener`
+(attend des connexions TCP) et `UdpSocket`.
+
+| Fonction | Type | Remarque |
+|---|---|---|
+| `tcp_connect(hôte, port)` | String, Int → Result<Connection, String> | |
+| `tcp_listen(hôte, port)` | String, Int → Result<Listener, String> | le port 0 en prend un libre |
+| `tcp_accept(listener)` | Listener → Result<Connection, String> | attend la prochaine connexion, sans limite |
+| `tcp_read(c)` | Connection → Result<String, String> | le texte arrivé, dès qu'il y en a |
+| `tcp_read_line(c)` | Connection → Result<String, String> | la ligne suivante, sans `\n` ni `\r\n` |
+| `tcp_write(c, texte)` | Connection, String → Result<Unit, String> | |
+| `udp_open(hôte, port)` | String, Int → Result<UdpSocket, String> | le port 0 en prend un libre |
+| `udp_send(u, hôte, port, texte)` | UdpSocket, String, Int, String → Result<Unit, String> | un message |
+| `udp_receive(u)` | UdpSocket → Result<(String, String, Int), String> | un message : texte, hôte et port de l'expéditeur |
+| `close(x)` | l'un des trois → Unit | fermer deux fois ne fait rien |
+| `local_port(x)` | l'un des trois → Int | 0 une fois fermé |
+| `set_timeout(x, millisecondes)` | Connection ou UdpSocket → Unit | 30 secondes au départ ; 0 attend sans fin |
+
+Les fonctions qui ouvrent quelque chose demandent `--allow-net`. Les deux fonctions
+de lecture donnent `Err("end of connection")` quand l'autre côté a fini. Ce qui
+s'échange est du texte UTF-8 ; le reste est un `Err`.
+
+Appelez `close` quand vous avez fini. Ce que vous oubliez se ferme quand plus
+aucune variable ne le contient, au plus tard quand la fonction qui le contient se
+termine.
+
+Écouter sur `"127.0.0.1"` n'accepte que cet ordinateur ; `"0.0.0.0"` accepte tout
+le réseau. Ces fonctions attendent vraiment : les autres tâches du programme
+attendent aussi, donc un serveur répond à un client à la fois.
+
+#### HTTP
+
+| Fonction | Type |
+|---|---|
+| `http_get(url)` | String → Result<(Int, String), String> |
+| `http_request(méthode, url, en_têtes, corps)` | String, String, Map<String, String>, String → Result<(Int, Map<String, String>, String), String> |
+| `http_read(c)` | Connection → Result<(String, String, String, Map<String, String>, String), String> |
+| `http_reply(c, statut, en_têtes, corps)` | Connection, Int, Map<String, String>, String → Result<Unit, String> |
+
+`http_get` donne le statut et le corps, et suit jusqu'à 10 redirections.
+`http_request` donne le statut, les en-têtes et le corps, et n'en suit aucune. Un
+statut comme 404 est un `Ok` : `Err` veut dire qu'il n'y a pas eu de réponse
+correcte.
+
+Pour un serveur, `http_read` lit une requête sur une connexion acceptée : méthode,
+chemin, paramètres, en-têtes et corps. `http_reply` y répond et ferme la connexion.
+Le chemin et les paramètres sont tels qu'ils ont été envoyés : voir `url_decode` et
+`url_query`.
+
+Les noms des en-têtes reçus sont en minuscules ; les valeurs d'un en-tête répété
+sont réunies par `, `. BRIQUE écrit lui-même `Content-Length` et `Connection`, et
+refuse un en-tête qui contient un retour à la ligne. Un corps a la taille maximale
+d'un texte.
+
+**`https` n'est pas pris en charge**, ni pour demander ni pour répondre : rien
+n'est chiffré.
+
+```
+let listener = unwrap(tcp_listen("127.0.0.1", 8080));
+loop {
+    let visiteur = unwrap(tcp_accept(listener));
+    match http_read(visiteur) {
+        Ok((methode, chemin, parametres, en_tetes, corps)) => {
+            print(http_reply(visiteur, 200, {}, "Vous demandez {chemin}"));
+        }
+        Err(raison) => { print(raison); close(visiteur); }
+    }
+}
+```
+
+`examples/server.bq` est un site complet.
+
+#### URL
+
+Ces fonctions ne demandent pas de permission.
+
+| Fonction | Type | Remarque |
+|---|---|---|
+| `url_parse(texte)` | String → Result<(String, String, Int, String, String), String> | schéma, hôte, port, chemin, paramètres ; port 0 s'il n'est pas donné et que le schéma n'en a pas d'habituel |
+| `url_encode(texte)` | String → String | `"a b"` donne `"a%20b"` |
+| `url_decode(texte)` | String → Result<String, String> | |
+| `url_query(paramètres)` | String → Map<String, String> | `"a=1&b=x+y"`, comme dans une adresse ou un formulaire ; la première valeur d'un nom répété |
+
 ### Permissions
 
 | Option | Permet |
@@ -312,6 +397,7 @@ de passe ni aux clés.
 | `--allow-fs` | de lire et changer des fichiers et dossiers |
 | `--allow-env` | `env_var` |
 | `--allow-run` | `run_command` : les programmes lancés peuvent tout faire |
+| `--allow-net` | d'utiliser le réseau, dans les deux sens |
 | `--allow-ffi` | d'appeler du C |
 
 `brique run`, `test` (sauf `--allow-ffi`) et `build` les acceptent. Sans l'option,
@@ -442,7 +528,8 @@ match p { formes::Point { x, .. } => { print(x); } }
 * La bibliothèque standard est toujours disponible, sans préfixe. Ces imports
   sont acceptés pour dire ce qu'un fichier utilise, et ne changent rien : `math`,
   `strings`, `collections` (et `collections.List`, `.Map`, `.Set`), `io`,
-  `filesystem`, `system.files`, `system`, `paths`, `time` et `random`. Un module à vous du même nom passe avant (un
+  `filesystem`, `system.files`, `system`, `paths`, `time`,
+  `random` et `networking`. Un module à vous du même nom passe avant (un
   script, avec des instructions au premier niveau, ne compte pas).
 * Un nom préfixé marche partout : fonctions (`b::f(x)`), structures et types
   (`b::P { .. }`, `x: b::P`), énumérations (`b::E::V(..)`) et motifs. Dans le

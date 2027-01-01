@@ -1,0 +1,14 @@
+import networking;
+
+print(url_parse("http://brique.cd:8080/a%20b?x=1#here"));
+print(url_parse("https://brique.cd"));
+print(url_parse("brique.cd"));
+print(url_encode("a b/é&~"));
+print(url_decode(url_encode("a b/é&~")));
+print(is_err(url_decode("%zz")));
+print(url_query("name=Jo+Anne&town=Kolwezi%21&name=x&empty&=&bad=%z"));
+
+// one of yours comes first, and so does a type of yours
+struct Connection { id: Int }
+fn close(c: Connection) -> Int { return c.id; }
+print(close(Connection { id: 4 }));

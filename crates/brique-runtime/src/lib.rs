@@ -802,6 +802,7 @@ pub struct Allowed {
     pub ffi: bool,
     pub env: bool,
     pub run: bool,
+    pub net: bool,
 }
 
 /// `program`, and what it may do, as the bytes an executable carries:
@@ -822,7 +823,13 @@ pub fn encode(program: &Program, allowed: Allowed) -> Vec<u8> {
         }
     }
     let mut out = Vec::new();
-    for yes in [allowed.files, allowed.ffi, allowed.env, allowed.run] {
+    for yes in [
+        allowed.files,
+        allowed.ffi,
+        allowed.env,
+        allowed.run,
+        allowed.net,
+    ] {
         number(&mut out, usize::from(yes));
     }
     number(&mut out, program.largest_frame);
@@ -869,6 +876,7 @@ pub fn decode(mut data: &[u8]) -> Option<(Program, Allowed)> {
         ffi: number(d)? != 0,
         env: number(d)? != 0,
         run: number(d)? != 0,
+        net: number(d)? != 0,
     };
     let program = Program {
         largest_frame: number(d)?,
@@ -949,6 +957,7 @@ mod standalone {
                 allow_fs: allowed.files,
                 allow_env: allowed.env,
                 allow_run: allowed.run,
+                allow_net: allowed.net,
             },
         };
         library::set_arguments(

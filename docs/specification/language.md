@@ -288,6 +288,86 @@ Dates are in universal time; there are no time zones yet. For another time, add
 its offset: `now() + 2 * 3600000`. The random numbers suit games and samples,
 **not** passwords or keys.
 
+### Network
+
+Three types stand for what is open: `Connection` (TCP), `Listener` (waits for
+TCP connections) and `UdpSocket`.
+
+| Function | Type | Notes |
+|---|---|---|
+| `tcp_connect(host, port)` | String, Int → Result<Connection, String> | |
+| `tcp_listen(host, port)` | String, Int → Result<Listener, String> | port 0 takes a free one |
+| `tcp_accept(listener)` | Listener → Result<Connection, String> | waits for the next connection, without limit |
+| `tcp_read(c)` | Connection → Result<String, String> | the text that arrived, as soon as there is some |
+| `tcp_read_line(c)` | Connection → Result<String, String> | the next line, without `\n`/`\r\n` |
+| `tcp_write(c, text)` | Connection, String → Result<Unit, String> | |
+| `udp_open(host, port)` | String, Int → Result<UdpSocket, String> | port 0 takes a free one |
+| `udp_send(u, host, port, text)` | UdpSocket, String, Int, String → Result<Unit, String> | one message |
+| `udp_receive(u)` | UdpSocket → Result<(String, String, Int), String> | one message: text, host and port of the sender |
+| `close(x)` | any of the three → Unit | closing twice does nothing |
+| `local_port(x)` | any of the three → Int | 0 once closed |
+| `set_timeout(x, milliseconds)` | Connection or UdpSocket → Unit | 30 seconds at first; 0 waits without end |
+
+The functions that open something need `--allow-net`. Both reading functions give
+`Err("end of connection")` when the other side has finished. What is exchanged is
+UTF-8 text; anything else is an `Err`.
+
+Call `close` when you have finished. What you forget is closed once no variable
+holds it, at the latest when the function that holds it returns.
+
+Listening on `"127.0.0.1"` accepts only this computer; `"0.0.0.0"` accepts the
+whole network. These functions wait for real: the other tasks of the program wait
+too, so a server answers one client at a time.
+
+#### HTTP
+
+| Function | Type |
+|---|---|
+| `http_get(url)` | String → Result<(Int, String), String> |
+| `http_request(method, url, headers, body)` | String, String, Map<String, String>, String → Result<(Int, Map<String, String>, String), String> |
+| `http_read(c)` | Connection → Result<(String, String, String, Map<String, String>, String), String> |
+| `http_reply(c, status, headers, body)` | Connection, Int, Map<String, String>, String → Result<Unit, String> |
+
+`http_get` gives the status and the body, and follows up to 10 redirections.
+`http_request` gives the status, headers and body, and follows none. A status such
+as 404 is an `Ok`: `Err` means that there was no correct answer.
+
+For a server, `http_read` reads a request from an accepted connection: method,
+path, query, headers and body. `http_reply` answers it and closes the connection.
+The path and the query are as they were sent: see `url_decode` and `url_query`.
+
+Names of received headers are in lower case; a repeated one has its values joined
+by `, `. BRIQUE writes `Content-Length` and `Connection` itself, and refuses a
+header that contains a new line. A body is at most as large as a string.
+
+**`https` is not supported**, neither to ask nor to answer: nothing is encrypted.
+
+```
+let listener = unwrap(tcp_listen("127.0.0.1", 8080));
+loop {
+    let visitor = unwrap(tcp_accept(listener));
+    match http_read(visitor) {
+        Ok((method, path, query, headers, body)) => {
+            print(http_reply(visitor, 200, {}, "You asked for {path}"));
+        }
+        Err(why) => { print(why); close(visitor); }
+    }
+}
+```
+
+`examples/server.bq` is a complete site.
+
+#### URLs
+
+These need no permission.
+
+| Function | Type | Notes |
+|---|---|---|
+| `url_parse(text)` | String → Result<(String, String, Int, String, String), String> | scheme, host, port, path, query; port 0 if it is not given and the scheme has no usual one |
+| `url_encode(text)` | String → String | `"a b"` gives `"a%20b"` |
+| `url_decode(text)` | String → Result<String, String> | |
+| `url_query(query)` | String → Map<String, String> | `"a=1&b=x+y"`, as in an address or a form; the first value of a repeated name |
+
 ### Permissions
 
 | Option | Allows |
@@ -295,6 +375,7 @@ its offset: `now() + 2 * 3600000`. The random numbers suit games and samples,
 | `--allow-fs` | reading and changing files and folders |
 | `--allow-env` | `env_var` |
 | `--allow-run` | `run_command`: the programs it runs can do anything |
+| `--allow-net` | using the network, in both directions |
 | `--allow-ffi` | calling C |
 
 `brique run`, `test` (except `--allow-ffi`) and `build` accept them. Without the
@@ -426,7 +507,8 @@ match p { shapes::Point { x, .. } => { print(x); } }
 * The standard library is always in scope, without a prefix. These imports are
   accepted to state what a file uses and change nothing: `math`, `strings`,
   `collections` (also `collections.List`, `.Map`, `.Set`), `io`, `filesystem`,
-  `system.files`, `system`, `paths`, `time` and `random`. A module of yours with the same name takes precedence
+  `system.files`, `system`, `paths`, `time`,
+  `random` and `networking`. A module of yours with the same name takes precedence
   (a script, with statements at top level, does not count).
 * Qualified names work wherever a name does: functions (`b::f(x)`), struct
   literals and types (`b::P { .. }`, `x: b::P`), enums (`b::E::V(..)`) and

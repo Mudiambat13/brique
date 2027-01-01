@@ -4,9 +4,11 @@
 //! and sorts the same way in both. It contains no `unsafe`.
 
 pub mod library;
+mod net;
 mod system;
 
 pub use library::{Bounds, Fault, Stack};
+pub use net::Socket;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -96,6 +98,7 @@ pub enum Value {
     Map(Rc<BTreeMap<Key, Value>>),
     Set(Rc<BTreeSet<Key>>),
     Closure(Rc<ClosureVal>),
+    Socket(Rc<Socket>),
 }
 
 /// A map key or set element: a type whose values can be ordered and compared
@@ -158,6 +161,11 @@ fn values_equal(a: &Value, b: &Value) -> bool {
     while let Some((a, b)) = stack.pop() {
         match (a, b) {
             (Value::Unit, Value::Unit) => {}
+            (Value::Socket(x), Value::Socket(y)) => {
+                if !Rc::ptr_eq(x, y) {
+                    return false;
+                }
+            }
             // only inside other values: closures themselves are not compared
             (Value::Closure(x), Value::Closure(y)) => {
                 if x.func != y.func || x.captures.len() != y.captures.len() {
@@ -394,6 +402,7 @@ pub fn write_value<W: Write>(
         Value::Float(f) => write!(out, "{f:?}"),
         Value::UInt(n) => write!(out, "{n}"),
         Value::Closure(_) => out.write_all(b"<fn>"),
+        Value::Socket(s) => write!(out, "<{}>", s.kind().name()),
         Value::Float32(f) => write!(out, "{f:?}"),
         Value::Char(c) if nested => write!(out, "{c:?}"),
         Value::Char(c) => write!(out, "{c}"),

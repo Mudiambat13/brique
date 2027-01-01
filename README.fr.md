@@ -98,7 +98,7 @@ Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installatio
 | `Result`, `Option` et `?` | ✅ |
 | Tâches `async` coopératives | ✅ un seul fil ; ni minuteurs ni canaux |
 | Appels C | ✅ nombres seulement |
-| Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps ; pas de réseau |
+| Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps, TCP, UDP, HTTP ; pas de `https` |
 | Code natif et exécutables | 🟡 tout le langage ; pas de compilation croisée |
 | Paquets (Stone) | 🟡 locaux et git ; pas de registre |
 | Serveur de langage | ✅ erreurs, complétion, survol, définitions, plan, mise en forme |
@@ -291,6 +291,33 @@ brique run --allow-fs examples/notes.bq add acheter des briques
 brique run --allow-fs examples/notes.bq list
 ```
 
+### Réseau
+
+```rust bq
+let page = "http://brique.example/bonjour?nom=Ada+Lovelace";
+match url_parse(page) {
+    Ok((schema, hote, port, chemin, parametres)) => {
+        print("{hote}, {port}, {chemin}");
+        print(url_query(parametres)["nom"]);
+    }
+    Err(raison) => { print(raison); }
+}
+```
+
+```text
+brique.example, 80, /bonjour
+Ada Lovelace
+```
+
+`http_get` et `http_request` interrogent d'autres serveurs ; `tcp_listen`,
+`http_read` et `http_reply` en font un. Il n'y a pas encore de `https`, et un serveur
+répond à un client à la fois. [`examples/server.bq`](examples/server.bq) est un petit
+site web :
+
+```sh
+brique run --allow-net examples/server.bq    # puis ouvrez http://127.0.0.1:8080
+```
+
 ## Projets et paquets
 
 <p align="center">
@@ -324,8 +351,8 @@ brique build --release
 ```
 
 L'exécutable marche sans BRIQUE. Ajoutez `--allow-fs` si le
-programme utilise des fichiers, et de même `--allow-env`, `--allow-run` ou
-`--allow-ffi`. Sous Linux et macOS, il faut
+programme utilise des fichiers, et de même `--allow-env`, `--allow-run`,
+`--allow-net` ou `--allow-ffi`. Sous Linux et macOS, il faut
 un compilateur C (`gcc` ou `clang`) ; sous Windows, rien de plus. Plus de détails : [Le code natif](docs/fr/natif.md).
 
 ## Les commandes
@@ -347,7 +374,7 @@ un compilateur C (`gcc` ou `clang`) ; sous Windows, rien de plus. Plus de détai
 | `stone install`, `update` | télécharge les dépendances |
 
 Options de `run` : `--allow-fs` (fichiers), `--allow-env` (variables
-d'environnement), `--allow-run` (autres programmes), `--allow-ffi` (appels C),
+d'environnement), `--allow-run` (autres programmes), `--allow-net` (réseau), `--allow-ffi` (appels C),
 `--max-steps N`, `--max-depth N`. Ce qui suit le fichier va au programme. `brique help` et `stone help` donnent les
 détails.
 

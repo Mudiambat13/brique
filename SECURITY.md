@@ -5,7 +5,7 @@ privately to the maintainers rather than in a public issue.
 
 ## Running a program is running code you trust
 
-`check` and `compile` do not execute the program. When a program runs, four
+`check` and `compile` do not execute the program. When a program runs, five
 things are refused unless you ask for them:
 
 * **Files and folders** (`read_file`, `list_dir`, `remove_file`...): allowed by
@@ -16,6 +16,9 @@ things are refused unless you ask for them:
 * **Other programs** (`run_command`): allowed by `--allow-run`. They are not
   limited in any way, so this permission is worth all the others. No shell reads
   the arguments.
+* **The network** (`tcp_connect`, `tcp_listen`, `udp_open`, `http_get`,
+  `http_request`): allowed by `--allow-net`, for every address and port. Nothing
+  is encrypted: there is no `https`.
 * **Foreign calls** (`extern fn`): allowed by `--allow-ffi`. With that flag
   the program can do anything, and loading a library runs its initializers.
 
@@ -23,7 +26,7 @@ things are refused unless you ask for them:
 those it was built with, and the REPL has none. They are not a sandbox: only
 grant them to programs you trust.
 
-There is no built-in access to the network. `random` and `random_int` are
+`random` and `random_int` are
 predictable: do not make passwords or keys with them.
 
 ## Malformed input
@@ -35,6 +38,15 @@ Source files and `.bbc` files are treated as untrusted data:
 * Bytecode: the decoder bounds every length by the remaining input, and the
   verifier checks structure and stack discipline before anything runs. It does
   not prove value types; the VM checks those at run time.
+
+## What arrives from the network
+
+HTTP messages are treated as untrusted data too: headers are limited to 64 KiB and
+bodies to the size of a string, malformed or ambiguous messages (two lengths, a
+length and chunks) are refused, and a program cannot send a header that contains a
+new line. All of this gives an `Err`, which does not stop a server. The server
+functions are simple, one client at a time and with no total time limit for a
+request: do not expose them to the Internet without a real web server in front.
 
 ## Resource limits
 

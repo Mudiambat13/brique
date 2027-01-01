@@ -34,6 +34,7 @@ pub const STANDARD_MODULES: &[&str] = &[
     "paths",
     "time",
     "random",
+    "networking",
 ];
 
 fn read_text(path: &Path) -> Result<String, String> {

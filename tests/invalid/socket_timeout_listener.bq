@@ -1,0 +1,2 @@
+// error: argument 1 of `set_timeout` expects `Connection`, found `Listener`
+fn f(l: Listener) { set_timeout(l, 1); }

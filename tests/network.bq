@@ -1,0 +1,74 @@
+let listener = unwrap(tcp_listen("127.0.0.1", 0));
+let port = local_port(listener);
+print(port > 0);
+let client = unwrap(tcp_connect("127.0.0.1", port));
+let server = unwrap(tcp_accept(listener));
+print((listener, client));
+print(client == client && client != server);
+print(tcp_write(client, "one\r\ntwo\nété"));
+print(tcp_read_line(server));
+print(tcp_read_line(server));
+var text = "";
+while len(text) < 3 { text += unwrap(tcp_read(server)); }
+print(text);
+set_timeout(server, 50);
+print(tcp_read(server));
+close(client);
+close(client);
+print(tcp_read(server));
+print(tcp_write(client, "x"));
+print(tcp_read_line(client));
+print(local_port(client));
+
+fn ask(request: String) -> Connection {
+    let c = unwrap(tcp_connect("127.0.0.1", port));
+    unwrap(tcp_write(c, request));
+    return c;
+}
+fn rest(c: Connection) -> String {
+    var all = "";
+    loop {
+        match tcp_read(c) {
+            Ok(more) => { all += more; }
+            Err(_) => { return replace(all, "\r\n", "|"); }
+        }
+    }
+}
+let c = ask("POST /a?b=c HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nété");
+let s = unwrap(tcp_accept(listener));
+set_timeout(s, 0);
+print(http_read(s));
+print(is_err(http_reply(s, 99, {}, "")));
+print(is_err(http_reply(s, 200, { "A": "b\nC: d" }, "")));
+print(http_reply(s, 404, { "X-A": "é" }, "<no>"));
+print(http_reply(s, 200, {}, ""));
+print(rest(c));
+let d = ask("HEAD / HTTP/1.1\r\n\r\n");
+let t = unwrap(tcp_accept(listener));
+print(http_read(t));
+print(http_reply(t, 200, { "content-type": "text/html" }, "hidden"));
+print(rest(d));
+let e = ask("nonsense\r\n\r\n");
+print(http_read(unwrap(tcp_accept(listener))));
+
+// nothing refers to it after the call: it closes by itself
+fn forget() -> Connection {
+    let a = unwrap(tcp_connect("127.0.0.1", port));
+    let b = unwrap(tcp_accept(listener));
+    return a;
+}
+print(tcp_read(forget()));
+
+let u = unwrap(udp_open("127.0.0.1", 0));
+let v = unwrap(udp_open("127.0.0.1", 0));
+print(udp_send(u, "127.0.0.1", local_port(v), "salut é"));
+match unwrap(udp_receive(v)) {
+    (words, host, from) => { print((words, host, from == local_port(u))); }
+}
+set_timeout(v, 50);
+print(udp_receive(v));
+close(v);
+print(udp_receive(v));
+close(listener);
+print(tcp_accept(listener));
+print(is_err(tcp_connect("127.0.0.1", port)));

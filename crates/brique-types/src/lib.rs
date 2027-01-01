@@ -53,6 +53,37 @@ pub enum Type {
     /// A user-declared trait used as a type: a value of any type that
     /// implements it, identified by the trait's (unique) name.
     Trait(String),
+    /// Something open on the network, which only library functions give.
+    Socket(SocketKind),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SocketKind {
+    Connection,
+    Listener,
+    Udp,
+}
+
+impl SocketKind {
+    pub const ALL: [SocketKind; 3] = [
+        SocketKind::Connection,
+        SocketKind::Listener,
+        SocketKind::Udp,
+    ];
+
+    /// The name of its type in source code.
+    pub fn name(self) -> &'static str {
+        match self {
+            SocketKind::Connection => "Connection",
+            SocketKind::Listener => "Listener",
+            SocketKind::Udp => "UdpSocket",
+        }
+    }
+
+    /// A type of yours with the same name comes first, so this is asked last.
+    pub fn from_name(name: &str) -> Option<SocketKind> {
+        SocketKind::ALL.into_iter().find(|k| k.name() == name)
+    }
 }
 
 impl Type {
@@ -105,6 +136,7 @@ impl fmt::Display for Type {
             Type::Float => f.write_str("Float"),
             Type::UInt => f.write_str("UInt"),
             Type::Small(s) => f.write_str(s.name()),
+            Type::Socket(k) => f.write_str(k.name()),
             Type::Float32 => f.write_str("Float32"),
             Type::Char => f.write_str("Char"),
             Type::Bool => f.write_str("Bool"),
@@ -459,6 +491,46 @@ pub enum IoFn {
     Random = 28,
     /// `random_int(Int, Int) -> Int`: from the first up to the second, excluded
     RandomInt = 29,
+    /// `tcp_connect(host: String, port: Int) -> Result<Connection, String>`
+    TcpConnect = 30,
+    /// `tcp_listen(host: String, port: Int) -> Result<Listener, String>`
+    TcpListen = 31,
+    /// `tcp_accept(listener: Listener) -> Result<Connection, String>`
+    TcpAccept = 32,
+    /// `tcp_read(connection: Connection) -> Result<String, String>`
+    TcpRead = 33,
+    /// `tcp_read_line(connection: Connection) -> Result<String, String>`
+    TcpReadLine = 34,
+    /// `tcp_write(connection: Connection, text: String) -> Result<Unit, String>`
+    TcpWrite = 35,
+    /// `udp_open(host: String, port: Int) -> Result<UdpSocket, String>`
+    UdpOpen = 36,
+    /// `udp_send(socket: UdpSocket, host: String, port: Int, text: String) -> Result<Unit, String>`
+    UdpSend = 37,
+    /// `udp_receive(socket: UdpSocket) -> Result<(String, String, Int), String>`
+    UdpReceive = 38,
+    /// `close(socket: Socket) -> Unit`
+    Close = 39,
+    /// `local_port(socket: Socket) -> Int`
+    LocalPort = 40,
+    /// `set_timeout(socket: Socket, milliseconds: Int) -> Unit`
+    SetTimeout = 41,
+    /// `http_get(url: String) -> Result<(Int, String), String>`
+    HttpGet = 42,
+    /// `http_request(method: String, url: String, headers: Map<String, String>, body: String) -> Result<(Int, Map<String, String>, String), String>`
+    HttpRequest = 43,
+    /// `http_read(connection: Connection) -> Result<(String, String, String, Map<String, String>, String), String>`
+    HttpRead = 44,
+    /// `http_reply(connection: Connection, status: Int, headers: Map<String, String>, body: String) -> Result<Unit, String>`
+    HttpReply = 45,
+    /// `url_parse(text: String) -> Result<(String, String, Int, String, String), String>`
+    UrlParse = 46,
+    /// `url_encode(text: String) -> String`
+    UrlEncode = 47,
+    /// `url_decode(text: String) -> Result<String, String>`
+    UrlDecode = 48,
+    /// `url_query(query: String) -> Map<String, String>`
+    UrlQuery = 49,
 }
 
 /// What a program may do only if the person who runs it agrees.
@@ -470,10 +542,12 @@ pub enum Permission {
     Env,
     /// `--allow-run`
     Run,
+    /// `--allow-net`
+    Net,
 }
 
 impl IoFn {
-    pub const ALL: [IoFn; 30] = [
+    pub const ALL: [IoFn; 50] = [
         IoFn::ReadLine,
         IoFn::ReadFile,
         IoFn::WriteFile,
@@ -504,6 +578,26 @@ impl IoFn {
         IoFn::DateParts,
         IoFn::Random,
         IoFn::RandomInt,
+        IoFn::TcpConnect,
+        IoFn::TcpListen,
+        IoFn::TcpAccept,
+        IoFn::TcpRead,
+        IoFn::TcpReadLine,
+        IoFn::TcpWrite,
+        IoFn::UdpOpen,
+        IoFn::UdpSend,
+        IoFn::UdpReceive,
+        IoFn::Close,
+        IoFn::LocalPort,
+        IoFn::SetTimeout,
+        IoFn::HttpGet,
+        IoFn::HttpRequest,
+        IoFn::HttpRead,
+        IoFn::HttpReply,
+        IoFn::UrlParse,
+        IoFn::UrlEncode,
+        IoFn::UrlDecode,
+        IoFn::UrlQuery,
     ];
 
     pub fn code(self) -> u8 {
@@ -530,6 +624,21 @@ impl IoFn {
                 | IoFn::CopyFile
                 | IoFn::FileSize
                 | IoFn::RunCommand
+                | IoFn::TcpConnect
+                | IoFn::TcpListen
+                | IoFn::TcpAccept
+                | IoFn::TcpRead
+                | IoFn::TcpReadLine
+                | IoFn::TcpWrite
+                | IoFn::UdpOpen
+                | IoFn::UdpSend
+                | IoFn::UdpReceive
+                | IoFn::HttpGet
+                | IoFn::HttpRequest
+                | IoFn::HttpRead
+                | IoFn::HttpReply
+                | IoFn::UrlParse
+                | IoFn::UrlDecode
                 | IoFn::ParseDate
         )
     }
@@ -550,7 +659,13 @@ impl IoFn {
             | IoFn::CopyFile
             | IoFn::PathJoin
             | IoFn::RunCommand
-            | IoFn::RandomInt => 2,
+            | IoFn::RandomInt
+            | IoFn::TcpConnect
+            | IoFn::TcpListen
+            | IoFn::TcpWrite
+            | IoFn::UdpOpen
+            | IoFn::SetTimeout => 2,
+            IoFn::UdpSend | IoFn::HttpRequest | IoFn::HttpReply => 4,
             _ => 1,
         }
     }
@@ -588,6 +703,26 @@ impl IoFn {
             IoFn::DateParts => "date_parts",
             IoFn::Random => "random",
             IoFn::RandomInt => "random_int",
+            IoFn::TcpConnect => "tcp_connect",
+            IoFn::TcpListen => "tcp_listen",
+            IoFn::TcpAccept => "tcp_accept",
+            IoFn::TcpRead => "tcp_read",
+            IoFn::TcpReadLine => "tcp_read_line",
+            IoFn::TcpWrite => "tcp_write",
+            IoFn::UdpOpen => "udp_open",
+            IoFn::UdpSend => "udp_send",
+            IoFn::UdpReceive => "udp_receive",
+            IoFn::Close => "close",
+            IoFn::LocalPort => "local_port",
+            IoFn::SetTimeout => "set_timeout",
+            IoFn::HttpGet => "http_get",
+            IoFn::HttpRequest => "http_request",
+            IoFn::HttpRead => "http_read",
+            IoFn::HttpReply => "http_reply",
+            IoFn::UrlParse => "url_parse",
+            IoFn::UrlEncode => "url_encode",
+            IoFn::UrlDecode => "url_decode",
+            IoFn::UrlQuery => "url_query",
         }
     }
 
@@ -607,6 +742,12 @@ impl IoFn {
             | IoFn::FileSize => Some(Permission::Files),
             IoFn::EnvVar => Some(Permission::Env),
             IoFn::RunCommand => Some(Permission::Run),
+            // the others need a socket, which only these give
+            IoFn::TcpConnect
+            | IoFn::TcpListen
+            | IoFn::UdpOpen
+            | IoFn::HttpGet
+            | IoFn::HttpRequest => Some(Permission::Net),
             _ => None,
         }
     }
@@ -739,7 +880,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(IoFn::from_code(30), None);
+        assert_eq!(IoFn::from_code(50), None);
     }
 
     #[test]

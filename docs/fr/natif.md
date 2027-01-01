@@ -45,7 +45,7 @@ contient. Le résultat n'a besoin ni de BRIQUE ni des sources.
 * Un exécutable a les codes de sortie de `brique run`.
 * Ce qu'il peut faire se décide à la construction : les fichiers avec `--allow-fs`,
   les variables d'environnement avec `--allow-env`, les autres programmes avec
-  `--allow-run`, les fonctions C avec `--allow-ffi`. Une bibliothèque
+  `--allow-run`, le réseau avec `--allow-net`, les fonctions C avec `--allow-ffi`. Une bibliothèque
   est cherchée au premier appel d'une de ses fonctions.
 * `--target` n'accepte que le système pour lequel `brique` a été construit : pas
   de compilation croisée. Pas non plus d'informations de débogage.

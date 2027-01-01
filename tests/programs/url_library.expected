@@ -1,0 +1,8 @@
+Ok(("http", "brique.cd", 8080, "/a%20b", "x=1"))
+Ok(("https", "brique.cd", 443, "/", ""))
+Err("\"brique.cd\" is not a correct URL: it must start as in `http://`")
+a%20b%2F%C3%A9%26~
+Ok("a b/é&~")
+true
+{"": "", "bad": "%z", "empty": "", "name": "Jo Anne", "town": "Kolwezi!"}
+4

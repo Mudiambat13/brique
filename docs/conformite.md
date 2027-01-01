@@ -130,7 +130,7 @@ cahier, marchent aussi.
 | Strings | 🟡 | formatage (l'interpolation existe) |
 | IO | ✅ | |
 | Filesystem | ✅ | |
-| Networking | ❌ | tout |
+| Networking | 🟡 | `https`, plusieurs clients à la fois |
 | Concurrency | 🟡 | threads, synchronisation |
 | System | 🟡 | processus en arrière-plan ou avec une entrée, fuseaux horaires |
 
@@ -163,7 +163,7 @@ cahier, marchent aussi.
 VM, code natif et Stone existent. En français : présentation, installation,
 extension VS Code, référence du langage, Stone, code natif et architecture.
 Manquent : philosophie du langage, page sur la bibliothèque standard, et plus
-d'exemples complets (`examples/` contient `hello.bq` et `notes.bq`).
+d'exemples complets (`examples/` contient `hello.bq`, `notes.bq` et `server.bq`).
 
 ## Sections 19 et 20 : jalons et Git
 
@@ -177,7 +177,7 @@ passent. Les tags 0.5.0 à 0.10.0 couvrent des périmètres réduits.
 | 0.6.0 IR typée | 🟡 | BRIQUE IR, analyse du code mort |
 | 0.7.0 Natif | 🟡 | autres cibles |
 | 0.8.0 Outils | 🟡 | LSP : renommage, références |
-| 0.9.0 Runtime | 🟡 | réseau, parallélisme |
+| 0.9.0 Runtime | 🟡 | `https`, parallélisme |
 | 1.0.0 Stable | ❌ | spécification figée, politique de compatibilité |
 
 - ✅ Commits conventionnels, aucun artefact de build versionné.
@@ -185,5 +185,5 @@ passent. Les tags 0.5.0 à 0.10.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Bibliothèque standard : réseau.
+1. Publier la 0.11.0, puis tutoriels et exemples.
 2. Renommage et références dans le serveur de langage.

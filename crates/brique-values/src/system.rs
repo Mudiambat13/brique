@@ -185,7 +185,7 @@ fn next_random() -> u64 {
 }
 
 impl Stack<'_> {
-    fn text(&self, s: String) -> Result<Value, Fault> {
+    pub(crate) fn text(&self, s: String) -> Result<Value, Fault> {
         if s.len() > self.bounds.max_string_len {
             return Err(self.bounds.string_too_long());
         }
@@ -382,11 +382,7 @@ impl Stack<'_> {
                 let n = (u128::from(next_random()) * u128::from(span)) >> 64;
                 Value::Int(start.wrapping_add(n as i64))
             }
-            IoFn::ReadLine
-            | IoFn::ReadFile
-            | IoFn::WriteFile
-            | IoFn::AppendFile
-            | IoFn::FileExists => return Err(mismatch("unknown operation")),
+            _ => return self.net_call(f, out),
         };
         self.stack.push(value);
         Ok(())

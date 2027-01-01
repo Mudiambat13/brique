@@ -16,10 +16,17 @@ recompiled.
 - System: `args`, `env_var`, `run_command`, `exit`, `os_name`.
 - Date, time and chance: `now`, `clock`, `sleep`, `format_date`, `parse_date`,
   `date_parts`, `random`, `random_int`.
+- Network: `tcp_connect`, `tcp_listen`, `tcp_accept`, `tcp_read`,
+  `tcp_read_line`, `tcp_write`, `udp_open`, `udp_send`, `udp_receive`, `close`,
+  `local_port`, `set_timeout`, and the types `Connection`, `Listener` and
+  `UdpSocket`. HTTP without encryption: `http_get`, `http_request`, `http_read`,
+  `http_reply`. URLs: `url_parse`, `url_encode`, `url_decode`, `url_query`.
+- `--allow-net`, which the network needs.
 - `--allow-env` and `--allow-run`, for `run`, `test` and `build`: without them,
   reading an environment variable or running a program is refused.
 - `brique run FILE ARGUMENTS...` gives arguments to the program.
-- `examples/notes.bq`, a complete command-line program.
+- `examples/notes.bq`, a complete command-line program, and `examples/server.bq`, a
+  small web site.
 
 ### Changed
 - `brique run a.bq b.bq` no longer refuses `b.bq`: it is an argument.

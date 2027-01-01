@@ -4009,7 +4009,9 @@ impl Checker {
             }
             return Some(Type::Struct(tkey));
         }
-        if let Some(ty) = Type::from_name(&t.name) {
+        let builtin = Type::from_name(&t.name)
+            .or_else(|| brique_types::SocketKind::from_name(&t.name).map(Type::Socket));
+        if let Some(ty) = builtin {
             if !t.args.is_empty() {
                 self.error(Diagnostic::error(
                     format!("type `{}` takes no type arguments", t.name),
@@ -6578,13 +6580,23 @@ impl Checker {
         user_defined: bool,
         span: Span,
     ) -> Option<Option<hir::Expr>> {
-        use brique_types::IoFn as F;
+        use brique_types::{IoFn as F, SocketKind as K};
         if user_defined {
             return None;
         }
         let s = Type::String;
         let texts = Type::List(Box::new(Type::String));
         let result = |ok: Type| Type::Result(Box::new(ok), Box::new(Type::String));
+        let headers = || Type::Map(Box::new(Type::String), Box::new(Type::String));
+        // the type of the first argument, if the function takes it
+        let given = checked
+            .first()
+            .and_then(|a| a.as_ref())
+            .map(|a| a.ty.clone());
+        let socket = |kinds: &[K]| match given {
+            Some(Type::Socket(k)) if kinds.contains(&k) => Type::Socket(k),
+            _ => Type::Socket(K::Connection),
+        };
         let (f, params, ret): (F, Vec<Type>, Type) = match name {
             "read_line" => (F::ReadLine, vec![], result(Type::String)),
             "read_file" => (F::ReadFile, vec![s], result(Type::String)),
@@ -6624,6 +6636,111 @@ impl Checker {
             ),
             "random" => (F::Random, vec![], Type::Float),
             "random_int" => (F::RandomInt, vec![Type::Int, Type::Int], Type::Int),
+            "tcp_connect" => (
+                F::TcpConnect,
+                vec![Type::String, Type::Int],
+                result(Type::Socket(K::Connection)),
+            ),
+            "tcp_listen" => (
+                F::TcpListen,
+                vec![Type::String, Type::Int],
+                result(Type::Socket(K::Listener)),
+            ),
+            "tcp_accept" => (
+                F::TcpAccept,
+                vec![Type::Socket(K::Listener)],
+                result(Type::Socket(K::Connection)),
+            ),
+            "tcp_read" => (
+                F::TcpRead,
+                vec![Type::Socket(K::Connection)],
+                result(Type::String),
+            ),
+            "tcp_read_line" => (
+                F::TcpReadLine,
+                vec![Type::Socket(K::Connection)],
+                result(Type::String),
+            ),
+            "tcp_write" => (
+                F::TcpWrite,
+                vec![Type::Socket(K::Connection), Type::String],
+                result(Type::Unit),
+            ),
+            "udp_open" => (
+                F::UdpOpen,
+                vec![Type::String, Type::Int],
+                result(Type::Socket(K::Udp)),
+            ),
+            "udp_send" => (
+                F::UdpSend,
+                vec![Type::Socket(K::Udp), Type::String, Type::Int, Type::String],
+                result(Type::Unit),
+            ),
+            "udp_receive" => (
+                F::UdpReceive,
+                vec![Type::Socket(K::Udp)],
+                result(Type::Tuple(vec![Type::String, Type::String, Type::Int])),
+            ),
+            "close" => (
+                F::Close,
+                vec![socket(&[K::Connection, K::Listener, K::Udp])],
+                Type::Unit,
+            ),
+            "local_port" => (
+                F::LocalPort,
+                vec![socket(&[K::Connection, K::Listener, K::Udp])],
+                Type::Int,
+            ),
+            "set_timeout" => (
+                F::SetTimeout,
+                vec![socket(&[K::Connection, K::Udp]), Type::Int],
+                Type::Unit,
+            ),
+            "http_get" => (
+                F::HttpGet,
+                vec![Type::String],
+                result(Type::Tuple(vec![Type::Int, Type::String])),
+            ),
+            "http_request" => (
+                F::HttpRequest,
+                vec![Type::String, Type::String, headers(), Type::String],
+                result(Type::Tuple(vec![Type::Int, headers(), Type::String])),
+            ),
+            "http_read" => (
+                F::HttpRead,
+                vec![Type::Socket(K::Connection)],
+                result(Type::Tuple(vec![
+                    Type::String,
+                    Type::String,
+                    Type::String,
+                    headers(),
+                    Type::String,
+                ])),
+            ),
+            "http_reply" => (
+                F::HttpReply,
+                vec![
+                    Type::Socket(K::Connection),
+                    Type::Int,
+                    headers(),
+                    Type::String,
+                ],
+                result(Type::Unit),
+            ),
+            "url_parse" => (
+                F::UrlParse,
+                vec![Type::String],
+                result(Type::Tuple(vec![
+                    Type::String,
+                    Type::String,
+                    Type::Int,
+                    Type::String,
+                    Type::String,
+                ])),
+            ),
+            "url_encode" => (F::UrlEncode, vec![Type::String], Type::String),
+            "url_decode" => (F::UrlDecode, vec![Type::String], result(Type::String)),
+            "url_query" => (F::UrlQuery, vec![Type::String], headers()),
             _ => return None,
         };
         if checked.len() != params.len() {
@@ -6951,6 +7068,7 @@ impl Checker {
         }
         let mut checked: Vec<Option<hir::Expr>> = Vec::with_capacity(args.len());
         let join_list = Type::List(Box::new(Type::String));
+        let headers = Type::Map(Box::new(Type::String), Box::new(Type::String));
         for (i, a) in args.iter().enumerate() {
             // The fallback of `unwrap_or` has the `Ok` type of the first argument.
             let fallback_ty = match checked.first() {
@@ -6967,10 +7085,11 @@ impl Checker {
                 .as_ref()
                 .filter(|s| s.ok)
                 .and_then(|s| s.params.get(i))
-                .or_else(|| {
-                    let texts =
-                        matches!((callee.name.as_str(), i), ("join", 0) | ("run_command", 1));
-                    (sig.is_none() && texts).then_some(&join_list)
+                .or_else(|| match (callee.name.as_str(), i) {
+                    _ if sig.is_some() => None,
+                    ("join", 0) | ("run_command", 1) => Some(&join_list),
+                    ("http_request" | "http_reply", 2) => Some(&headers),
+                    _ => None,
                 })
                 .or(match checked.first() {
                     Some(Some(hir::Expr {

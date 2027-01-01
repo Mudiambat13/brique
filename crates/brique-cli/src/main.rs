@@ -55,12 +55,13 @@ COMMANDS:
                                                    default)
                                    --allow-env     let it read environment variables
                                    --allow-run     let it run other programs
+                                   --allow-net     let it use the network
                                    --native        run as machine code (JIT, Cranelift) instead of
                                                    the VM
     check [file.bq]                Parse and type-check without running
     fmt [--check] [files or dirs]  Format .bq files in place (default: the project's source
                                    directory). --check only reports files that would change
-    test [--allow-fs] [--allow-env] [--allow-run] [files or dirs]
+    test [--allow-fs|env|run|net] [files or dirs]
                                    Run .bq programs as tests (default: ./tests). A test passes
                                    when it runs without error and matches NAME.expected if that
                                    file exists; `// error: TEXT` / `// runtime-error: TEXT` as
@@ -235,6 +236,7 @@ fn parse_run_args(args: &[String]) -> u8 {
             "--allow-fs" => limits.allow_fs = true,
             "--allow-env" => limits.allow_env = true,
             "--allow-run" => limits.allow_run = true,
+            "--allow-net" => limits.allow_net = true,
             "--" => {
                 arguments.extend(it.by_ref().cloned());
             }
@@ -416,6 +418,7 @@ struct BuildOptions {
     allow_ffi: bool,
     allow_env: bool,
     allow_run: bool,
+    allow_net: bool,
 }
 
 /// `brique build`: an executable from a program.
@@ -431,6 +434,7 @@ fn cmd_build(args: &[String]) -> u8 {
             "--allow-ffi" => options.allow_ffi = true,
             "--allow-env" => options.allow_env = true,
             "--allow-run" => options.allow_run = true,
+            "--allow-net" => options.allow_net = true,
             "-o" | "--output" => match it.next() {
                 Some(p) => output = Some(PathBuf::from(p)),
                 None => return usage_error("`-o` needs a file name"),
@@ -518,6 +522,7 @@ fn build(input: &Path, output: &Path, options: BuildOptions, target: Option<&str
         allow_ffi: options.allow_ffi,
         allow_env: options.allow_env,
         allow_run: options.allow_run,
+        allow_net: options.allow_net,
     };
     match brique_native::build(&hir, &file, output, options) {
         Ok(()) => {
@@ -726,6 +731,7 @@ fn cmd_test(args: &[String]) -> u8 {
             "--allow-fs" => limits.allow_fs = true,
             "--allow-env" => limits.allow_env = true,
             "--allow-run" => limits.allow_run = true,
+            "--allow-net" => limits.allow_net = true,
             _ => {}
         }
         if a.starts_with("--allow-") && a != "--allow-ffi" {

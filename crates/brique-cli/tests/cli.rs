@@ -1342,7 +1342,13 @@ fn system_functions_need_their_permission() {
     let dir = new_dir("permissions");
     let kept = dir.join("kept").to_string_lossy().replace('\\', "/");
     fs::write(dir.join("kept"), "x").unwrap();
-    let all = ["--allow-fs", "--allow-env", "--allow-run", "--allow-ffi"];
+    let all = [
+        "--allow-fs",
+        "--allow-env",
+        "--allow-run",
+        "--allow-ffi",
+        "--allow-net",
+    ];
     for (call, option) in [
         (format!("list_dir(\"{kept}\")"), "--allow-fs"),
         (format!("create_dir(\"{kept}2\")"), "--allow-fs"),
@@ -1354,6 +1360,14 @@ fn system_functions_need_their_permission() {
         (format!("file_size(\"{kept}\")"), "--allow-fs"),
         ("env_var(\"PATH\")".to_string(), "--allow-env"),
         ("run_command(\"brique\", [])".to_string(), "--allow-run"),
+        ("tcp_connect(\"localhost\", 1)".to_string(), "--allow-net"),
+        ("tcp_listen(\"localhost\", 0)".to_string(), "--allow-net"),
+        ("udp_open(\"localhost\", 0)".to_string(), "--allow-net"),
+        ("http_get(\"http://localhost\")".to_string(), "--allow-net"),
+        (
+            "http_request(\"GET\", \"http://localhost\", {}, \"\")".to_string(),
+            "--allow-net",
+        ),
     ] {
         // every other permission is not enough
         let others: Vec<&str> = all.into_iter().filter(|o| *o != option).collect();
@@ -1494,4 +1508,142 @@ fn the_notes_example() {
     assert!(lines[1].starts_with("2. 2") && lines[1].ends_with("  build"));
     assert_eq!(run(&["fly"]).1, 2);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn network_on_this_machine() {
+    let dir = new_dir("network");
+    let src = fs::read_to_string(root().join("tests/network.bq")).unwrap();
+    let want = fs::read_to_string(root().join("tests/network.expected")).unwrap();
+    let (out, err, code) = three_ways(&dir, &src, &["--allow-net"], &[]);
+    assert_eq!(out, want);
+    assert_eq!((err.as_str(), code), ("", 0));
+    for call in [
+        "tcp_connect(\"localhost\", 0)",
+        "tcp_listen(\"localhost\", 65536)",
+        "udp_open(\"localhost\", -1)",
+    ] {
+        let (_, err, code) = three_ways(&dir, &format!("print({call});\n"), &["--allow-net"], &[]);
+        assert!(err.contains("a port is between"), "{err}");
+        assert_eq!(code, 3);
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Answers each request with what `answer` makes of it.
+fn http_server(answer: fn(&str, u16) -> String) -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in listener.incoming() {
+            let mut s = s.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            // every test request with a body ends with a dot
+            loop {
+                let n = s.read(&mut chunk).unwrap();
+                request.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&request);
+                let whole = text.ends_with("\r\n\r\n") && !text.contains("Content-Length: 6");
+                if n == 0 || whole || text.ends_with("été.") {
+                    break;
+                }
+            }
+            let text = String::from_utf8(request).unwrap();
+            // the client may leave before the end
+            let _ = s.write_all(answer(&text, port).as_bytes());
+        }
+    });
+    port
+}
+
+#[test]
+fn http_client() {
+    let port = http_server(|request, port| {
+        let path = request.split(' ').nth(1).unwrap_or("");
+        let to = |place: String| format!("HTTP/1.1 302 Found\r\nLocation: {place}\r\n\r\n");
+        match path {
+            "/length" => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nabcd".into(),
+            "/chunks" => "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n1\r\nc\r\n0\r\n\r\n".into(),
+            "/end" => "HTTP/1.0 418 \r\n\r\nuntil the end".into(),
+            "/one" => to("two?x".into()),
+            "/two?x" => to(format!("http://127.0.0.1:{port}/length")),
+            "/always" => to("/always".into()),
+            "/secure" => to("https://127.0.0.1/".into()),
+            "/short" => "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabcd".into(),
+            "/large" => "HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n".into(),
+            "/other" => "SSH-2.0\r\n\r\n".into(),
+            "/empty" => String::new(),
+            _ => format!("HTTP/1.1 201 Created\r\nX-One: 1\r\nx-one: 2\r\n\r\n{request}"),
+        }
+    });
+    let dir = new_dir("http");
+    let src = "let base = \"http://127.0.0.1:{args()[0]}\";\n\
+         for p in [\"length\", \"chunks\", \"end\", \"one\"] { print(http_get(\"{base}/{p}\")); }\n\
+         for p in [\"always\", \"secure\", \"short\", \"large\", \"other\", \"empty\"] {\n\
+             match http_get(\"{base}/{p}\") {\n\
+                 Ok(_) => { print(\"no\"); }\n\
+                 Err(why) => { print(split(why, \"`: \")[1]); }\n\
+             }\n\
+         }\n\
+         match unwrap(http_request(\"POST\", \"{base}/é?q=à\", {\"X-A\": \"b\", \"host\": \"h\"}, \"été.\")) {\n\
+             (status, headers, body) => { print(status); print(headers); print(body); }\n\
+         }\n\
+         print(unwrap(http_request(\"HEAD\", \"{base}/short\", {}, \"\")));\n\
+         print(is_err(http_request(\"GET / HTTP/1.1\\r\\nA: b\", base, {}, \"\")));\n\
+         print(is_err(http_request(\"GET\", base, {\"Content-Length\": \"1\"}, \"\")));\n";
+    let (out, err, code) = three_ways(&dir, src, &["--allow-net"], &[&port.to_string()]);
+    let want =
+        "Ok((200, \"ab\"))\nOk((200, \"abc\"))\nOk((418, \"until the end\"))\nOk((200, \"ab\"))\n\
+         more than 10 redirections\n\
+         `https` addresses are not supported, only `http`\n\
+         the connection ended before the message\n\
+         the HTTP body is larger than the limit of 16777216 bytes\n\
+         the answer is not HTTP\n\
+         end of connection\n\
+         201\n{\"x-one\": \"1, 2\"}\n\
+         POST /%C3%A9?q=%C3%A0 HTTP/1.1\r\nUser-Agent: brique\r\nX-A: b\r\nhost: h\r\n\
+         Content-Length: 6\r\nConnection: close\r\n\r\nété.\n\
+         (200, {\"content-length\": \"9\"}, \"\")\ntrue\ntrue\n";
+    assert_eq!(out, want);
+    assert_eq!((err.as_str(), code), ("", 0));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_server_example() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let mut child = brique()
+        .args(["run", "--allow-net"])
+        .arg(root().join("examples/server.bq"))
+        .arg("0")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    log.read_line(&mut line).unwrap();
+    let address = line.trim().strip_prefix("http://").unwrap().to_string();
+    let ask = |request: &str| {
+        let mut s = std::net::TcpStream::connect(&address).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(20)))
+            .unwrap();
+        s.write_all(request.as_bytes()).unwrap();
+        let mut text = String::new();
+        let _ = s.read_to_string(&mut text);
+        text
+    };
+    let answers = [
+        ask("GET / HTTP/1.1\r\n\r\n"),
+        ask("GET /hello?name=%3Cb%3EJo HTTP/1.1\r\n\r\n"),
+        ask("nonsense\r\n\r\n"),
+        ask("GET /nowhere HTTP/1.1\r\n\r\n"),
+    ];
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(answers[0].starts_with("HTTP/1.1 200 OK\r\n"), "{answers:?}");
+    assert!(answers[1].contains("Hello &lt;b>Jo!"), "{answers:?}");
+    assert_eq!(answers[2], "");
+    assert!(answers[3].starts_with("HTTP/1.1 404 "), "{answers:?}");
 }

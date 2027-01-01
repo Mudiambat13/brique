@@ -1,2 +1,2 @@
-// error: cannot find module `networking`
-import networking;
+// error: cannot find module `graphics`
+import graphics;

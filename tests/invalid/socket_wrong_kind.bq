@@ -1,0 +1,2 @@
+// error: argument 1 of `tcp_read` expects `Connection`, found `Listener`
+fn f(l: Listener) { print(tcp_read(l)); }

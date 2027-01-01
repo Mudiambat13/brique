@@ -1,0 +1,2 @@
+// error: argument 1 of `close` expects `Connection`, found `Int`
+close(3);

@@ -1,0 +1,2 @@
+// error: Connection
+fn f(c: Connection) { let m = {c: 1}; }

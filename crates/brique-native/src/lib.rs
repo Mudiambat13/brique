@@ -64,6 +64,8 @@ pub struct Options {
     pub allow_env: bool,
     /// Let the program run other programs.
     pub allow_run: bool,
+    /// Let the program use the network.
+    pub allow_net: bool,
 }
 
 /// Compile `program` to an executable that needs neither BRIQUE nor its
@@ -100,6 +102,7 @@ pub fn run(
             allow_fs: limits.allow_fs,
             allow_env: limits.allow_env,
             allow_run: limits.allow_run,
+            allow_net: limits.allow_net,
         },
     };
     ffi::run(&compiled, limits, out)

@@ -52,6 +52,8 @@ pub struct Limits {
     /// Whether it may run other programs (`--allow-run`), which can do
     /// anything.
     pub allow_run: bool,
+    /// Whether it may use the network (`--allow-net`).
+    pub allow_net: bool,
 }
 
 impl Default for Limits {
@@ -67,6 +69,7 @@ impl Default for Limits {
             allow_fs: false,
             allow_env: false,
             allow_run: false,
+            allow_net: false,
         }
     }
 }
@@ -442,6 +445,7 @@ impl Frame<'_> {
             allow_fs: limits.allow_fs,
             allow_env: limits.allow_env,
             allow_run: limits.allow_run,
+            allow_net: limits.allow_net,
         };
         loop {
             let pc = self.pc;
