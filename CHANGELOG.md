@@ -6,6 +6,11 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.12.0] - 2027-01-01
+
+A tutorial in French, from nothing to an application with a web page, and what
+was missing from the language to write it. `.bbc` files from 0.11.0 still work.
+
 ### Added
 - `let (a, b) = pair;` and other patterns that take a value apart, with `let` and
   `var`.

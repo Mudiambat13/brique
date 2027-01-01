@@ -168,7 +168,7 @@ d'exemples complets (`examples/` contient `hello.bq`, `notes.bq`, `server.bq` et
 ## Sections 19 et 20 : jalons et Git
 
 Le cahier ne considère un jalon terminé que lorsque ses tests d'acceptation
-passent. Les tags 0.5.0 à 0.11.0 couvrent des périmètres réduits.
+passent. Les tags 0.5.0 à 0.12.0 couvrent des périmètres réduits.
 
 | Jalon | État | Manque |
 |---|---|---|

@@ -43,7 +43,7 @@ jobs:
       - name: Build
         run: cargo build --release --locked -p brique-cli
       - name: Try the programs
-        run: scripts/smoke.sh target/release
+        run: EXAMPLES="$PWD/examples" scripts/smoke.sh target/release
       - name: Pack
         run: |
           dir=brique-${{ matrix.name }}

@@ -60,3 +60,14 @@ Ok(["one.txt"])' ]; then
     exit 1
 fi
 echo "ok: files and network"
+
+# the application of the tutorial comes with the programs
+if [ -n "${EXAMPLES:-}" ]; then
+    cp -r "$EXAMPLES/boutique" "$dir/boutique"
+    cd "$dir/boutique"
+    brique test
+    brique run --allow-fs -- ajouter Savon 10 500
+    brique run --allow-fs -- vendre Savon 3
+    brique run --allow-fs -- liste | grep "Savon : 7"
+    echo "ok: the shop"
+fi
