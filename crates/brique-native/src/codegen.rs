@@ -145,6 +145,7 @@ struct Helpers {
     r#yield: FuncRef,
     r#extern: FuncRef,
     fmod: FuncRef,
+    https: FuncRef,
 }
 
 struct Shared<'p> {
@@ -602,6 +603,7 @@ fn declare_helpers(
         r#yield: import("rt_yield", &[p], None)?,
         r#extern: import("rt_extern", &[p, i, i], Some(i))?,
         fmod: import("rt_fmod", &[f, f], Some(f))?,
+        https: import("rt_https", &[], None)?,
     })
 }
 
@@ -837,6 +839,16 @@ impl Gen<'_, '_> {
     }
 
     /// Call the function `member` of a family of `rt_op` on expressions.
+    /// What the function `f` needs besides the library.
+    fn prepare(&mut self, f: brique_types::IoFn) {
+        if matches!(
+            f,
+            brique_types::IoFn::HttpGet | brique_types::IoFn::HttpRequest
+        ) {
+            self.b.ins().call(self.h.https, &[]);
+        }
+    }
+
     fn library(&mut self, what: i64, args: &[Expr], ty: &Type, line: usize) -> Res<Operand> {
         let args = self.exprs(args)?;
         self.op(what, &args, ty, line)
@@ -1393,10 +1405,12 @@ impl Gen<'_, '_> {
                 return self.library(what, args, &e.ty, line);
             }
             ExprKind::IoCall { f, args } => {
+                self.prepare(*f);
                 let what = op::IO | i64::from(f.code()) << op::MEMBER_SHIFT;
                 return self.library(what, args, &e.ty, line);
             }
             ExprKind::IoStart { f, args } => {
+                self.prepare(*f);
                 let what = op::IO_START | i64::from(f.code()) << op::MEMBER_SHIFT;
                 return self.library(what, args, &e.ty, line);
             }

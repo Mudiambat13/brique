@@ -365,8 +365,12 @@ sont réunies par `, `. BRIQUE écrit lui-même `Content-Length` et `Connection`
 refuse un en-tête qui contient un retour à la ligne. Un corps a la taille maximale
 d'un texte.
 
-**`https` n'est pas pris en charge**, ni pour demander ni pour répondre : rien
-n'est chiffré.
+**`https`** marche avec `http_get` et `http_request`, en TLS 1.2 et 1.3. Le certificat
+du serveur est toujours vérifié, avec les autorités que connaît l'ordinateur et celles
+de Mozilla ; un `Err` dit ce qui ne va pas. La variable `SSL_CERT_FILE` peut désigner
+un fichier d'autres autorités. Ce que vous écrivez avec `tcp_write` ou `http_reply`
+n'est pas chiffré : **un serveur BRIQUE ne parle pas `https`**, et il lui faut un autre
+serveur devant lui sur Internet.
 
 ```
 let listener = unwrap(tcp_listen("127.0.0.1", 8080));

@@ -1,8 +1,8 @@
 //! Compiles this crate with `main`, as a static library or for Windows as a
 //! program, so that `brique` can
 //! carry it and link executables without Rust being installed. Cargo cannot do
-//! it for a dependency, so `rustc` is called here for this crate and the two it
-//! uses.
+//! it for a dependency, so this calls `cargo` for the crates it uses and `rustc`
+//! for itself.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,8 +11,48 @@ fn var(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"))
 }
 
+/// Compile the crates this one uses, without unwinding, in a folder of their
+/// own; returns where the libraries are.
+fn dependencies(workspace: &Path, out: &Path) -> PathBuf {
+    let target = var("TARGET");
+    let folder = out.join("dependencies");
+    // the last step optimizes everything together, and needs the bitcode
+    let mut flags = vec!["-Cembed-bitcode=yes"];
+    if target.contains("windows") {
+        // no Visual C++ library to install
+        flags.push("-Ctarget-feature=+crt-static");
+    }
+    let output = Command::new(var("CARGO"))
+        .args(["build", "--release", "--target", &target])
+        .args([
+            "-p",
+            "brique-types",
+            "-p",
+            "brique-values",
+            "-p",
+            "brique-tls",
+        ])
+        // the same versions as the rest, which cargo has already downloaded
+        .args(["--locked", "--offline"])
+        .arg("--manifest-path")
+        .arg(workspace.join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&folder)
+        .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"))
+        .env("CARGO_PROFILE_RELEASE_PANIC", "abort")
+        .env("CARGO_PROFILE_RELEASE_LTO", "off")
+        .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1")
+        // set by `cargo clippy`
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .output()
+        .expect("cannot run cargo");
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{text}");
+    folder.join(target).join("release")
+}
+
 /// Compile `source` and return what `rustc` said.
-fn rustc(name: &str, source: &Path, out: &Path, uses: &[(&str, &Path)], more: &[&str]) -> String {
+fn rustc(name: &str, source: &Path, out: &Path, libraries: &Path, more: &[&str]) -> String {
     let mut command = Command::new(var("RUSTC"));
     command
         .args(["--edition", "2021", "--crate-name", name])
@@ -20,14 +60,15 @@ fn rustc(name: &str, source: &Path, out: &Path, uses: &[(&str, &Path)], more: &[
         .args(["-O", "-C", "panic=abort", "-C", "codegen-units=1"])
         .args(more)
         .arg("-L")
-        .arg(var("OUT_DIR"))
+        .arg(format!("dependency={}", libraries.join("deps").display()))
         .arg("-o")
         .arg(out)
         .arg(source);
-    for (crate_name, file) in uses {
+    for used in ["brique_types", "brique_values", "brique_tls"] {
+        let file = libraries.join(format!("lib{used}.rlib"));
         command
             .arg("--extern")
-            .arg(format!("{crate_name}={}", file.display()));
+            .arg(format!("{used}={}", file.display()));
     }
     let output = command.output().expect("cannot run rustc");
     let text = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -39,29 +80,23 @@ fn main() {
     let crates = PathBuf::from(var("CARGO_MANIFEST_DIR"));
     let crates = crates.parent().expect("the folder of all the crates");
     let source = |name: &str| crates.join(name).join("src");
-    for name in ["brique-types", "brique-values", "brique-runtime"] {
+    for name in [
+        "brique-types",
+        "brique-tls",
+        "brique-values",
+        "brique-runtime",
+    ] {
         println!("cargo:rerun-if-changed={}", source(name).display());
     }
     println!("cargo:rerun-if-changed=build.rs");
 
     let out = PathBuf::from(var("OUT_DIR"));
-    let types = out.join("libbrique_types.rlib");
-    let values = out.join("libbrique_values.rlib");
-    let lib = ["--crate-type", "rlib"];
-    rustc(
-        "brique_types",
-        &source("brique-types").join("lib.rs"),
-        &types,
-        &[],
-        &lib,
+    let workspace = crates.parent().expect("the folder of the workspace");
+    println!(
+        "cargo:rerun-if-changed={}",
+        workspace.join("Cargo.lock").display()
     );
-    rustc(
-        "brique_values",
-        &source("brique-values").join("lib.rs"),
-        &values,
-        &[("brique_types", &types)],
-        &lib,
-    );
+    let libraries = dependencies(workspace, &out);
     let windows = std::env::var_os("CARGO_CFG_WINDOWS").is_some();
     let mut options = vec!["--cfg", "brique_standalone", "-C", "lto=fat"];
     let linker = std::env::var("RUSTC_LINKER").map(|l| format!("linker={l}"));
@@ -81,14 +116,14 @@ fn main() {
         "brique_runtime",
         &source("brique-runtime").join("lib.rs"),
         &out.join("runtime.bin"),
-        &[("brique_types", &types), ("brique_values", &values)],
+        &libraries,
         &options,
     );
     // what the system linker needs besides the library
-    let libraries = text
+    let needed = text
         .lines()
         .find_map(|l| l.split_once("native-static-libs:"))
         .map_or("", |(_, l)| l.trim());
-    println!("cargo:rustc-env=BRIQUE_RUNTIME_LIBS={libraries}");
+    println!("cargo:rustc-env=BRIQUE_RUNTIME_LIBS={needed}");
     println!("cargo:rustc-env=BRIQUE_RUNTIME_TARGET={}", var("TARGET"));
 }

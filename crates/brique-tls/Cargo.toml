@@ -1,0 +1,15 @@
+[package]
+name = "brique-tls"
+description = "Encrypted connections (TLS) for the network functions of BRIQUE"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+webpki-roots = "1"

@@ -6,6 +6,15 @@ release may change the language.
 
 ## [Unreleased]
 
+### Added
+- `https` addresses for `http_get` and `http_request`, in `brique run` and in
+  executables, with certificates always checked. Executables that do not use these
+  functions stay as small as before, except on Windows.
+- `THIRD-PARTY.txt` in the archives: the licenses of the libraries inside BRIQUE.
+
+### Changed
+- Building BRIQUE from source always needs a C compiler.
+
 ## [0.13.0] - 2027-01-01
 
 Names can be renamed across a project from the editor, servers answer several

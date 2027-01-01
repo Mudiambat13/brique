@@ -11,13 +11,29 @@ use std::net::{
 };
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use brique_types::{IoFn, SocketKind};
 
 use crate::library::{fault, mismatch, Fault, Stack};
 use crate::{Key, RuntimeErrorKind, Value};
+
+/// An encrypted connection.
+pub trait Encrypted: Read + Write {}
+impl<T: Read + Write> Encrypted for T {}
+
+/// Encrypts a connection to the server of this name.
+pub type Encrypt = fn(&str, TcpStream) -> Result<Box<dyn Encrypted>, String>;
+
+/// Set from outside, so that an executable that never uses `https` does not
+/// carry what it needs.
+static ENCRYPT: OnceLock<Encrypt> = OnceLock::new();
+
+/// Makes `https` addresses work, for the whole process.
+pub fn set_encryption(f: Encrypt) {
+    let _ = ENCRYPT.set(f);
+}
 
 /// How long to wait for the other side, unless the program says otherwise.
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -66,7 +82,7 @@ pub(crate) struct Connection {
 
 /// The reading side of a connection, for one operation.
 struct Reader<'a> {
-    stream: &'a TcpStream,
+    stream: Box<dyn Read + 'a>,
     buffer: MutexGuard<'a, Vec<u8>>,
 }
 
@@ -202,6 +218,9 @@ fn problem(e: &std::io::Error) -> String {
     match e.kind() {
         // the first is what Unix says, the second what Windows says
         ErrorKind::WouldBlock | ErrorKind::TimedOut => "no answer in time".to_string(),
+        // without the message that ends an encrypted connection, somebody may
+        // have cut it
+        ErrorKind::UnexpectedEof => "the connection was cut before the end".to_string(),
         _ => e.to_string(),
     }
 }
@@ -239,7 +258,7 @@ impl Connection {
 
     fn reader(&self) -> Reader<'_> {
         Reader {
-            stream: &self.stream,
+            stream: Box::new(&self.stream),
             buffer: lock(&self.received),
         }
     }
@@ -561,7 +580,10 @@ impl Url {
         } else {
             self.host.clone()
         };
-        let usual = (self.scheme == "http" && self.port == 80) || self.port == 0;
+        let usual = matches!(
+            (&*self.scheme, self.port),
+            ("http", 80) | ("https", 443) | (_, 0)
+        );
         if usual {
             host
         } else {
@@ -606,9 +628,9 @@ fn exchange(
     body: &str,
     limit: usize,
 ) -> Result<(i64, Headers, String), String> {
-    if url.scheme != "http" {
+    if !["http", "https"].contains(&&*url.scheme) {
         return Err(format!(
-            "`{}` addresses are not supported, only `http`",
+            "`{}` addresses are not supported, only `http` and `https`",
             url.scheme
         ));
     }
@@ -635,10 +657,23 @@ fn exchange(
         message.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     message.push_str("Connection: close\r\n\r\n");
+    message.push_str(body);
     let connection = Connection::open(&url.host, url.port)?;
-    connection.send(message.as_bytes())?;
-    connection.send(body.as_bytes())?;
-    let mut c = connection.reader();
+    let received = Mutex::new(Vec::new());
+    let mut c = if url.scheme == "https" {
+        let encrypt = ENCRYPT.get().ok_or("`https` is not available here")?;
+        let mut tls = encrypt(&url.host, connection.stream)?;
+        tls.write_all(message.as_bytes())
+            .and_then(|()| tls.flush())
+            .map_err(|e| format!("cannot write: {}", problem(&e)))?;
+        Reader {
+            stream: tls,
+            buffer: lock(&received),
+        }
+    } else {
+        connection.send(message.as_bytes())?;
+        connection.reader()
+    };
     let (status, headers) = loop {
         let (line, headers) = c.http_head()?;
         let status = line

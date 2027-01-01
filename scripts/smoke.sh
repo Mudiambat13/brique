@@ -79,3 +79,22 @@ if [ -n "${EXAMPLES:-}" ]; then
     ./build/shop list | grep "Soap: 10"
     echo "ok: the English shop"
 fi
+
+# with the real Internet
+if [ -n "${ONLINE:-}" ]; then
+    cd "$dir"
+    cat > online.bq <<'BQ'
+match http_get("https://github.com/Mudiambat13/brique") {
+    Ok((status, body)) => { print("{status} {contains(body, "brique")}"); }
+    Err(why) => { print(why); }
+}
+match http_get("https://expired.badssl.com/") {
+    Ok(_) => { print("an expired certificate was accepted"); }
+    Err(why) => { print("refused"); }
+}
+BQ
+    brique run --allow-net online.bq | tr -d '\r' | tee online.txt
+    grep "^200 true" online.txt
+    grep "^refused" online.txt
+    echo "ok: https"
+fi

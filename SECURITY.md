@@ -17,8 +17,8 @@ things are refused unless you ask for them:
   limited in any way, so this permission is worth all the others. No shell reads
   the arguments.
 * **The network** (`tcp_connect`, `tcp_listen`, `udp_open`, `http_get`,
-  `http_request`): allowed by `--allow-net`, for every address and port. Nothing
-  is encrypted: there is no `https`.
+  `http_request`): allowed by `--allow-net`, for every address and port. Only
+  `https` addresses are encrypted.
 * **Foreign calls** (`extern fn`): allowed by `--allow-ffi`. With that flag
   the program can do anything, and loading a library runs its initializers.
 
@@ -38,6 +38,16 @@ Source files and `.bbc` files are treated as untrusted data:
 * Bytecode: the decoder bounds every length by the remaining input, and the
   verifier checks structure and stack discipline before anything runs. It does
   not prove value types; the VM checks those at run time.
+
+## Encrypted connections
+
+`http_get` and `http_request` use [rustls](https://github.com/rustls/rustls) for
+`https`: TLS 1.2 or 1.3, and a certificate that must be valid, for the right name and
+signed by an authority of this computer or of Mozilla. Nothing turns this off. The
+authorities of Mozilla are those known when BRIQUE was built, also in the executables
+it makes: build them again from time to time. Withdrawn certificates are not looked
+up, and the key exchange does not resist a future quantum computer. `http_get` also
+follows a redirection from `https` to `http`, which is not encrypted.
 
 ## What arrives from the network
 

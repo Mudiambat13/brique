@@ -2,3 +2,4 @@
 *.bbc
 *.swp
 .DS_Store
+/THIRD-PARTY.txt

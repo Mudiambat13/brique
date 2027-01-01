@@ -13,6 +13,7 @@ use crate::{
 };
 
 /// Why a function failed; the caller adds where.
+pub use crate::net::set_encryption;
 pub use crate::system::{set_arguments, with_journal, Journal};
 
 pub type Fault = (RuntimeErrorKind, String);

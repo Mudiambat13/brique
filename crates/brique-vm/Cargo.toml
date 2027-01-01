@@ -12,4 +12,5 @@ workspace = true
 [dependencies]
 brique-ffi.workspace = true
 brique-bytecode.workspace = true
+brique-tls.workspace = true
 brique-values.workspace = true

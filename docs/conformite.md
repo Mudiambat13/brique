@@ -130,7 +130,7 @@ cahier, marchent aussi.
 | Strings | 🟡 | formatage (l'interpolation existe) |
 | IO | ✅ | |
 | Filesystem | ✅ | |
-| Networking | 🟡 | `https` |
+| Networking | 🟡 | serveur `https` |
 | Concurrency | 🟡 | threads, synchronisation |
 | System | 🟡 | processus en arrière-plan ou avec une entrée, fuseaux horaires |
 
@@ -178,7 +178,7 @@ passent. Les tags 0.5.0 à 0.13.0 couvrent des périmètres réduits.
 | 0.6.0 IR typée | 🟡 | BRIQUE IR, analyse du code mort |
 | 0.7.0 Natif | 🟡 | autres cibles |
 | 0.8.0 Outils | 🟡 | débogueur |
-| 0.9.0 Runtime | 🟡 | `https`, parallélisme |
+| 0.9.0 Runtime | 🟡 | serveur `https`, parallélisme |
 | 1.0.0 Stable | ❌ | spécification figée, politique de compatibilité |
 
 - ✅ Commits conventionnels, aucun artefact de build versionné.
@@ -186,5 +186,5 @@ passent. Les tags 0.5.0 à 0.13.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. `https`, et d'autres exemples.
+1. JSON, et d'autres exemples.
 2. Renommage et références dans le serveur de langage.

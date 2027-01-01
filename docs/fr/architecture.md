@@ -22,6 +22,7 @@ source ─lex─▶ jetons ─parse─▶ AST ─check─▶ HIR typé ─emit�
 | `brique-stone` | manifeste, contraintes de version, verrouillage, résolution et téléchargement des paquets | lexer |
 | `brique-compiler` | du HIR au bytecode, enchaînement des étapes | tous ceux d'au-dessus |
 | `brique-ffi` | trouve et appelle les fonctions C (`libloading`) ; contient de l'`unsafe` (`call.rs`) | types |
+| `brique-tls` | connexions chiffrées, avec rustls | rien |
 | `brique-values` | valeurs, affichage, comparaison et fonctions intégrées, communs à la machine virtuelle et au code natif | types |
 | `brique-runtime` | ce qu'appellent les programmes compilés ; aussi construit en bibliothèque statique, liée aux exécutables ; `unsafe` | types, values |
 | `brique-native` | du HIR au code machine avec Cranelift ; `unsafe` limité à `ffi.rs` | semantics, runtime, ffi, vm (limites) |

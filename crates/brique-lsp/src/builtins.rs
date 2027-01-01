@@ -289,7 +289,7 @@ pub const FUNCTIONS: &[Builtin] = &[
     b("close", "close(socket: Socket) -> Unit", "Closes a `Connection`, a `Listener` or a `UdpSocket`."),
     b("local_port", "local_port(socket: Socket) -> Int", "The port used on this side; 0 once closed."),
     b("set_timeout", "set_timeout(socket: Socket, milliseconds: Int) -> Unit", "How long to wait for the other side; 0 is without end. It is 30 seconds at first."),
-    b("http_get", "http_get(url: String) -> Result<(Int, String), String>", "The status and the body of a page. Follows redirections; no `https`. Needs `--allow-net`."),
+    b("http_get", "http_get(url: String) -> Result<(Int, String), String>", "The status and the body of a page. Follows redirections. Needs `--allow-net`."),
     b("http_request", "http_request(method: String, url: String, headers: Map<String, String>, body: String) -> Result<(Int, Map<String, String>, String), String>", "Sends an HTTP request: status, headers and body of the answer. Needs `--allow-net`."),
     b("http_read", "http_read(connection: Connection) -> Result<(String, String, String, Map<String, String>, String), String>", "Reads an HTTP request: method, path, query, headers and body."),
     b("http_reply", "http_reply(connection: Connection, status: Int, headers: Map<String, String>, body: String) -> Result<Unit, String>", "Answers an HTTP request and closes the connection."),

@@ -8,9 +8,10 @@ license.workspace = true
 rust-version = "1.97"
 
 # `build.rs` compiles this crate a second time, with the two it depends on, into
-# the archive that executables are linked with. They must depend on nothing else.
+# the archive that executables are linked with.
 [dependencies]
 brique-types.workspace = true
+brique-tls.workspace = true
 brique-values.workspace = true
 
 # One of the crates that may contain `unsafe`: compiled code calls it.

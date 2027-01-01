@@ -48,7 +48,8 @@ jobs:
         run: |
           dir=brique-${{ matrix.name }}
           mkdir $dir
-          cp LICENSE-MIT README.md README.fr.md CHANGELOG.md $dir
+          "$(command -v python3 || command -v python)" scripts/licenses.py
+          cp THIRD-PARTY.txt LICENSE-MIT README.md README.fr.md CHANGELOG.md $dir
           cp -r examples $dir/examples
           if [ "$RUNNER_OS" = Windows ]; then
             cp target/release/brique.exe target/release/stone.exe $dir
@@ -135,7 +136,7 @@ jobs:
           BRIQUE_DOWNLOAD: http://127.0.0.1:8765
         run: |
           sh dist/install.sh
-          scripts/smoke.sh "$HOME/.brique/bin"
+          ONLINE=1 scripts/smoke.sh "$HOME/.brique/bin"
       - name: Install (Windows)
         if: runner.os == 'Windows'
         shell: powershell
@@ -148,7 +149,7 @@ jobs:
       - name: Try the programs (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        run: scripts/smoke.sh "$(cygpath "$USERPROFILE")/.brique/bin"
+        run: ONLINE=1 scripts/smoke.sh "$(cygpath "$USERPROFILE")/.brique/bin"
 
   publish:
     name: Publish

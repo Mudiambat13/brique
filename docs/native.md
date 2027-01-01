@@ -42,7 +42,10 @@ Cranelift writes an object file, which is linked with a small runtime that
 * An executable has the exit codes of `brique run`.
 * What it may do is decided when it is built: files with `--allow-fs`,
   environment variables with `--allow-env`, other programs with `--allow-run`,
-  the network with `--allow-net`, C functions with `--allow-ffi`. Libraries are looked for when the first
+  the network with `--allow-net`, C functions with `--allow-ffi`.
+* One that uses `http_get` or `http_request` also carries what `https` needs, about
+  1.5 MB more. The libraries in an executable ask for their licenses to be given along:
+  they are in `THIRD-PARTY.txt`, in the archives of BRIQUE. Libraries are looked for when the first
   function of theirs is called.
 * `--target` accepts only the system `brique` itself was built for: there is no
   cross-compilation. There is no debug information either.

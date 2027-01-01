@@ -80,6 +80,7 @@ pub fn run<W: Write>(
     out: &mut W,
     limits: Limits,
 ) -> Result<(), RuntimeError> {
+    library::set_encryption(|host, stream| Ok(Box::new(brique_tls::connect(host, stream)?)));
     let m = module.module();
     let decoded: Vec<Decoded> = m.functions.iter().map(Decoded::new).collect();
     let entry = &m.functions[0]; // verified: exists

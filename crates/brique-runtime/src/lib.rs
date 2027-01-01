@@ -1,7 +1,6 @@
 //! What a compiled BRIQUE program calls while it runs: values, printing,
 //! errors. The JIT uses it as an ordinary crate. Executables are linked with a
-//! copy of it that also has `main` (see `build.rs`), so it depends only on
-//! crates that depend on nothing else.
+//! copy of it that also has `main` (see `build.rs`).
 //!
 //! # How values are represented
 //!
@@ -780,6 +779,13 @@ pub unsafe extern "C" fn rt_fail_conv(ctx: *mut Ctx<'static>, v: f64, line: i64,
         line,
         func,
     );
+}
+
+/// Makes `https` work. Compiled code calls it before the functions that may
+/// need it, and only this call makes the linker keep the encryption.
+#[no_mangle]
+pub extern "C" fn rt_https() {
+    library::set_encryption(|host, stream| Ok(Box::new(brique_tls::connect(host, stream)?)));
 }
 
 #[no_mangle]

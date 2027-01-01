@@ -87,7 +87,7 @@ brique run
 ```
 
 You can also [download an archive](https://github.com/Mudiambat13/brique/releases/latest),
-or build it with [Rust](https://rustup.rs) 1.97 or newer:
+or build it with [Rust](https://rustup.rs) 1.97 or newer and a C compiler:
 
 ```sh
 git clone https://github.com/Mudiambat13/brique
@@ -124,7 +124,7 @@ cargo install --path crates/brique-cli
 | `Result`, `Option` and `?` | ✅ |
 | Cooperative `async` tasks | ✅ one thread; no timers or channels |
 | C calls | ✅ numbers only |
-| Standard library | 🟡 strings, lists, math, files, folders, processes, time, TCP, UDP, HTTP; no `https` |
+| Standard library | 🟡 strings, lists, math, files, folders, processes, time, TCP, UDP, HTTP, and `https` to ask |
 | Native code and executables | 🟡 the whole language; no cross-compilation |
 | Packages (Stone) | 🟡 local and git; no registry |
 | Language server | ✅ errors, completion, hover, definitions, references, renaming, outline, formatting |
@@ -380,7 +380,7 @@ Ada Lovelace
 
 `http_get` and `http_request` ask other servers; `tcp_listen`, `http_read` and
 `http_reply` make one, and `await http_read(visitor)` lets it answer the others
-meanwhile. There is no `https` yet. [`examples/server.bq`](examples/server.bq) is a small web site:
+meanwhile. `https` works to ask other servers, not to be one. [`examples/server.bq`](examples/server.bq) is a small web site:
 
 ```sh
 brique run --allow-net examples/server.bq    # then open http://127.0.0.1:8080
@@ -538,14 +538,14 @@ examples of this page are run by the tests.
 | 0.6.0 | Optimizer and faster VM | ✅ |
 | 0.7.0 | Native code | 🟡 |
 | 0.8.0 | Developer tools | 🟡 no debugger |
-| 0.9.0 | Runtime and standard library | 🟡 no `https`, no parallelism |
+| 0.9.0 | Runtime and standard library | 🟡 no `https` server, no parallelism |
 | 0.10.0 | Generics, closures, packages, ready-made programs | ✅ |
 | 0.11.0 | Folders, processes, time and network in the standard library | ✅ |
 | 0.12.0 | Patterns in `let`, strings on several lines, a tutorial in French | ✅ |
 | 0.13.0 | Renaming in editors, servers for several visitors, a tutorial in English | ✅ |
 | 1.0.0 | Stable language | Planned |
 
-Next: `https`, and more examples.
+Next: JSON, and more examples.
 
 ## Documentation
 

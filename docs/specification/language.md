@@ -342,7 +342,12 @@ Names of received headers are in lower case; a repeated one has its values joine
 by `, `. BRIQUE writes `Content-Length` and `Connection` itself, and refuses a
 header that contains a new line. A body is at most as large as a string.
 
-**`https` is not supported**, neither to ask nor to answer: nothing is encrypted.
+**`https`** works with `http_get` and `http_request`, with TLS 1.2 and 1.3. The
+certificate of the server is always checked, against the authorities this computer
+trusts and those of Mozilla; an `Err` says what is wrong with it. The variable
+`SSL_CERT_FILE` can name a file with other authorities. What you write with
+`tcp_write` or `http_reply` is not encrypted: **a BRIQUE server cannot speak `https`**,
+and needs another server in front of it on the Internet.
 
 ```
 let listener = unwrap(tcp_listen("127.0.0.1", 8080));

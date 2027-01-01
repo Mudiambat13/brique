@@ -9,7 +9,6 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
-# `brique-runtime` also compiles this crate by itself for executables, so its
-# only dependency must stay `brique-types`, which has none.
+# All of this also goes into each executable that `brique build` makes.
 [dependencies]
 brique-types.workspace = true

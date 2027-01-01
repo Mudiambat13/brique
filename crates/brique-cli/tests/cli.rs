@@ -1260,6 +1260,7 @@ fn three_ways(dir: &Path, src: &str, allow: &[&str], args: &[&str]) -> (String, 
         .arg("--")
         .args(args)
         .env("BRIQUE_TEST_VAR", "été")
+        .env("SSL_CERT_FILE", root().join("tests/tls/ca.pem"))
         .output()
         .unwrap());
     if cfg!(feature = "native") {
@@ -1270,6 +1271,7 @@ fn three_ways(dir: &Path, src: &str, allow: &[&str], args: &[&str]) -> (String, 
             .arg("--")
             .args(args)
             .env("BRIQUE_TEST_VAR", "été")
+            .env("SSL_CERT_FILE", root().join("tests/tls/ca.pem"))
             .output()
             .unwrap();
         assert_eq!(ran(native), vm, "{src}");
@@ -1284,6 +1286,7 @@ fn three_ways(dir: &Path, src: &str, allow: &[&str], args: &[&str]) -> (String, 
         let own = Command::new(&exe)
             .args(args)
             .env("BRIQUE_TEST_VAR", "été")
+            .env("SSL_CERT_FILE", root().join("tests/tls/ca.pem"))
             .output()
             .unwrap();
         fs::remove_file(&exe).unwrap();
@@ -1575,7 +1578,7 @@ fn http_client() {
             "/one" => to("two?x".into()),
             "/two?x" => to(format!("http://127.0.0.1:{port}/length")),
             "/always" => to("/always".into()),
-            "/secure" => to("https://127.0.0.1/".into()),
+            "/secure" => to("ftp://127.0.0.1/".into()),
             "/short" => "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabcd".into(),
             "/large" => "HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n".into(),
             "/other" => "SSH-2.0\r\n\r\n".into(),
@@ -1602,7 +1605,7 @@ fn http_client() {
     let want =
         "Ok((200, \"ab\"))\nOk((200, \"abc\"))\nOk((418, \"until the end\"))\nOk((200, \"ab\"))\n\
          more than 10 redirections\n\
-         `https` addresses are not supported, only `http`\n\
+         `ftp` addresses are not supported, only `http` and `https`\n\
          the connection ended before the message\n\
          the HTTP body is larger than the limit of 16777216 bytes\n\
          the answer is not HTTP\n\
@@ -1855,5 +1858,123 @@ fn the_step_limit_starts_again_after_a_wait() {
             }
         }
     }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An `https` server with this certificate, which answers every request.
+fn https_server(certificate: &str) -> u16 {
+    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    use std::io::{Read, Write};
+    let file = |name: &str| root().join("tests/tls").join(name);
+    let chain = vec![CertificateDer::from_pem_file(file(certificate)).unwrap()];
+    let key = PrivateKeyDer::from_pem_file(file("server.key")).unwrap();
+    #[allow(deprecated)] // as in `brique-tls`
+    let ciphers = rustls::crypto::ring::default_provider();
+    let config = rustls::ServerConfig::builder_with_provider(ciphers.into())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(chain, key)
+        .unwrap();
+    let config = std::sync::Arc::new(config);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in listener.incoming() {
+            let tls = rustls::ServerConnection::new(config.clone()).unwrap();
+            let mut s = rustls::StreamOwned::new(tls, s.unwrap());
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !String::from_utf8_lossy(&request).contains("\r\n\r\n") {
+                // the client refuses a bad certificate, and leaves
+                match s.read(&mut chunk) {
+                    Ok(n) if n > 0 => request.extend_from_slice(&chunk[..n]),
+                    _ => break,
+                }
+            }
+            let request = String::from_utf8_lossy(&request).into_owned();
+            let path = request.split(' ').nth(1).unwrap_or("").to_string();
+            let answer = match path.as_str() {
+                "/moved" => "HTTP/1.1 302 Found\r\nLocation: /here\r\n\r\n".to_string(),
+                "/cut" | "/end" => "HTTP/1.1 200 OK\r\n\r\nuntil the end".to_string(),
+                _ => {
+                    let first = request.lines().next().unwrap_or("").to_string();
+                    let n = first.len();
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: {n}\r\n\r\n{first}")
+                }
+            };
+            let _ = s.write_all(answer.as_bytes());
+            if path != "/cut" {
+                s.conn.send_close_notify();
+            }
+            let _ = s.flush();
+        }
+    });
+    port
+}
+
+#[test]
+fn https() {
+    let dir = new_dir("https");
+    let good = https_server("good.pem");
+    // a server that does not encrypt
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let plain = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for s in listener.incoming() {
+            let mut s = s.unwrap();
+            let _ = s.read(&mut [0; 4096]);
+            let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+        }
+    });
+    let src = "fn ask(port: String, path: String) {\n\
+             match http_get(\"https://localhost:{port}{path}\") {\n\
+                 Ok(answer) => { print(answer); }\n\
+                 Err(why) => { print(split(why, \"`: \")[1]); }\n\
+             }\n\
+         }\n\
+         let ports = args();\n\
+         ask(ports[0], \"/a?b\");\n\
+         ask(ports[0], \"/moved\");\n\
+         ask(ports[0], \"/end\");\n\
+         ask(ports[0], \"/cut\");\n\
+         print(is_ok(http_get(\"https://127.0.0.1:{ports[0]}/\")));\n\
+         match await http_request(\"POST\", \"https://localhost:{ports[0]}/p\", {}, \"x\") {\n\
+             Ok((status, headers, body)) => { print(body); }\n\
+             Err(why) => { print(why); }\n\
+         }\n\
+         for port in slice(ports, 1, 4) { ask(port, \"/\"); }\n";
+    let ports = [
+        good,
+        https_server("expired.pem"),
+        https_server("other.pem"),
+        https_server("alone.pem"),
+        plain,
+    ]
+    .map(|p| p.to_string());
+    let ports: Vec<&str> = ports.iter().map(String::as_str).collect();
+    let (out, err, code) = three_ways(&dir, src, &["--allow-net"], &ports);
+    let refused = "the certificate of the server is refused: ";
+    let want = format!(
+        "(200, \"GET /a?b HTTP/1.1\")\n(200, \"GET /here HTTP/1.1\")\n(200, \"until the end\")\n\
+         cannot read: the connection was cut before the end\ntrue\nPOST /p HTTP/1.1\n\
+         {refused}it has expired, or the date of this computer is wrong\n\
+         {refused}it belongs to another server\n\
+         {refused}nobody this computer trusts has signed it\n\
+         the server does not speak `https` on this port\n"
+    );
+    assert_eq!(out, want);
+    assert_eq!((err.as_str(), code), ("", 0));
+
+    // without the authority of the tests, even the good one is refused
+    let o = brique()
+        .args(["run", "--allow-net"])
+        .arg(dir.join("program.bq"))
+        .args(&ports)
+        .env_remove("SSL_CERT_FILE")
+        .output()
+        .unwrap();
+    assert!(stdout(&o).starts_with(&format!("{refused}nobody")), "{o:?}");
     fs::remove_dir_all(&dir).unwrap();
 }

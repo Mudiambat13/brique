@@ -22,8 +22,9 @@ source ─lex─▶ tokens ─parse─▶ AST ─check─▶ typed HIR ─emit�
 | `brique-stone` | manifest, version constraints, lockfile, package resolution and download | lexer |
 | `brique-compiler` | HIR → bytecode emitter, phase orchestration | all of the above |
 | `brique-ffi` | binds and calls scalar C functions (`libloading`); the other crate with `unsafe` (`call.rs`) | types |
+| `brique-tls` | encrypted connections, with rustls | nothing |
 | `brique-values` | run-time values, printing, comparison and the built-in functions, shared by the VM and compiled programs | types |
-| `brique-runtime` | what compiled programs call; also built as a static library that executables are linked with; `unsafe` | types, values |
+| `brique-runtime` | what compiled programs call; also built as a static library that executables are linked with; `unsafe` | types, values, tls |
 | `brique-native` | HIR → machine code with Cranelift: JIT, and object files linked into executables; `unsafe` confined to `ffi.rs` | semantics, runtime, vm (limits) |
 | `brique-cli` | `brique` executable | compiler, vm, bytecode, native (optional feature) |
 

@@ -98,7 +98,7 @@ Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installatio
 | `Result`, `Option` et `?` | ✅ |
 | Tâches `async` coopératives | ✅ un seul fil ; ni minuteurs ni canaux |
 | Appels C | ✅ nombres seulement |
-| Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps, TCP, UDP, HTTP ; pas de `https` |
+| Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps, TCP, UDP, HTTP, et `https` pour interroger |
 | Code natif et exécutables | 🟡 tout le langage ; pas de compilation croisée |
 | Paquets (Stone) | 🟡 locaux et git ; pas de registre |
 | Serveur de langage | ✅ erreurs, complétion, survol, définitions, utilisations, renommage, plan, mise en forme |
@@ -311,7 +311,8 @@ Ada Lovelace
 
 `http_get` et `http_request` interrogent d'autres serveurs ; `tcp_listen`,
 `http_read` et `http_reply` en font un, et `await http_read(visiteur)` le laisse
-répondre aux autres pendant ce temps. Il n'y a pas encore de `https`.
+répondre aux autres pendant ce temps. `https` marche pour interroger d'autres
+serveurs, pas pour en être un.
 [`examples/server.bq`](examples/server.bq) est un petit
 site web :
 

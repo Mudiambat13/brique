@@ -35,3 +35,7 @@ brique-doc.workspace = true
 brique-lsp.workspace = true
 brique-lexer.workspace = true
 brique-vm.workspace = true
+
+# A server for the tests of `https`.
+[dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
