@@ -325,9 +325,9 @@ impl<'a> Workspace<'a> {
                     add(*span, if both { Shared::AsField } else { Shared::No });
                 }
             }
-            for i in 0..p.index.items.len() {
+            for (i, item) in p.index.items.iter().enumerate() {
                 if wanted(Target::Item(i)) {
-                    add(p.index.items[i].name_span, Shared::No);
+                    add(item.name_span, Shared::No);
                 }
             }
             for (i, l) in p.index.locals.iter().enumerate() {
