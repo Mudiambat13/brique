@@ -17,6 +17,4 @@ brique-formatter.workspace = true
 brique-semantics.workspace = true
 brique-types.workspace = true
 brique-parser.workspace = true
-
-[dev-dependencies]
 brique-lexer.workspace = true

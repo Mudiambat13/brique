@@ -159,6 +159,18 @@ struct Located {
 /// buffer) instead of being read from disk; imported modules are still read
 /// from disk next to `entry`, and packages from where they are installed.
 pub fn load_project_text(entry: &Path, text: String, suffix: &str) -> Result<SourceFile, String> {
+    load_project_over(entry, text, suffix, &|_| None)
+}
+
+/// Like [`load_project_text`], where `open` gives the text of the modules that
+/// are not to be read from disk.
+pub fn load_project_over(
+    entry: &Path,
+    text: String,
+    suffix: &str,
+    open: &dyn Fn(&Path) -> Option<String>,
+) -> Result<SourceFile, String> {
+    let read_text = |path: &Path| open(path).map_or_else(|| read_text(path), Ok);
     let views = brique_stone::discover(entry)?;
     let mut files = vec![Loading {
         name: entry.display().to_string(),

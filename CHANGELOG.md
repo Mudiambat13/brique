@@ -6,6 +6,12 @@ release may change the language.
 
 ## [Unreleased]
 
+### Added
+- Language server: all the uses of a name (Shift+F12 in VS Code) and renaming (F2),
+  across the files of a project. The new name is tried first, and refused if the
+  program would be wrong or would mean something else.
+- An error caused by a file that is open and not saved shows at once in the others.
+
 ## [0.12.0] - 2027-01-01
 
 A tutorial in French, from nothing to an application with a web page, and what

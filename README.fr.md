@@ -101,7 +101,7 @@ Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installatio
 | Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps, TCP, UDP, HTTP ; pas de `https` |
 | Code natif et exécutables | 🟡 tout le langage ; pas de compilation croisée |
 | Paquets (Stone) | 🟡 locaux et git ; pas de registre |
-| Serveur de langage | ✅ erreurs, complétion, survol, définitions, plan, mise en forme |
+| Serveur de langage | ✅ erreurs, complétion, survol, définitions, utilisations, renommage, plan, mise en forme |
 | Parallélisme | ❌ prévu |
 
 ## Le langage en exemples

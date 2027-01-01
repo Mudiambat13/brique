@@ -139,9 +139,10 @@ cahier, marchent aussi.
 | Outil | État | Remarque |
 |---|---|---|
 | REPL, formateur, lanceur de tests, générateur de doc | ✅ | REPL sans historique |
-| LSP | 🟡 | diagnostics, complétion, survol, définitions, plan, mise en forme ; ni renommage, ni références |
+| LSP | ✅ | diagnostics, complétion, survol, définitions, références, renommage, plan, mise en forme |
 | Extension VS Code, coloration | 🟡 | passe par `brique lsp` ; essayée dans VS Code (code-server) ; pas dans la boutique |
-| Autocomplétion, aller à la définition, références, débogage | ❌ | |
+| Autocomplétion, aller à la définition, références | ✅ | |
+| Débogage | ❌ | |
 
 ## Sections 16 et 17 : tests et sécurité
 
@@ -176,7 +177,7 @@ passent. Les tags 0.5.0 à 0.12.0 couvrent des périmètres réduits.
 | 0.5.0 Modules | ✅ | |
 | 0.6.0 IR typée | 🟡 | BRIQUE IR, analyse du code mort |
 | 0.7.0 Natif | 🟡 | autres cibles |
-| 0.8.0 Outils | 🟡 | LSP : renommage, références |
+| 0.8.0 Outils | 🟡 | débogueur |
 | 0.9.0 Runtime | 🟡 | `https`, parallélisme |
 | 1.0.0 Stable | ❌ | spécification figée, politique de compatibilité |
 

@@ -127,7 +127,7 @@ cargo install --path crates/brique-cli
 | Standard library | 🟡 strings, lists, math, files, folders, processes, time, TCP, UDP, HTTP; no `https` |
 | Native code and executables | 🟡 the whole language; no cross-compilation |
 | Packages (Stone) | 🟡 local and git; no registry |
-| Language server | ✅ errors, completion, hover, definitions, outline, formatting |
+| Language server | ✅ errors, completion, hover, definitions, references, renaming, outline, formatting |
 | Closures and functions as values | ✅ `map`, `filter`, `fold`, `any`, `all` |
 | Parallelism | ❌ planned |
 
@@ -537,7 +537,7 @@ examples of this page are run by the tests.
 | 0.5.0 | Modules, manifest, lockfile | ✅ |
 | 0.6.0 | Optimizer and faster VM | ✅ |
 | 0.7.0 | Native code | 🟡 |
-| 0.8.0 | Developer tools | 🟡 language server without renaming or references |
+| 0.8.0 | Developer tools | 🟡 no debugger |
 | 0.9.0 | Runtime and standard library | 🟡 no `https`, no parallelism |
 | 0.10.0 | Generics, closures, packages, ready-made programs | ✅ |
 | 0.11.0 | Folders, processes, time and network in the standard library | ✅ |

@@ -11,6 +11,7 @@ Elle apporte :
 * la complétion : variables, fonctions, champs et méthodes, avec leur type ;
 * le type et la documentation `///` au survol ;
 * « aller à la définition », y compris dans un autre fichier ;
+* toutes les utilisations d'un nom, et le renommage dans tout le projet ;
 * le plan du fichier, et la mise en forme ;
 * la fermeture automatique des parenthèses, accolades et guillemets ;
 * l'icône des fichiers BRIQUE.
@@ -22,11 +23,19 @@ Elle apporte :
 | compléter | tapez `.`, `::` ou le début d'un nom, ou `Ctrl+Espace` |
 | voir un type | passez la souris sur un nom |
 | aller à la définition | `F12`, ou `Ctrl` + clic |
+| voir toutes les utilisations | `Maj+F12` |
+| renommer partout | `F2` |
 | mettre en forme | `Maj+Alt+F` |
 | trouver une fonction du fichier | `Ctrl+Maj+O` |
 
-Elle ne sait pas encore renommer, ni trouver tous les usages d'un nom. Elle n'est
-pas dans la boutique de VS Code : on l'installe à partir d'un fichier.
+Renommer change tous les fichiers du projet (le dossier qui contient `brique.toml`),
+même ceux qui ne sont pas ouverts. BRIQUE essaie le nouveau nom avant de le proposer, et refuse s'il a déjà un
+autre sens à l'un de ces endroits, ou si le programme contient des erreurs qui
+pourraient cacher une utilisation. Sans `brique.toml`, seuls les fichiers du même
+dossier sont changés.
+
+L'extension n'est pas dans la boutique de VS Code : on l'installe à partir d'un
+fichier.
 
 ## Ce qu'il faut
 

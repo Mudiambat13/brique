@@ -43,6 +43,8 @@ pub struct Item {
     pub owner: Option<String>,
     /// Takes `self`.
     pub takes_self: bool,
+    /// Written in C.
+    pub foreign: bool,
     /// The type it gives: of a field, or the result of a function.
     gives: Option<TypeRef>,
 }
@@ -190,6 +192,11 @@ impl Index {
         of(&key.to_string()).or_else(|| self.implements.get(key)?.iter().find_map(of))
     }
 
+    /// Each type with the traits it implements, by key.
+    pub fn implemented(&self) -> impl Iterator<Item = (&str, &Vec<String>)> {
+        self.implements.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
     /// Fields, and functions with or without `self`, of a type.
     pub fn members_of(&self, key: &str) -> Vec<&Item> {
         let mut found: Vec<&Item> = Vec::new();
@@ -276,6 +283,7 @@ impl Index {
             module: module_of(key).to_string(),
             owner: None,
             takes_self: false,
+            foreign: false,
             gives: None,
         };
         let function = |f: &FnDecl| {
@@ -301,6 +309,7 @@ impl Index {
                 owner,
                 takes_self: f.params.first().is_some_and(|p| p.name.name == "self"),
                 gives: f.ret.clone(),
+                foreign: f.ext.is_some(),
                 ..base(kind, key, f.name.span, f.span, f.public)
             }
         };

@@ -1,26 +1,28 @@
 //! A Language Server Protocol server for BRIQUE, over stdio.
 //!
 //! Implemented: full-text document sync, diagnostics (those of `brique check`),
-//! hover, go to definition, completion, document symbols and formatting. Not
-//! implemented: references, renaming, signature help. Unknown requests get a
-//! "method not found" error, unknown notifications are ignored.
+//! hover, go to definition, completion, references, renaming, highlighting,
+//! document symbols and formatting. Not implemented: signature help. Unknown
+//! requests get a "method not found" error, unknown notifications are ignored.
 //!
-//! Imported modules are read from disk next to the open file, while the open
-//! file itself comes from the editor buffer. Only diagnostics located in the
-//! open file are reported for it.
+//! Imported modules come from the editor if they are open there, and else from
+//! disk. Only diagnostics located in the open file are reported for it.
 
 mod builtins;
 mod document;
 mod index;
 mod json;
+mod workspace;
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 use brique_diagnostics::Severity;
-use document::Document;
+use document::{path_to_uri, Document};
 use json::{parse, to_string};
+
+use workspace::{clean, Overlay, Place, Subject, Workspace};
 
 pub use json::Json;
 
@@ -30,6 +32,8 @@ const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 #[derive(Default)]
 pub struct Server {
     docs: HashMap<String, Document>,
+    /// Their texts, for the programs that import them.
+    open: Overlay,
     shutdown_requested: bool,
     /// Set by `exit`: the process exit code.
     pub exit_code: Option<i32>,
@@ -118,7 +122,7 @@ fn lsp_diagnostic(text: &str, d: &brique_diagnostics::Diagnostic) -> Json {
 
 /// LSP diagnostics of the buffer `text` of the file at `uri`.
 pub fn diagnostics_for(uri: &str, text: &str) -> Vec<Json> {
-    Document::new(uri, text).diagnostics()
+    Document::new(uri, text, &Overlay::new()).diagnostics()
 }
 
 fn publish(uri: &str, diagnostics: Vec<Json>) -> Json {
@@ -162,11 +166,125 @@ impl Server {
         Self::default()
     }
 
-    fn update(&mut self, uri: &str, text: &str) -> Json {
-        let document = Document::new(uri, text);
+    fn update(&mut self, uri: &str, text: &str) -> Vec<Json> {
+        self.open.insert(clean(&uri_to_path(uri)), text.to_string());
+        let document = Document::new(uri, text, &self.open);
         let message = publish(uri, document.diagnostics());
         self.docs.insert(uri.to_string(), document);
-        message
+        let mut messages = vec![message];
+        messages.extend(self.refresh(uri));
+        messages
+    }
+
+    /// Checks again the other open files whose program reads `changed`.
+    fn refresh(&mut self, changed: &str) -> Vec<Json> {
+        let path = clean(&uri_to_path(changed));
+        let mut others: Vec<String> = self
+            .docs
+            .iter()
+            .filter(|(u, d)| *u != changed && d.depends_on(&path))
+            .map(|(u, _)| u.clone())
+            .collect();
+        others.sort();
+        let mut messages = Vec::new();
+        for uri in others {
+            let Some(text) = self.docs.get(&uri).map(|d| d.text().to_string()) else {
+                continue;
+            };
+            let document = Document::new(&uri, &text, &self.open);
+            messages.push(publish(&uri, document.diagnostics()));
+            self.docs.insert(uri, document);
+        }
+        messages
+    }
+
+    /// The project around the place of a request, and what is written there.
+    fn subject(&self, uri: &str, position: Option<&Json>) -> Option<(Workspace<'_>, Subject)> {
+        let offset = self.docs.get(uri)?.offset(position?)?;
+        let path = uri_to_path(uri);
+        let w = Workspace::around(&path, &self.open)?;
+        let subject = w.subject(&path, offset)?;
+        Some((w, subject))
+    }
+
+    /// The URI of a file, as the editor writes it if it is open, and its text.
+    fn file(&self, path: &std::path::Path) -> Option<(String, String)> {
+        let open = self
+            .docs
+            .iter()
+            .find(|(u, _)| clean(&uri_to_path(u)) == path);
+        if let Some((uri, d)) = open {
+            return Some((uri.clone(), d.text().to_string()));
+        }
+        let text = std::fs::read_to_string(path).ok()?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+        Some((path_to_uri(path), text))
+    }
+
+    fn references(&self, uri: &str, params: Option<&Json>) -> Option<Json> {
+        let (w, subject) = self.subject(uri, params?.get("position"))?;
+        let with_declaration = params?
+            .get("context")
+            .and_then(|c| c.get("includeDeclaration"))
+            != Some(&Json::Bool(false));
+        let mut files: HashMap<std::path::PathBuf, Option<(String, String)>> = HashMap::new();
+        let mut list = Vec::new();
+        for Place { path, start, end } in w.references(&subject, with_declaration) {
+            let file = files
+                .entry(path.clone())
+                .or_insert_with(|| self.file(&path));
+            if let Some((uri, text)) = file {
+                list.push(Json::obj([
+                    ("uri", Json::text(uri)),
+                    ("range", lsp_range(text, start, end)),
+                ]));
+            }
+        }
+        Some(Json::Arr(list))
+    }
+
+    /// The range of the name to rename, or why it cannot be.
+    fn prepare_rename(&self, uri: &str, params: Option<&Json>) -> Result<Json, String> {
+        let position = params.and_then(|p| p.get("position"));
+        let (_, subject) = self
+            .subject(uri, position)
+            .ok_or("nothing here can be renamed")?;
+        if let Some(why) = Workspace::refusal(&subject) {
+            return Err(why);
+        }
+        let text = self.docs.get(uri).map_or("", |d| d.text());
+        Ok(lsp_range(text, subject.start, subject.end))
+    }
+
+    fn rename(&self, uri: &str, params: Option<&Json>) -> Result<Json, String> {
+        let position = params.and_then(|p| p.get("position"));
+        let new = params
+            .and_then(|p| p.get("newName"))
+            .and_then(Json::str)
+            .ok_or("no new name was given")?;
+        let (w, subject) = self
+            .subject(uri, position)
+            .ok_or("nothing here can be renamed")?;
+        let mut edits: Vec<(String, Vec<Json>)> = Vec::new();
+        let mut current: Option<(std::path::PathBuf, String)> = None;
+        // the places of a file follow each other
+        for (Place { path, start, end }, written) in w.rename(&subject, new)? {
+            if current.as_ref().is_none_or(|(p, _)| *p != path) {
+                let (uri, text) = self
+                    .file(&path)
+                    .ok_or_else(|| format!("cannot read `{}`", path.display()))?;
+                edits.push((uri, Vec::new()));
+                current = Some((path, text));
+            }
+            if let (Some((_, list)), Some((_, text))) = (edits.last_mut(), &current) {
+                list.push(Json::obj([
+                    ("range", lsp_range(text, start, end)),
+                    ("newText", Json::Str(written)),
+                ]));
+            }
+        }
+        let changes = edits.into_iter().map(|(u, e)| (u, Json::Arr(e))).collect();
+        Ok(Json::obj([("changes", Json::Obj(changes))]))
     }
 
     /// The answer to a question about an open file; `None` when `method` is not
@@ -184,8 +302,12 @@ impl Server {
                     .and_then(|c| c.get("triggerCharacter"))
                     .and_then(Json::str);
                 place
-                    .and_then(|(d, p)| d.completion(p, trigger))
+                    .and_then(|(d, p)| d.completion(p, trigger, &self.open))
                     .map(Json::Arr)
+            }
+            "textDocument/references" => uri.and_then(|u| self.references(u, params)),
+            "textDocument/documentHighlight" => {
+                place.and_then(|(d, p)| d.highlights(p)).map(Json::Arr)
             }
             "textDocument/documentSymbol" => document.map(|d| Json::Arr(d.symbols())),
             "textDocument/formatting" => document.and_then(Document::formatting).map(Json::Arr),
@@ -221,6 +343,12 @@ impl Server {
                             ("hoverProvider", Json::Bool(true)),
                             ("definitionProvider", Json::Bool(true)),
                             ("documentSymbolProvider", Json::Bool(true)),
+                            ("referencesProvider", Json::Bool(true)),
+                            ("documentHighlightProvider", Json::Bool(true)),
+                            (
+                                "renameProvider",
+                                Json::obj([("prepareProvider", Json::Bool(true))]),
+                            ),
                             ("documentFormattingProvider", Json::Bool(true)),
                             (
                                 "completionProvider",
@@ -254,9 +382,7 @@ impl Server {
                     .and_then(|t| t.get("text"))
                     .and_then(Json::str);
                 match (uri, text) {
-                    (Some(u), Some(t)) => {
-                        vec![self.update(&u, t)]
-                    }
+                    (Some(u), Some(t)) => self.update(&u, t),
                     _ => vec![],
                 }
             }
@@ -269,19 +395,34 @@ impl Server {
                     .and_then(|c| c.get("text"))
                     .and_then(Json::str);
                 match (uri, text) {
-                    (Some(u), Some(t)) => {
-                        vec![self.update(&u, t)]
-                    }
+                    (Some(u), Some(t)) => self.update(&u, t),
                     _ => vec![],
                 }
             }
             ("textDocument/didClose", _) => match uri {
                 Some(u) => {
                     self.docs.remove(&u);
-                    vec![publish(&u, vec![])]
+                    self.open.remove(&clean(&uri_to_path(&u)));
+                    let mut messages = vec![publish(&u, vec![])];
+                    // what was not saved is gone
+                    messages.extend(self.refresh(&u));
+                    messages
                 }
                 None => vec![],
             },
+            ("textDocument/prepareRename" | "textDocument/rename", Some(id)) => {
+                let uri = uri.as_deref().unwrap_or("");
+                let answer = if method.ends_with("/rename") {
+                    self.rename(uri, params)
+                } else {
+                    self.prepare_rename(uri, params)
+                };
+                vec![match answer {
+                    Ok(r) => response(id, r),
+                    // "request failed": the editor shows the reason
+                    Err(why) => error(id, -32803, &why),
+                }]
+            }
             (_, Some(id)) => match self.ask(method, uri.as_deref(), params) {
                 Some(answer) => vec![response(id, answer)],
                 None => vec![error(id, -32601, &format!("method not found: {method}"))],
@@ -451,7 +592,7 @@ mod tests {
         let input = [
             frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#),
             frame(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#),
-            frame(r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/rename","params":{}}"#),
+            frame(r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/signatureHelp","params":{}}"#),
             frame(r#"{"jsonrpc":"2.0","id":3,"method":"shutdown"}"#),
             frame(r#"{"jsonrpc":"2.0","method":"exit"}"#),
         ]
@@ -462,7 +603,7 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("\"textDocumentSync\""), "{text}");
         assert!(
-            text.contains("method not found: textDocument/rename"),
+            text.contains("method not found: textDocument/signatureHelp"),
             "{text}"
         );
         assert!(text.contains("\"id\":3,\"result\":null"), "{text}");

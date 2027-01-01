@@ -1,6 +1,6 @@
 //! An open file and what is known about it, and the answers for a place in it.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use brique_ast::ImportDecl;
 use brique_compiler::Analysis;
@@ -9,6 +9,7 @@ use brique_diagnostics::{SourceFile, Span};
 use crate::builtins::{self, Builtin};
 use crate::index::{Index, Item, ItemKind, Local, Member, Target};
 use crate::json::Json;
+use crate::workspace::{self, Overlay};
 use crate::{lsp_diagnostic, lsp_range, uri_to_path};
 
 struct Project {
@@ -26,7 +27,7 @@ pub struct Document {
 
 /// Where the imports of the file start from. The file open in the editor may be
 /// a module of a program whose entry file is in a folder above.
-fn folder_of_imports(path: &Path, imports: &[ImportDecl]) -> PathBuf {
+pub fn folder_of_imports(path: &Path, imports: &[ImportDecl]) -> PathBuf {
     let own = path.parent().unwrap_or(Path::new("")).to_path_buf();
     let found = |dir: &Path| {
         imports
@@ -53,13 +54,8 @@ fn folder_of_imports(path: &Path, imports: &[ImportDecl]) -> PathBuf {
     best.1
 }
 
-fn load(uri: &str, text: &str) -> Result<Project, String> {
-    let path = uri_to_path(uri);
-    let (program, _) = brique_parser::parse(text);
-    // the name only appears in messages about this file, which are not shown
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    let entry = folder_of_imports(&path, &program.imports).join(name);
-    let file = brique_compiler::load_project_text(&entry, text.to_string(), "")?;
+fn load(uri: &str, text: &str, open: &Overlay) -> Result<Project, String> {
+    let file = workspace::load(&uri_to_path(uri), text, open)?;
     let analysis = brique_compiler::analyze(&file);
     let index = Index::new(&file, &analysis);
     Ok(Project {
@@ -70,18 +66,8 @@ fn load(uri: &str, text: &str) -> Result<Project, String> {
 }
 
 /// `file://` URI of a path.
-fn path_to_uri(path: &str) -> String {
-    let path = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
-    let mut clean = PathBuf::new();
-    for c in path.components() {
-        match c {
-            Component::ParentDir => {
-                clean.pop();
-            }
-            Component::CurDir => {}
-            c => clean.push(c),
-        }
-    }
+pub fn path_to_uri(path: &Path) -> String {
+    let clean = workspace::clean(path);
     let text = clean.to_string_lossy().replace('\\', "/");
     let text = text.strip_prefix("//?/").unwrap_or(&text);
     let mut uri = "file://".to_string();
@@ -418,11 +404,11 @@ impl Project {
 }
 
 impl Document {
-    pub fn new(uri: &str, text: &str) -> Document {
+    pub fn new(uri: &str, text: &str, open: &Overlay) -> Document {
         Document {
             uri: uri.to_string(),
             text: text.to_string(),
-            project: load(uri, text),
+            project: load(uri, text, open),
         }
     }
 
@@ -453,7 +439,49 @@ impl Document {
         (span.end <= self.text.len()).then_some((p, span, target))
     }
 
-    fn offset(&self, position: &Json) -> Option<usize> {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Does the program of this file read the file `path`, or lack a part that
+    /// it may now find there?
+    pub fn depends_on(&self, path: &Path) -> bool {
+        match &self.project {
+            Ok(p) => {
+                let parts = p.file.parts().iter().skip(1);
+                parts
+                    .map(|p| Path::new(&p.name))
+                    .any(|p| workspace::clean(p) == path)
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// The places in this file that mean the same as the one at `position`.
+    pub fn highlights(&self, position: &Json) -> Option<Vec<Json>> {
+        let (p, _, target) = self.at(position)?;
+        if target == Target::Builtin {
+            return None;
+        }
+        let declared = match target {
+            Target::Item(i) => Some(p.index.items[i].name_span),
+            Target::Local(i) => Some(p.index.locals[i].span),
+            _ => None,
+        };
+        let uses = p.index.uses.iter().filter(|(_, t)| *t == target);
+        let mut all: Vec<(usize, usize)> = uses
+            .map(|(s, _)| *s)
+            .chain(declared)
+            .filter(|s| s.end <= self.text.len())
+            .map(|s| (s.start, s.end))
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        let range = |(a, b)| Json::obj([("range", lsp_range(&self.text, a, b))]);
+        Some(all.into_iter().map(range).collect())
+    }
+
+    pub fn offset(&self, position: &Json) -> Option<usize> {
         let number = |k| match position.get(k) {
             Some(Json::Num(n)) => Some(*n as usize),
             _ => None,
@@ -505,14 +533,19 @@ impl Document {
         let uri = if i == 0 {
             self.uri.clone()
         } else {
-            path_to_uri(&part.name)
+            path_to_uri(Path::new(&part.name))
         };
         let range = lsp_range(text, span.start - part.start, span.end - part.start);
         Some(Json::obj([("uri", Json::Str(uri)), ("range", range)]))
     }
 
     /// `trigger` is the character that asked for it, if one did.
-    pub fn completion(&self, position: &Json, trigger: Option<&str>) -> Option<Vec<Json>> {
+    pub fn completion(
+        &self,
+        position: &Json,
+        trigger: Option<&str>,
+        open: &Overlay,
+    ) -> Option<Vec<Json>> {
         let at = self.offset(position)?;
         let text = &self.text;
         let start = text[..at]
@@ -569,7 +602,7 @@ impl Document {
                 break;
             }
         }
-        let project = load(&self.uri, &best?.1).ok()?;
+        let project = load(&self.uri, &best?.1, open).ok()?;
         Some(match path {
             Some(p) => {
                 let from = p

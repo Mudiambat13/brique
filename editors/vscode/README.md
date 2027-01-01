@@ -1,7 +1,7 @@
 # BRIQUE for VS Code
 
 For `.bq` files: colors, errors while you type, completion, types and documentation
-on hover, go to definition, outline and formatting. All but the colors come from the
+on hover, go to definition, references, renaming, outline and formatting. All but the colors come from the
 BRIQUE language server (`brique lsp`).
 
 [Guide en français](https://github.com/Mudiambat13/brique/blob/main/docs/fr/vscode.md)
@@ -28,7 +28,9 @@ says is in *View > Output*, under BRIQUE.
 
 ## Status
 
-No renaming, references or signature help yet.
+No signature help or debugger yet. Renaming (F2) changes the whole project, the
+folder with a `brique.toml`. It is refused when the
+new name already means something else where the old one is used.
 The grammar is checked against the lexer by the repository's tests. The extension
 itself was tried by hand in code-server (VS Code in a browser) on Linux; it is not
 run in CI.
