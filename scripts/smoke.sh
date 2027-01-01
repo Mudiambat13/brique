@@ -36,3 +36,27 @@ brique fmt --check
 # needs a C compiler, except on Windows, and nothing of Rust
 brique build --release
 expect ./build/app
+
+# files, arguments, time and the network, in an executable
+cat > src/main.bq <<'BQ'
+let file = path_join("made", "{args()[0]}.txt");
+unwrap(create_dir("made"));
+unwrap(write_file(file, format_date(0)));
+let listener = unwrap(tcp_listen("127.0.0.1", 0));
+let client = unwrap(tcp_connect("127.0.0.1", local_port(listener)));
+let server = unwrap(tcp_accept(listener));
+unwrap(tcp_write(client, "GET /{unwrap(read_file(file))} HTTP/1.1\r\n\r\n"));
+match unwrap(http_read(server)) {
+    (method, path, query, headers, body) => { unwrap(http_reply(server, 200, {}, path)); }
+}
+print(unwrap(tcp_read_line(client)));
+print(list_dir("made"));
+BQ
+brique build --release --allow-fs --allow-net
+got=$(./build/app one | tr -d '\r')
+if [ "$got" != 'HTTP/1.1 200 OK
+Ok(["one.txt"])' ]; then
+    echo "the executable printed: $got"
+    exit 1
+fi
+echo "ok: files and network"

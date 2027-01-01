@@ -11,7 +11,7 @@ predictable execution and a verified bytecode architecture. It has its own
 lexer, parser, type checker, bytecode format, verifier and virtual machine, a
 native backend powered by Cranelift, and its own package manager, Stone.
 
-> **Status:** 0.10.0, before the first stable release. Until 1.0.0, any version
+> **Status:** 0.11.0, before the first stable release. Until 1.0.0, any version
 > may change the language: see the [changelog](CHANGELOG.md).
 
 ```rust bq
@@ -540,9 +540,10 @@ examples of this page are run by the tests.
 | 0.8.0 | Developer tools | 🟡 language server without renaming or references |
 | 0.9.0 | Runtime and standard library | 🟡 no `https`, no parallelism |
 | 0.10.0 | Generics, closures, packages, ready-made programs | ✅ |
+| 0.11.0 | Folders, processes, time and network in the standard library | ✅ |
 | 1.0.0 | Stable language | Planned |
 
-Next: release 0.11.0, then tutorials and more complete examples.
+Next: tutorials and more complete examples.
 
 ## Documentation
 

@@ -6,6 +6,11 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-01
+
+Programs can now use the computer and the network: folders, other programs, the
+date, TCP, UDP and HTTP. Each needs a permission from whoever runs the program.
+
 The bytecode format is now version 19: `.bbc` files from 0.10.0 must be
 recompiled.
 
