@@ -6,6 +6,10 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.14.0] - 2027-01-01
+
+A program can use an online service: it asks over `https` and reads the answer in JSON.
+
 The bytecode format is now version 21: `.bbc` files from 0.13.0 must be recompiled.
 
 ### Added

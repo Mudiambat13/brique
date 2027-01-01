@@ -34,21 +34,21 @@ checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
 
 [[package]]
 name = "brique-ast"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-diagnostics",
 ]
 
 [[package]]
 name = "brique-bytecode"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-types",
 ]
 
 [[package]]
 name = "brique-cli"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-bytecode",
  "brique-compiler",
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "brique-compiler"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-ast",
  "brique-bytecode",
@@ -79,11 +79,11 @@ dependencies = [
 
 [[package]]
 name = "brique-diagnostics"
-version = "0.13.0"
+version = "0.14.0"
 
 [[package]]
 name = "brique-doc"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-formatter",
  "brique-lexer",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "brique-ffi"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-types",
  "libloading",
@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "brique-formatter"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-diagnostics",
  "brique-lexer",
@@ -107,14 +107,14 @@ dependencies = [
 
 [[package]]
 name = "brique-lexer"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-diagnostics",
 ]
 
 [[package]]
 name = "brique-lsp"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-ast",
  "brique-compiler",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "brique-native"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-ast",
  "brique-compiler",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "brique-parser"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-ast",
  "brique-diagnostics",
@@ -158,7 +158,7 @@ dependencies = [
 
 [[package]]
 name = "brique-runtime"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-tls",
  "brique-types",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "brique-semantics"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-ast",
  "brique-diagnostics",
@@ -177,14 +177,14 @@ dependencies = [
 
 [[package]]
 name = "brique-stone"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-lexer",
 ]
 
 [[package]]
 name = "brique-tls"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "rustls",
  "rustls-native-certs",
@@ -193,18 +193,18 @@ dependencies = [
 
 [[package]]
 name = "brique-types"
-version = "0.13.0"
+version = "0.14.0"
 
 [[package]]
 name = "brique-values"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-types",
 ]
 
 [[package]]
 name = "brique-vm"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "brique-bytecode",
  "brique-ffi",

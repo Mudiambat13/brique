@@ -61,8 +61,24 @@ Ok(["one.txt"])' ]; then
 fi
 echo "ok: files and network"
 
+# JSON, run and in an executable
+cat > src/main.bq <<'BQ'
+let j = unwrap(json_parse("{{\"bricks\": [1, 2.5]}}"));
+print("{json_float(j, "bricks.1")} {json_text(j)}");
+BQ
+brique build --release
+for got in "$(brique run | tr -d '\r')" "$(./build/app | tr -d '\r')"; do
+    if [ "$got" != 'Ok(2.5) {"bricks":[1,2.5]}' ]; then
+        echo "JSON: $got"
+        exit 1
+    fi
+done
+echo "ok: JSON"
+
 # the application of the tutorial comes with the programs
 if [ -n "${EXAMPLES:-}" ]; then
+    brique check "$EXAMPLES/weather.bq"
+
     cp -r "$EXAMPLES/boutique" "$dir/boutique"
     cd "$dir/boutique"
     brique test
