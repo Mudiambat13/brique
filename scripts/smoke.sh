@@ -118,4 +118,7 @@ BQ
     grep "^200 true" online.txt
     grep "^refused" online.txt
     echo "ok: https"
+
+    stone search | grep "found"
+    echo "ok: the index of packages"
 fi

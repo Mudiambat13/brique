@@ -6,6 +6,10 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.16.0] - 2027-01-01
+
+Packages have a name that everybody can use: `stone add couleurs`.
+
 ### Added
 - Packages by their name: `stone add colors` finds the address in an
   [index](https://github.com/Mudiambat13/stone-index), and `stone search` looks there.
