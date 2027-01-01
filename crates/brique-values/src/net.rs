@@ -18,7 +18,7 @@ use brique_types::{IoFn, SocketKind};
 
 use crate::database::Database;
 use crate::library::{fault, mismatch, Fault, Stack};
-use crate::{Key, RuntimeErrorKind, Value};
+use crate::{upload, Key, RuntimeErrorKind, Value};
 
 /// An encrypted connection.
 pub trait Encrypted: Read + Write {}
@@ -103,6 +103,7 @@ pub(crate) enum Answer {
     Text(String),
     Map(Headers),
     Tuple(Vec<Answer>),
+    List(Vec<Answer>),
     Open(SocketKind, Open),
 }
 
@@ -115,6 +116,9 @@ impl Answer {
             Answer::Text(t) => string(t),
             Answer::Map(m) => map(m),
             Answer::Tuple(parts) => tuple(parts.into_iter().map(Answer::into_value).collect()),
+            Answer::List(parts) => {
+                Value::List(Rc::new(parts.into_iter().map(Answer::into_value).collect()))
+            }
             Answer::Open(kind, open) => value(kind, open),
         }
     }
@@ -357,6 +361,18 @@ impl Reader<'_> {
         }
     }
 
+    /// Receives `n` bytes for nothing.
+    fn forget(&mut self, n: usize) {
+        let mut left = n;
+        loop {
+            left = left.saturating_sub(self.buffer.len());
+            self.buffer.clear();
+            if left == 0 || !self.fill().unwrap_or(false) {
+                return;
+            }
+        }
+    }
+
     /// Exactly `n` bytes.
     fn exactly(&mut self, n: usize) -> Result<Vec<u8>, String> {
         while self.buffer.len() < n {
@@ -406,7 +422,7 @@ impl Reader<'_> {
 
     /// The body announced by `headers`; `None` if they do not say where it ends.
     fn http_body(&mut self, headers: &Headers, limit: usize) -> Result<Option<Vec<u8>>, String> {
-        let too_large = || format!("the HTTP body is larger than the limit of {limit} bytes");
+        let too_large = || too_large(limit);
         let length = headers.get("content-length");
         let Some(coding) = headers.get("transfer-encoding") else {
             let Some(n) = length else {
@@ -762,6 +778,81 @@ fn reason(status: i64) -> &'static str {
 type Request = (String, String, String, Headers, String);
 
 fn read_request(connection: &Connection, limit: usize) -> Result<Request, String> {
+    let (method, path, query, headers, body) = read_bytes(connection, |_| limit)?;
+    Ok((method, path, query, headers, utf8(body)?))
+}
+
+/// A file that came in a form: the field, the name that the visitor gives to it,
+/// where it is now and its size.
+type Received = (String, String, String, i64);
+
+/// As `read_request`. The files of a form go in `folder`, if the whole request has
+/// at most `large` bytes; its other fields are written in the body as in a form
+/// without files.
+fn receive(
+    connection: &Connection,
+    limit: usize,
+    folder: &str,
+    large: usize,
+) -> Result<(Request, Vec<Received>), String> {
+    let with_files = |h: &Headers| h.get("content-type").and_then(|k| upload::boundary(k));
+    let most = |h: &Headers| {
+        if with_files(h).is_some() {
+            large
+        } else {
+            limit
+        }
+    };
+    let (method, path, query, headers, body) = read_bytes(connection, most)?;
+    let Some(boundary) = with_files(&headers) else {
+        return Ok(((method, path, query, headers, utf8(body)?), Vec::new()));
+    };
+    let mut form = String::new();
+    let mut files: Vec<Received> = Vec::new();
+    let mut keep = || {
+        for p in upload::parts(&body, &boundary)? {
+            let Some(name) = p.file else {
+                let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._~".contains(&b);
+                let text = std::str::from_utf8(p.bytes).map_err(|_| "a field is not UTF-8 text")?;
+                if !form.is_empty() {
+                    form.push('&');
+                }
+                form.push_str(&encode(&p.name, plain));
+                form.push('=');
+                form.push_str(&encode(text, plain));
+                if form.len() > limit {
+                    return Err(too_large(limit));
+                }
+                continue;
+            };
+            // no file was chosen
+            if name.is_empty() && p.bytes.is_empty() {
+                continue;
+            }
+            let place = upload::keep(folder, p.bytes)?;
+            let size = p.bytes.len() as i64;
+            files.push((p.name, upload::short_name(&name), place, size));
+        }
+        Ok(())
+    };
+    if let Err(why) = keep() {
+        for (_, _, place, _) in files {
+            let _ = std::fs::remove_file(place);
+        }
+        return Err(why);
+    }
+    Ok(((method, path, query, headers, form), files))
+}
+
+fn too_large(limit: usize) -> String {
+    format!("the HTTP body is larger than the limit of {limit} bytes")
+}
+
+/// A request whose body has at most as many bytes as `limit` says from its headers.
+fn read_bytes(
+    connection: &Connection,
+    limit: impl Fn(&Headers) -> usize,
+) -> Result<(String, String, String, Headers, Vec<u8>), String> {
     let mut c = connection.reader();
     let (line, headers) = c.http_head()?;
     let malformed = "the request is not HTTP";
@@ -779,7 +870,18 @@ fn read_request(connection: &Connection, limit: usize) -> Result<Request, String
     if waits && c.buffer.is_empty() {
         connection.send(b"HTTP/1.1 100 Continue\r\n\r\n")?;
     }
-    let body = c.http_body(&headers, limit)?.unwrap_or_default();
+    let limit = limit(&headers);
+    let body = match c.http_body(&headers, limit) {
+        Ok(body) => body.unwrap_or_default(),
+        Err(why) => {
+            // a browser only reads an answer once it has sent everything
+            if why == too_large(limit) {
+                let all = headers.get("content-length").and_then(|n| decimal(n));
+                c.forget(all.filter(|n| *n / 8 <= limit).unwrap_or(0));
+            }
+            return Err(why);
+        }
+    };
     connection.head.store(method == "HEAD", Ordering::SeqCst);
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     Ok((
@@ -787,7 +889,7 @@ fn read_request(connection: &Connection, limit: usize) -> Result<Request, String
         path.to_string(),
         query.to_string(),
         headers,
-        utf8(body)?,
+        body,
     ))
 }
 
@@ -1022,6 +1124,30 @@ impl Stack<'_> {
                     Answer::Text(body),
                 ]))
             }),
+            IoFn::HttpReceive => {
+                let large = usize::try_from(self.pop_int()?).unwrap_or(0);
+                let folder = self.pop_str()?.to_string();
+                on(self.pop_connection()?, move |c| {
+                    let ((method, path, query, headers, body), files) =
+                        receive(c, limit, &folder, large)?;
+                    let file = |(field, name, place, size)| {
+                        Answer::Tuple(vec![
+                            Answer::Text(field),
+                            Answer::Text(name),
+                            Answer::Text(place),
+                            Answer::Int(size),
+                        ])
+                    };
+                    Ok(Answer::Tuple(vec![
+                        Answer::Text(method),
+                        Answer::Text(path),
+                        Answer::Text(query),
+                        Answer::Map(headers),
+                        Answer::Text(body),
+                        Answer::List(files.into_iter().map(file).collect()),
+                    ]))
+                })
+            }
             IoFn::HttpReply => {
                 let body = self.pop_str()?.to_string();
                 let headers = self.pop_headers()?;

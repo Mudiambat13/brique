@@ -352,6 +352,7 @@ server can answer several clients at once: see [Waiting](#waiting-without-stoppi
 | `http_request(method, url, headers, body)` | String, String, Map<String, String>, String → Result<(Int, Map<String, String>, String), String> |
 | `http_read(c)` | Connection → Result<(String, String, String, Map<String, String>, String), String> |
 | `http_reply(c, status, headers, body)` | Connection, Int, Map<String, String>, String → Result<Unit, String> |
+| `http_receive(c, folder, largest)` | Connection, String, Int → Result<(String, String, String, Map<String, String>, String, List<(String, String, String, Int)>), String> |
 | `http_send_file(c, status, headers, path)` | Connection, Int, Map<String, String>, String → Result<Unit, String> |
 
 `http_get` gives the status and the body, and follows up to 10 redirections.
@@ -389,6 +390,19 @@ loop {
 `http_send_file` answers with a file as it is, such as an image, and needs `--allow-fs`
 too. Give its `Content-Type`. An `Err` because of the file leaves the connection open, to
 answer something else.
+
+`http_receive` is `http_read` for a form with files (`enctype="multipart/form-data"`), and
+needs `--allow-fs` too. The files go in `folder` under names that nobody can guess. The
+last value lists them: the field, the name the visitor gives to the file, its path and its
+size. The other fields are in the body, for `url_query`. Such a request has at most
+`largest` bytes, all in memory for a moment; the files of a larger one are not kept. Never
+use the name given by the visitor as a path. Removing the files is the work of the program.
+
+`image_clean(from, to)`, String, String → Result<(String, Int, Int), String>, copies an
+image and gives its kind (`"jpeg"`, `"png"`, `"gif"` or `"webp"`), its width and its height.
+Anything else is an `Err`, whatever its name. The copy looks the same, but does not have
+what phones and applications hide in a JPEG, PNG or WebP file, such as the place where a
+photo was taken. It checks how the file is built, not its colors. It needs `--allow-fs`.
 
 `examples/server.bq` is a complete site.
 
@@ -590,6 +604,7 @@ loop {
 * These functions are `sleep`, `read_line`, `run_command`, `tcp_connect`,
   `tcp_accept`, `tcp_read`, `tcp_read_line`, `tcp_write`, `udp_send`,
   `udp_receive`, `http_get`, `http_request`, `http_read`, `http_reply`, `http_send_file`,
+  `http_receive`,
   `password_hash` and `password_check`.
 * `await http_read(c)?` means `(await http_read(c))?`.
 * Your code is still run by one thread, and another task only takes over at an

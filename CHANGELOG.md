@@ -6,6 +6,13 @@ release may change the language.
 
 ## [Unreleased]
 
+The bytecode format is now version 24: `.bbc` files from 0.18.0 must be recompiled.
+
+### Added
+- `http_receive` reads a request with the files of a form, such as photos.
+- `image_clean` recognizes a JPEG, PNG, GIF or WebP image, and copies it without what is
+  hidden in it, such as the place where a photo was taken.
+
 ## [0.18.0] - 2027-01-01
 
 A program can keep its data in a real database, with nothing to install.

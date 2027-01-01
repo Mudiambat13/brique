@@ -628,6 +628,12 @@ pub enum IoFn {
     RemoteAddress = 55,
     /// `sqlite_open(String) -> Result<Sqlite, String>`
     SqliteOpen = 56,
+    /// `http_receive(Connection, String, Int) -> Result<(String, String, String,
+    /// Map<String, String>, String, List<(String, String, String, Int)>), String>`:
+    /// as `http_read`, with the files of a form kept in a folder
+    HttpReceive = 57,
+    /// `image_clean(String, String) -> Result<(String, Int, Int), String>`
+    ImageClean = 58,
 }
 
 /// What a program may do only if the person who runs it agrees.
@@ -644,7 +650,7 @@ pub enum Permission {
 }
 
 impl IoFn {
-    pub const ALL: [IoFn; 57] = [
+    pub const ALL: [IoFn; 59] = [
         IoFn::ReadLine,
         IoFn::ReadFile,
         IoFn::WriteFile,
@@ -702,6 +708,8 @@ impl IoFn {
         IoFn::Sha256,
         IoFn::RemoteAddress,
         IoFn::SqliteOpen,
+        IoFn::HttpReceive,
+        IoFn::ImageClean,
     ];
 
     pub fn code(self) -> u8 {
@@ -749,6 +757,8 @@ impl IoFn {
                 | IoFn::HttpSendFile
                 | IoFn::ParseDate
                 | IoFn::SqliteOpen
+                | IoFn::HttpReceive
+                | IoFn::ImageClean
         )
     }
 
@@ -778,7 +788,9 @@ impl IoFn {
             | IoFn::TcpWrite
             | IoFn::UdpOpen
             | IoFn::SetTimeout
+            | IoFn::ImageClean
             | IoFn::PasswordCheck => 2,
+            IoFn::HttpReceive => 3,
             IoFn::UdpSend | IoFn::HttpRequest | IoFn::HttpReply | IoFn::HttpSendFile => 4,
             _ => 1,
         }
@@ -803,6 +815,7 @@ impl IoFn {
                 | IoFn::HttpRead
                 | IoFn::HttpReply
                 | IoFn::HttpSendFile
+                | IoFn::HttpReceive
                 | IoFn::PasswordHash
                 | IoFn::PasswordCheck
         )
@@ -868,6 +881,8 @@ impl IoFn {
             IoFn::Sha256 => "sha256",
             IoFn::RemoteAddress => "remote_address",
             IoFn::SqliteOpen => "sqlite_open",
+            IoFn::HttpReceive => "http_receive",
+            IoFn::ImageClean => "image_clean",
         }
     }
 
@@ -887,6 +902,8 @@ impl IoFn {
             | IoFn::FileSize
             // its connection is already a permission for the network
             | IoFn::HttpSendFile
+            | IoFn::HttpReceive
+            | IoFn::ImageClean
             // its functions need a database, which only this gives
             | IoFn::SqliteOpen => Some(Permission::Files),
             IoFn::EnvVar => Some(Permission::Env),
@@ -1034,7 +1051,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(IoFn::from_code(57), None);
+        assert_eq!(IoFn::from_code(59), None);
     }
 
     #[test]

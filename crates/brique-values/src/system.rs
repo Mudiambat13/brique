@@ -38,6 +38,21 @@ pub fn with_journal<T>(journal: &mut Journal, f: impl FnOnce() -> T) -> T {
     r
 }
 
+/// Larger than any photo.
+const MAX_IMAGE: u64 = 100 * 1024 * 1024;
+
+/// Copies an image without what is hidden in it.
+pub(crate) fn clean_image(from: &str, to: &str) -> Result<crate::image::Info, String> {
+    let reading = |e: std::io::Error| format!("cannot read `{from}`: {e}");
+    if std::fs::metadata(from).map_err(reading)?.len() > MAX_IMAGE {
+        return Err(format!("`{from}` is larger than {MAX_IMAGE} bytes"));
+    }
+    let bytes = std::fs::read(from).map_err(reading)?;
+    let (info, copy) = crate::image::clean(&bytes)?;
+    std::fs::write(to, copy).map_err(|e| format!("cannot write `{to}`: {e}"))?;
+    Ok(info)
+}
+
 pub(crate) fn journaled(f: IoFn) -> bool {
     matches!(
         f,

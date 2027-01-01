@@ -830,7 +830,7 @@ fn repl_reads_a_script_from_stdin() {
     let mut child = brique()
         .arg("repl")
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(std::process::Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
@@ -894,7 +894,7 @@ fn lsp_reports_diagnostics_over_stdio() {
     let mut child = brique()
         .arg("lsp")
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(std::process::Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
@@ -1012,7 +1012,7 @@ fn io_library_reads_stdin_and_files() {
         .args(["run", "--allow-fs"])
         .arg(&src)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(std::process::Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
@@ -1481,7 +1481,7 @@ fn exit_in_tests_and_in_the_session() {
     let mut child = brique()
         .arg("repl")
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     child
@@ -1664,6 +1664,92 @@ print(await task);
     let want = "4\nOk(true)\nOk(false)\nErr(\"this is not what `password_hash` gives\")\n\
         Err(\"a password has from 1 to 4096 bytes\")\nfalse\n64\nba7816bf\n127.0.0.1\ntrue\nnot yet\ntrue\n";
     assert_eq!((out.as_str(), err.as_str(), code), (want, "", 0));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn files_of_a_form_are_received() {
+    let dir = new_dir("receive");
+    // a GIF with one pixel, which ends with what only images have
+    let gif = b"GIF89a\x01\0\x01\0\0\xff\0,\0\0\0\0\x01\0\x01\0\0\x02\0;";
+    let src = r#"let listener = unwrap(tcp_listen("127.0.0.1", 0));
+print(local_port(listener));
+unwrap(create_dir("in"));
+for _ in 0..4 {
+    let c = unwrap(tcp_accept(listener));
+    match await http_receive(c, "in", 2000) {
+        Ok((method, path, query, headers, body, files)) => {
+            var said = "{url_query(body)}";
+            for f in files {
+                let (field, name, place, size) = f;
+                said += " {field} {name} {size} {file_size(place) == Ok(size)} {image_clean(place, "clean")}";
+                unwrap(remove_file(place));
+            }
+            print(http_reply(c, 200, {}, said));
+        }
+        Err(why) => { print(http_reply(c, 413, {}, why)); }
+    }
+    print(list_dir("in"));
+}
+"#;
+    fs::write(dir.join("a.bq"), src).unwrap();
+    let form = |file: &[u8]| {
+        let mut body = b"--=b\r\nContent-Disposition: form-data; name=\"n&\"\r\n\r\n\xc3\xa9 1\r\n--=b\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"../a.gif\"\r\nContent-Type: image/gif\r\n\r\n".to_vec();
+        body.extend(file);
+        body.extend(b"\r\n--=b\r\nContent-Disposition: form-data; name=\"none\"; filename=\"\"\r\n\r\n\r\n--=b--\r\n");
+        ("multipart/form-data; boundary=\"=b\"", body)
+    };
+    for native in [false, true] {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let _ = fs::remove_dir_all(dir.join("in"));
+        let mut c = brique();
+        c.args(["run", "--allow-fs", "--allow-net"]);
+        if native {
+            c.arg("--native");
+        }
+        let mut child = c
+            .arg("a.bq")
+            .current_dir(&dir)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut port = String::new();
+        out.read_line(&mut port).unwrap();
+        let ask = |(kind, body): (&str, Vec<u8>)| {
+            let to = format!("127.0.0.1:{}", port.trim());
+            let mut s = std::net::TcpStream::connect(to).unwrap();
+            let length = body.len();
+            let head = format!(
+                "POST / HTTP/1.1\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n\r\n"
+            );
+            s.write_all(head.as_bytes()).unwrap();
+            s.write_all(&body).unwrap();
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).unwrap();
+            answer.split_once("\r\n\r\n").unwrap().1.to_string()
+        };
+        assert_eq!(
+            ask(form(gif)),
+            r#"{"n&": "é 1"} photo a.gif 26 true Ok(("gif", 1, 1))"#
+        );
+        assert_eq!(
+            ask(form(b"<script>")),
+            r#"{"n&": "é 1"} photo a.gif 8 true Err("this is not a JPEG, PNG, GIF or WebP image")"#
+        );
+        // it was sent entirely, and the answer still arrives
+        assert_eq!(
+            ask(form(&[b'x'; 15_000])),
+            "the HTTP body is larger than the limit of 2000 bytes"
+        );
+        let plain = "application/x-www-form-urlencoded";
+        assert_eq!(ask((plain, b"a=b".to_vec())), r#"{"a": "b"}"#);
+        let mut rest = String::new();
+        out.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "Ok()\nOk([])\n".repeat(4));
+        assert!(child.wait().unwrap().success());
+    }
+    assert_eq!(fs::read(dir.join("clean")).unwrap(), gif);
     fs::remove_dir_all(&dir).unwrap();
 }
 

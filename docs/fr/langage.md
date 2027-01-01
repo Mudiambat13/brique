@@ -373,6 +373,7 @@ tâches : un serveur peut répondre à plusieurs clients à la fois. Voir
 | `http_request(méthode, url, en_têtes, corps)` | String, String, Map<String, String>, String → Result<(Int, Map<String, String>, String), String> |
 | `http_read(c)` | Connection → Result<(String, String, String, Map<String, String>, String), String> |
 | `http_reply(c, statut, en_têtes, corps)` | Connection, Int, Map<String, String>, String → Result<Unit, String> |
+| `http_receive(c, dossier, au_plus)` | Connection, String, Int → Result<(String, String, String, Map<String, String>, String, List<(String, String, String, Int)>), String> |
 | `http_send_file(c, statut, en_têtes, chemin)` | Connection, Int, Map<String, String>, String → Result<Unit, String> |
 
 `http_get` donne le statut et le corps, et suit jusqu'à 10 redirections.
@@ -515,6 +516,21 @@ une fraction de seconde : avec `await`, les autres tâches travaillent pendant c
 `http_send_file` répond avec un fichier tel quel, comme une image. Il demande aussi
 `--allow-fs`. Donnez son `Content-Type`. Un `Err` à cause du fichier laisse la connexion
 ouverte, pour répondre autre chose.
+
+`http_receive` est `http_read` pour un formulaire avec des fichiers
+(`enctype="multipart/form-data"`). Il demande aussi `--allow-fs`. Les fichiers vont dans
+`dossier`, sous des noms impossibles à deviner. La dernière valeur en donne la liste : le
+champ, le nom que le visiteur donne au fichier, son chemin et sa taille. Les autres champs
+sont dans le corps, pour `url_query`. Une telle demande a `au_plus` ce nombre d'octets,
+tous en mémoire un instant ; les fichiers d'une plus grande ne sont pas gardés. N'utilisez
+jamais comme chemin le nom donné par le visiteur. C'est au programme d'enlever ces fichiers.
+
+`image_clean(de, vers)`, String, String → Result<(String, Int, Int), String>, copie une
+image et donne son format (`"jpeg"`, `"png"`, `"gif"` ou `"webp"`), sa largeur et sa hauteur.
+Tout le reste donne un `Err`, quel que soit son nom. La copie se voit pareil, mais n'a pas
+ce que les téléphones et les applications cachent dans un fichier JPEG, PNG ou WebP, comme
+le lieu où une photo a été prise. La construction du fichier est vérifiée, pas ses
+couleurs. Il faut `--allow-fs`.
 
 ### Permissions
 

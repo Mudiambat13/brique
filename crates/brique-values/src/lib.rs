@@ -4,11 +4,13 @@
 //! and sorts the same way in both. It contains no `unsafe`.
 
 pub mod database;
+mod image;
 pub mod json;
 pub mod library;
 mod net;
 mod secret;
 mod system;
+mod upload;
 mod wait;
 
 pub use library::{Bounds, Fault, Stack};

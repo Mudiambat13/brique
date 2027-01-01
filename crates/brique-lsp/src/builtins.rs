@@ -312,6 +312,8 @@ pub const FUNCTIONS: &[Builtin] = &[
     b("url_encode", "url_encode(text: String) -> String", "A text made safe inside a URL: `\"a b\"` gives `\"a%20b\"`."),
     b("url_decode", "url_decode(text: String) -> Result<String, String>", "The opposite of `url_encode`."),
     b("url_query", "url_query(query: String) -> Map<String, String>", "The values in a query or a form, as in `a=1&b=2`."),
+    b("http_receive", "http_receive(connection: Connection, folder: String, largest: Int) -> Result<(String, String, String, Map<String, String>, String, List<(String, String, String, Int)>), String>", "As `http_read`, and the files of a form go in `folder`. The last value lists them: field, name given by the visitor, path, size. Needs `--allow-fs`."),
+    b("image_clean", "image_clean(from: String, to: String) -> Result<(String, Int, Int), String>", "Copies a JPEG, PNG, GIF or WebP image without what is hidden in it, such as where a photo was taken. Gives its kind, width and height. Needs `--allow-fs`."),
     b("http_send_file", "http_send_file(connection: Connection, status: Int, headers: Map<String, String>, path: String) -> Result<Unit, String>", "Answers with a file of any kind, such as an image, and closes the connection. Needs `--allow-fs`."),
     b("password_hash", "password_hash(password: String) -> Result<String, String>", "What to keep of a password: it cannot be found again from it. Slow on purpose; see `await`."),
     b("password_check", "password_check(password: String, kept: String) -> Result<Bool, String>", "Is it the password for which `password_hash` gave `kept`?"),

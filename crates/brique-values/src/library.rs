@@ -480,6 +480,18 @@ impl Stack<'_> {
                 self.stack
                     .push(Value::Bool(std::path::Path::new(&*path).exists()));
             }
+            IoFn::ImageClean => {
+                let to = self.pop_str()?;
+                let from = self.pop_str()?;
+                let done = system::clean_image(&from, &to);
+                self.push_result(done.map(|(kind, width, height)| {
+                    Value::Tuple(Rc::from(vec![
+                        Value::Str(Rc::from(kind)),
+                        Value::Int(width.into()),
+                        Value::Int(height.into()),
+                    ]))
+                }));
+            }
             IoFn::SqliteOpen => return self.sqlite_open(),
             _ => return self.system_call(f, out),
         }

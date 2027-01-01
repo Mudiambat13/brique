@@ -7021,6 +7021,27 @@ impl Checker {
                     Type::String,
                 ])),
             ),
+            "http_receive" => {
+                // the field, the name given by the visitor, where it is, its size
+                let file = vec![Type::String, Type::String, Type::String, Type::Int];
+                (
+                    F::HttpReceive,
+                    vec![Type::Socket(K::Connection), s, Type::Int],
+                    result(Type::Tuple(vec![
+                        Type::String,
+                        Type::String,
+                        Type::String,
+                        headers(),
+                        Type::String,
+                        Type::List(Box::new(Type::Tuple(file))),
+                    ])),
+                )
+            }
+            "image_clean" => (
+                F::ImageClean,
+                vec![s.clone(), s],
+                result(Type::Tuple(vec![Type::String, Type::Int, Type::Int])),
+            ),
             "http_reply" => (
                 F::HttpReply,
                 vec![
