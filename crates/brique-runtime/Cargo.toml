@@ -11,6 +11,7 @@ rust-version = "1.97"
 # the archive that executables are linked with.
 [dependencies]
 brique-types.workspace = true
+brique-image.workspace = true
 brique-sqlite.workspace = true
 brique-tls.workspace = true
 brique-values.workspace = true

@@ -1,8 +1,42 @@
 //! What kind of image a file is, and copies without what a phone hides in a
 //! photo, such as the place where it was taken. The colors are never read.
 
+use std::sync::OnceLock;
+
 /// The name of the format, the width and the height.
 pub(crate) type Info = (&'static str, u32, u32);
+
+/// The format, the width, the height and the bytes of a smaller copy; `None` if the
+/// image is small enough. It has at most this many points on each side.
+pub type Resize = fn(&[u8], u32) -> Result<Option<(&'static str, u32, u32, Vec<u8>)>, String>;
+
+static RESIZE: OnceLock<Resize> = OnceLock::new();
+
+/// Makes `image_resize` work, for the whole process.
+pub fn set_resize(f: Resize) {
+    let _ = RESIZE.set(f);
+}
+
+/// A clean copy with at most `largest` points on each side.
+pub(crate) fn small(b: &[u8], largest: u32) -> Result<(Info, Vec<u8>), String> {
+    let (info, copy) = clean(b)?;
+    // one that moves would stop
+    let moves = info.0 == "gif" || has(&copy, b"acTL") || has(&copy, b"ANIM");
+    if moves {
+        return Ok((info, copy));
+    }
+    let resize = RESIZE.get().ok_or("images cannot be resized here")?;
+    Ok(match resize(&copy, largest)? {
+        Some((kind, width, height, bytes)) => ((kind, width, height), bytes),
+        None => (info, copy),
+    })
+}
+
+/// Is there a part of this kind near the start of a PNG or WebP image?
+fn has(b: &[u8], kind: &[u8; 4]) -> bool {
+    let start = &b[..b.len().min(64 * 1024)];
+    !b.starts_with(b"\xff\xd8") && start.windows(4).any(|w| w == kind)
+}
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 

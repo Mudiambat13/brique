@@ -404,6 +404,14 @@ Anything else is an `Err`, whatever its name. The copy looks the same, but does 
 what phones and applications hide in a JPEG, PNG or WebP file, such as the place where a
 photo was taken. It checks how the file is built, not its colors. It needs `--allow-fs`.
 
+`image_resize(from, to, largest)`, String, String, Int → Result<(String, Int, Int),
+String>, does the same, and the copy has at most `largest` points on each side (1 to
+20000). It never makes an image larger. A photo becomes a JPEG, turned the right way up; one
+that can be seen through, or a drawing, a PNG: the kind it gives is that of the copy. An
+image that moves keeps its size. An image has at most 64 million points; such a one takes
+400 MB of memory for a moment, and only one is resized at a time. With `await`, the other
+tasks run meanwhile.
+
 `examples/server.bq` is a complete site.
 
 #### URLs
@@ -604,7 +612,7 @@ loop {
 * These functions are `sleep`, `read_line`, `run_command`, `tcp_connect`,
   `tcp_accept`, `tcp_read`, `tcp_read_line`, `tcp_write`, `udp_send`,
   `udp_receive`, `http_get`, `http_request`, `http_read`, `http_reply`, `http_send_file`,
-  `http_receive`,
+  `http_receive`, `image_resize`,
   `password_hash` and `password_check`.
 * `await http_read(c)?` means `(await http_read(c))?`.
 * Your code is still run by one thread, and another task only takes over at an

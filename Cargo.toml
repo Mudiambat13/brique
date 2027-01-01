@@ -12,6 +12,7 @@ members = [
     "crates/brique-compiler",
     "crates/brique-tls",
     "crates/brique-sqlite",
+    "crates/brique-image",
     "crates/brique-values",
     "crates/brique-runtime",
     "crates/brique-native",
@@ -25,7 +26,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.19.0"
+version = "0.20.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.82"
@@ -46,6 +47,7 @@ brique-vm = { path = "crates/brique-vm" }
 brique-compiler = { path = "crates/brique-compiler" }
 brique-tls = { path = "crates/brique-tls" }
 brique-sqlite = { path = "crates/brique-sqlite" }
+brique-image = { path = "crates/brique-image" }
 brique-values = { path = "crates/brique-values" }
 brique-runtime = { path = "crates/brique-runtime" }
 brique-native = { path = "crates/brique-native" }
@@ -66,6 +68,18 @@ opt-level = 3
 [profile.dev.package.digest]
 opt-level = 3
 [profile.dev.package.block-buffer]
+opt-level = 3
+
+# and so is reading photos
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
 opt-level = 3
 
 [profile.release]

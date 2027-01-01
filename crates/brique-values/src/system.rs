@@ -41,14 +41,22 @@ pub fn with_journal<T>(journal: &mut Journal, f: impl FnOnce() -> T) -> T {
 /// Larger than any photo.
 const MAX_IMAGE: u64 = 100 * 1024 * 1024;
 
-/// Copies an image without what is hidden in it.
-pub(crate) fn clean_image(from: &str, to: &str) -> Result<crate::image::Info, String> {
+/// Copies an image without what is hidden in it, and smaller if it has more than
+/// `largest` points on a side.
+pub(crate) fn clean_image(
+    from: &str,
+    to: &str,
+    largest: Option<u32>,
+) -> Result<crate::image::Info, String> {
     let reading = |e: std::io::Error| format!("cannot read `{from}`: {e}");
     if std::fs::metadata(from).map_err(reading)?.len() > MAX_IMAGE {
         return Err(format!("`{from}` is larger than {MAX_IMAGE} bytes"));
     }
     let bytes = std::fs::read(from).map_err(reading)?;
-    let (info, copy) = crate::image::clean(&bytes)?;
+    let (info, copy) = match largest {
+        Some(largest) => crate::image::small(&bytes, largest)?,
+        None => crate::image::clean(&bytes)?,
+    };
     std::fs::write(to, copy).map_err(|e| format!("cannot write `{to}`: {e}"))?;
     Ok(info)
 }
@@ -308,6 +316,23 @@ impl Stack<'_> {
                 let password = self.pop_str()?.to_string();
                 Box::new(move || crate::secret::check(&password, &kept).map(Answer::Bool))
             }
+            IoFn::ImageResize => {
+                let largest = self.pop_int()?;
+                let to = self.pop_str()?.to_string();
+                let from = self.pop_str()?.to_string();
+                Box::new(move || {
+                    let largest = u32::try_from(largest)
+                        .ok()
+                        .filter(|n| (1..=20_000).contains(n))
+                        .ok_or("the largest side of an image is from 1 to 20000")?;
+                    let (kind, width, height) = clean_image(&from, &to, Some(largest))?;
+                    Ok(Answer::Tuple(vec![
+                        Answer::Text(kind.to_string()),
+                        Answer::Int(width.into()),
+                        Answer::Int(height.into()),
+                    ]))
+                })
+            }
             _ => self.job(f)?,
         })
     }
@@ -412,7 +437,11 @@ impl Stack<'_> {
                 self.push_result(crate::secret::token().map(|t| Value::Str(Rc::from(t))));
                 return Ok(());
             }
-            IoFn::ReadLine | IoFn::RunCommand | IoFn::PasswordHash | IoFn::PasswordCheck => {
+            IoFn::ReadLine
+            | IoFn::RunCommand
+            | IoFn::PasswordHash
+            | IoFn::PasswordCheck
+            | IoFn::ImageResize => {
                 let job = self.system_job(f)?;
                 // what was printed must be visible before a wait
                 flush(out)?;

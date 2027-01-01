@@ -148,6 +148,7 @@ struct Helpers {
     fmod: FuncRef,
     https: FuncRef,
     sqlite: FuncRef,
+    images: FuncRef,
 }
 
 struct Shared<'p> {
@@ -608,6 +609,7 @@ fn declare_helpers(
         fmod: import("rt_fmod", &[f, f], Some(f))?,
         https: import("rt_https", &[], None)?,
         sqlite: import("rt_sqlite", &[], None)?,
+        images: import("rt_images", &[], None)?,
     })
 }
 
@@ -849,6 +851,7 @@ impl Gen<'_, '_> {
         let needed = match f {
             IoFn::HttpGet | IoFn::HttpRequest => self.h.https,
             IoFn::SqliteOpen => self.h.sqlite,
+            IoFn::ImageResize => self.h.images,
             _ => return,
         };
         self.b.ins().call(needed, &[]);

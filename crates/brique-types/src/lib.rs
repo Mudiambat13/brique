@@ -634,6 +634,8 @@ pub enum IoFn {
     HttpReceive = 57,
     /// `image_clean(String, String) -> Result<(String, Int, Int), String>`
     ImageClean = 58,
+    /// `image_resize(String, String, Int) -> Result<(String, Int, Int), String>`
+    ImageResize = 59,
 }
 
 /// What a program may do only if the person who runs it agrees.
@@ -650,7 +652,7 @@ pub enum Permission {
 }
 
 impl IoFn {
-    pub const ALL: [IoFn; 59] = [
+    pub const ALL: [IoFn; 60] = [
         IoFn::ReadLine,
         IoFn::ReadFile,
         IoFn::WriteFile,
@@ -710,6 +712,7 @@ impl IoFn {
         IoFn::SqliteOpen,
         IoFn::HttpReceive,
         IoFn::ImageClean,
+        IoFn::ImageResize,
     ];
 
     pub fn code(self) -> u8 {
@@ -759,6 +762,7 @@ impl IoFn {
                 | IoFn::SqliteOpen
                 | IoFn::HttpReceive
                 | IoFn::ImageClean
+                | IoFn::ImageResize
         )
     }
 
@@ -790,7 +794,7 @@ impl IoFn {
             | IoFn::SetTimeout
             | IoFn::ImageClean
             | IoFn::PasswordCheck => 2,
-            IoFn::HttpReceive => 3,
+            IoFn::HttpReceive | IoFn::ImageResize => 3,
             IoFn::UdpSend | IoFn::HttpRequest | IoFn::HttpReply | IoFn::HttpSendFile => 4,
             _ => 1,
         }
@@ -816,6 +820,7 @@ impl IoFn {
                 | IoFn::HttpReply
                 | IoFn::HttpSendFile
                 | IoFn::HttpReceive
+                | IoFn::ImageResize
                 | IoFn::PasswordHash
                 | IoFn::PasswordCheck
         )
@@ -883,6 +888,7 @@ impl IoFn {
             IoFn::SqliteOpen => "sqlite_open",
             IoFn::HttpReceive => "http_receive",
             IoFn::ImageClean => "image_clean",
+            IoFn::ImageResize => "image_resize",
         }
     }
 
@@ -904,6 +910,7 @@ impl IoFn {
             | IoFn::HttpSendFile
             | IoFn::HttpReceive
             | IoFn::ImageClean
+            | IoFn::ImageResize
             // its functions need a database, which only this gives
             | IoFn::SqliteOpen => Some(Permission::Files),
             IoFn::EnvVar => Some(Permission::Env),
@@ -1051,7 +1058,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(IoFn::from_code(59), None);
+        assert_eq!(IoFn::from_code(60), None);
     }
 
     #[test]

@@ -1754,6 +1754,31 @@ for _ in 0..4 {
 }
 
 #[test]
+fn smaller_images() {
+    let dir = new_dir("resize");
+    fs::copy(root().join("assets/brique-icon-512.png"), dir.join("a.png")).unwrap();
+    fs::write(dir.join("b.png"), "GIF").unwrap();
+    let src = r#"let folder = args()[0];
+let to = path_join(folder, "small");
+async fn tick() { print("meanwhile"); }
+let other = tick();
+let (kind, width, height) = unwrap(await image_resize(path_join(folder, "a.png"), to, 64));
+await other;
+print("{kind} {max(width, height)}");
+// it is small enough now
+print(image_resize(to, to, 64) == Ok((kind, width, height)));
+print(image_resize(path_join(folder, "b.png"), to, 64));
+print(image_resize(to, to, 0));
+"#;
+    let path = [dir.to_str().unwrap()];
+    let (out, err, code) = three_ways(&dir, src, &["--allow-fs"], &path);
+    let want = "meanwhile\npng 64\ntrue\nErr(\"this is not a JPEG, PNG, GIF or WebP image\")\n\
+        Err(\"the largest side of an image is from 1 to 20000\")\n";
+    assert_eq!((out.as_str(), err.as_str(), code), (want, "", 0));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn databases() {
     let dir = new_dir("databases");
     let file = dir.join("fruits.db");

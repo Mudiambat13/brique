@@ -812,6 +812,12 @@ pub extern "C" fn rt_https() {
     library::set_encryption(|host, stream| Ok(Box::new(brique_tls::connect(host, stream)?)));
 }
 
+/// As `rt_https`, for `image_resize`.
+#[no_mangle]
+pub extern "C" fn rt_images() {
+    library::set_resize(brique_image::resize);
+}
+
 /// As `rt_https`, for `sqlite_open`.
 #[no_mangle]
 pub extern "C" fn rt_sqlite() {

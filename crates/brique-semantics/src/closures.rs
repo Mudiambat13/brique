@@ -75,6 +75,7 @@ pub(crate) const LIBRARY: &[&str] = &[
     "http_request",
     "http_send_file",
     "image_clean",
+    "image_resize",
     "is_dir",
     "is_err",
     "is_int",

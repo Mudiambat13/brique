@@ -34,6 +34,8 @@ fn dependencies(workspace: &Path, out: &Path) -> Vec<PathBuf> {
             "brique-tls",
             "-p",
             "brique-sqlite",
+            "-p",
+            "brique-image",
         ])
         // the same versions as the rest, which cargo has already downloaded
         .args(["--locked", "--offline"])
@@ -93,6 +95,7 @@ fn rustc(name: &str, source: &Path, out: &Path, libraries: &[PathBuf], more: &[&
         "brique_values",
         "brique_tls",
         "brique_sqlite",
+        "brique_image",
     ] {
         let named = |l: &&PathBuf| {
             let file = l.file_name().unwrap_or_default().to_string_lossy();
@@ -120,6 +123,7 @@ fn main() {
         "brique-types",
         "brique-tls",
         "brique-sqlite",
+        "brique-image",
         "brique-values",
         "brique-runtime",
     ] {

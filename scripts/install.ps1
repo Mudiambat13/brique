@@ -3,7 +3,7 @@
 #
 #   irm https://github.com/Mudiambat13/brique/releases/latest/download/install.ps1 | iex
 #
-# $env:BRIQUE_VERSION = "0.19.0"  installs that version instead of the latest one
+# $env:BRIQUE_VERSION = "0.20.0"  installs that version instead of the latest one
 # $env:BRIQUE_HOME = "C:\dir"     installs in C:\dir\bin
 # $env:BRIQUE_DOWNLOAD = "URL"    takes the files from there
 

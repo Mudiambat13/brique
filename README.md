@@ -11,7 +11,7 @@ predictable execution and a verified bytecode architecture. It has its own
 lexer, parser, type checker, bytecode format, verifier and virtual machine, a
 native backend powered by Cranelift, and its own package manager, Stone.
 
-> **Status:** 0.19.0, before the first stable release. Until 1.0.0, any version
+> **Status:** 0.20.0, before the first stable release. Until 1.0.0, any version
 > may change the language: see the [changelog](CHANGELOG.md).
 
 ```rust bq
@@ -623,6 +623,7 @@ examples of this page are run by the tests.
 | 0.17.0 | Errors that do not stop a program, passwords, answers made of files | ✅ |
 | 0.18.0 | SQLite databases, inside BRIQUE | ✅ |
 | 0.19.0 | Files and images sent by visitors | ✅ |
+| 0.20.0 | Smaller copies of photos | ✅ |
 | 1.0.0 | Stable language | Planned |
 
 Next: more examples.

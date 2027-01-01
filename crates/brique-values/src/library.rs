@@ -14,6 +14,7 @@ use crate::{
 
 /// Why a function failed; the caller adds where.
 pub use crate::database::set_sqlite;
+pub use crate::image::set_resize;
 pub use crate::net::set_encryption;
 pub use crate::system::{set_arguments, set_input, with_journal, Journal};
 
@@ -483,7 +484,7 @@ impl Stack<'_> {
             IoFn::ImageClean => {
                 let to = self.pop_str()?;
                 let from = self.pop_str()?;
-                let done = system::clean_image(&from, &to);
+                let done = system::clean_image(&from, &to, None);
                 self.push_result(done.map(|(kind, width, height)| {
                     Value::Tuple(Rc::from(vec![
                         Value::Str(Rc::from(kind)),

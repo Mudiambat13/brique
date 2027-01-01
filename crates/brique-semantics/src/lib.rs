@@ -7037,6 +7037,11 @@ impl Checker {
                     ])),
                 )
             }
+            "image_resize" => (
+                F::ImageResize,
+                vec![s.clone(), s, Type::Int],
+                result(Type::Tuple(vec![Type::String, Type::Int, Type::Int])),
+            ),
             "image_clean" => (
                 F::ImageClean,
                 vec![s.clone(), s],

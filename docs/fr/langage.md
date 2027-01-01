@@ -532,6 +532,14 @@ ce que les téléphones et les applications cachent dans un fichier JPEG, PNG ou
 le lieu où une photo a été prise. La construction du fichier est vérifiée, pas ses
 couleurs. Il faut `--allow-fs`.
 
+`image_resize(de, vers, au_plus)`, String, String, Int → Result<(String, Int, Int),
+String>, fait de même, et la copie a au plus ce nombre de points de chaque côté (1 à
+20000). Elle n'agrandit jamais une image. Une photo devient un JPEG, remis à l'endroit ; une
+image transparente ou un dessin, un PNG : le format donné est celui de la copie. Une image
+qui bouge garde sa taille. Une image a au plus 64 millions de points ; une telle image
+prend 400 Mo de mémoire un instant, et une seule est réduite à la fois. Avec `await`, les
+autres tâches travaillent pendant ce temps.
+
 ### Permissions
 
 | Option | Permet |

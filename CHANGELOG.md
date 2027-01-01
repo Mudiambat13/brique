@@ -6,6 +6,15 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.20.0] - 2027-01-01
+
+Photos that open fast on a phone.
+
+The bytecode format is now version 25: `.bbc` files from 0.19.0 must be recompiled.
+
+### Added
+- `image_resize` makes a smaller copy of an image, the right way up.
+
 ## [0.19.0] - 2027-01-01
 
 A site can receive photos from its visitors.
