@@ -11,7 +11,7 @@ predictable execution and a verified bytecode architecture. It has its own
 lexer, parser, type checker, bytecode format, verifier and virtual machine, a
 native backend powered by Cranelift, and its own package manager, Stone.
 
-> **Status:** 0.16.0, before the first stable release. Until 1.0.0, any version
+> **Status:** 0.17.0, before the first stable release. Until 1.0.0, any version
 > may change the language: see the [changelog](CHANGELOG.md).
 
 ```rust bq
@@ -586,6 +586,7 @@ examples of this page are run by the tests.
 | 0.14.0 | `https` to ask other servers, JSON | ✅ |
 | 0.15.0 | Debugger for VS Code | ✅ |
 | 0.16.0 | Packages by name | ✅ |
+| 0.17.0 | Errors that do not stop a program, passwords, answers made of files | ✅ |
 | 1.0.0 | Stable language | Planned |
 
 Next: more examples.

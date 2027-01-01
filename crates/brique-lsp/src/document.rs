@@ -288,6 +288,12 @@ fn builtin_completion(b: &Builtin, kind: usize) -> Json {
 }
 
 impl Project {
+    /// The module of the file being edited: `""`, or `lib` for a library that its
+    /// own modules import.
+    fn own(&self) -> &str {
+        self.file.parts().first().map_or("", |p| &p.module)
+    }
+
     fn part_at(&self, offset: usize) -> usize {
         let parts = self.file.parts();
         parts
@@ -339,18 +345,18 @@ impl Project {
             .iter()
             .flat_map(|k| self.index.members_of(k))
             .filter(|i| i.kind == ItemKind::Field || i.takes_self)
-            .filter(|i| i.public || i.module.is_empty())
+            .filter(|i| i.public || i.module == self.own())
             .map(|i| self.item_completion(i))
             .collect()
     }
 
     /// After `path::`.
     fn inside(&self, path: &str) -> Vec<Json> {
-        if let Some(key) = self.index.type_key("", path) {
+        if let Some(key) = self.index.type_key(self.own(), path) {
             let members = self.index.members_of(&key).into_iter();
             return members
                 .filter(|i| matches!(i.kind, ItemKind::Variant | ItemKind::Method))
-                .filter(|i| i.public || i.module.is_empty())
+                .filter(|i| i.public || i.module == self.own())
                 .map(|i| self.item_completion(i))
                 .collect();
         }
@@ -370,7 +376,7 @@ impl Project {
                 .map(|b| builtin_completion(b, kind::VARIANT))
                 .collect();
         }
-        let Some(module) = self.index.imported("", path) else {
+        let Some(module) = self.index.imported(self.own(), path) else {
             return Vec::new();
         };
         let items = self.index.items.iter();
@@ -382,14 +388,14 @@ impl Project {
 
     fn everything(&self, at: usize) -> Vec<Json> {
         let mut all = Vec::new();
-        for l in self.index.visible(at, "") {
+        for l in self.index.visible(at, self.own()) {
             let detail = describe_local(l);
             all.push(completion(&l.name, kind::VARIABLE, &detail, "", 0));
         }
         let items = self.index.items.iter();
-        let own = items.filter(|i| i.module.is_empty() && i.owner.is_none());
+        let own = items.filter(|i| i.module == self.own() && i.owner.is_none());
         all.extend(own.map(|i| self.item_completion(i)));
-        for alias in self.index.aliases("") {
+        for alias in self.index.aliases(self.own()) {
             all.push(completion(alias, kind::MODULE, "module", "", 1));
         }
         let taken: Vec<String> = all
@@ -645,7 +651,7 @@ impl Document {
                 ItemKind::Field => 8,
                 ItemKind::Variant => 22,
             };
-            if i.module.is_empty() && i.span.end <= end {
+            if i.module == p.own() && i.span.end <= end {
                 found.push((i.span, i.name_span, name, kind));
             }
         }

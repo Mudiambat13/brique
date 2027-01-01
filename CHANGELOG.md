@@ -6,6 +6,11 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.17.0] - 2027-01-01
+
+What a web framework needs: an error does not stop a server, passwords are safe, and
+images can be sent.
+
 The bytecode format is now version 22: `.bbc` files from 0.16.0 must be recompiled.
 
 ### Added
@@ -14,6 +19,9 @@ The bytecode format is now version 22: `.bbc` files from 0.16.0 must be recompil
 - `password_hash` and `password_check` to keep passwords safely, and `secret_token` for
   sessions and keys.
 - `http_send_file` answers with a file of any kind, such as an image.
+
+### Fixed
+- `brique check` and `stone publish` accept a library whose modules import its `lib.bq`.
 
 ## [0.16.0] - 2027-01-01
 

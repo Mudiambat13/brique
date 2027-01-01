@@ -690,3 +690,25 @@ fn publishing_says_what_to_add() {
     a.commit("index");
     a.fails(&["publish"], "already used in the index");
 }
+
+#[test]
+fn the_modules_of_a_library_can_use_it() {
+    let a = Area::new("own-lib");
+    let lib = "import inner;\n\npub struct Box {\n    n: Int,\n}\n\npub fn twice(n: Int) -> Int {\n    return inner::open(Box { n: n * 2 });\n}\n";
+    a.library("app", "1.0.0", "", lib);
+    a.write(
+        "app/src/inner.bq",
+        "import lib;\n\npub fn open(b: lib::Box) -> Int {\n    return b.n;\n}\n",
+    );
+    a.write(
+        "app/tests/t.bq",
+        "import app;\n\nassert(app::twice(4) == 8);\n",
+    );
+    a.ok(&["check"]);
+    a.ok(&["test"]);
+    a.write(
+        "app/src/inner.bq",
+        "import lib;\n\npub fn open(b: lib::Box) -> Int {\n    return b.m;\n}\n",
+    );
+    a.fails(&["check"], "inner.bq:4:");
+}

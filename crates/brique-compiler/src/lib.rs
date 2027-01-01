@@ -110,6 +110,9 @@ struct Loading {
     imports: HashMap<String, ImportTarget>,
 }
 
+/// The file that a package offers to others.
+const LIBRARY: &str = brique_stone::manifest::LIB_FILE;
+
 /// The module an import leads to and the file it should be in: `a::b` is
 /// `a/b.bq` in the sources of the importing package, unless `a` is a package
 /// it depends on; then `a` is that package's `lib.bq` and `a::b` its `b.bq`.
@@ -188,6 +191,12 @@ pub fn load_project_over(
         for imp in &program.imports {
             let written = imp.written();
             let at = locate(imp, files[next].package, &views)?;
+            // the modules of a library can use it: it is then one of them
+            if at.package == 0 && at.path == entry && at.path.ends_with(LIBRARY) && next > 0 {
+                files[0].module = at.module.clone();
+                seen.insert(at.module);
+                continue;
+            }
             // a test called like the module it tests would import itself
             let exists = at.path.exists() && (at.package != 0 || at.path != entry);
             // A script (statements at top level) cannot be a module, so one
