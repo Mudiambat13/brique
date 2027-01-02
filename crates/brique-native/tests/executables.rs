@@ -1,13 +1,29 @@
 //! Executables made by `build` must behave exactly like the VM: same output,
 //! same error, same exit code. They are really linked and run here.
 
+use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Output};
+use std::time::Duration;
 
 use brique_compiler::{check, compile_verified};
 use brique_diagnostics::SourceFile;
 use brique_native::{build, NativeError, Options};
 use brique_vm::{run, Limits};
+
+/// Runs a program that was just built. On Linux, another test that starts a
+/// process meanwhile can still hold the file open for writing, for an instant.
+fn ran(command: &mut Command) -> Output {
+    for _ in 0..50 {
+        match command.output() {
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            done => return done.unwrap(),
+        }
+    }
+    command.output().unwrap()
+}
 
 struct Dir(PathBuf);
 
@@ -56,7 +72,7 @@ fn executable(dir: &Dir, file: &SourceFile, release: bool) -> Option<Ran> {
         Err(NativeError::Unsupported(_)) => return None,
         r => r.unwrap(),
     }
-    let o = Command::new(&exe).env_clear().output().unwrap();
+    let o = ran(Command::new(&exe).env_clear());
     Some((
         String::from_utf8(o.stdout).unwrap(),
         String::from_utf8(o.stderr).unwrap(),
@@ -178,7 +194,7 @@ fn files_need_a_permission_given_when_building() {
             ..Options::default()
         };
         build(&hir, &file, &exe, options).unwrap();
-        let o = Command::new(&exe).output().unwrap();
+        let o = ran(&mut Command::new(&exe));
         assert_eq!(o.status.success(), allow_fs);
         assert_eq!(o.stdout == b"true\n", allow_fs);
     }
@@ -208,7 +224,7 @@ fn c_functions_need_a_permission_given_when_building() {
             ..Options::default()
         };
         build(&hir, &file, &exe, options).unwrap();
-        let o = Command::new(&exe).output().unwrap();
+        let o = ran(&mut Command::new(&exe));
         assert_eq!(o.status.code(), Some(3));
         assert_eq!(o.stdout == b"3\n", allow_ffi);
         let said = String::from_utf8(o.stderr).unwrap();
