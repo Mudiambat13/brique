@@ -83,7 +83,7 @@ remaining input are rejected.
 | YIELD | B2 | | → Unit (lets other tasks run) |
 | CALL_EXTERN | AF | u32 extern index | a₀ … aₙ₋₁ → result (calls C; the VM refuses unless `Limits::allow_ffi`) |
 | IO | AE | u8 function | like STR for input/output: ReadLine 0 (0 args), ReadFile 1, WriteFile 2, AppendFile 3 (all four push a `Result`; `Ok` holds Unit for the last two), FileExists 4 (pushes Bool), ListDir 5, CreateDir 6, RemoveFile 7, RemoveDir 8, Rename 9, CopyFile 10, IsDir 11, FileSize 12, PathJoin 13, PathName 14, PathParent 15, PathExtension 16, Args 17, EnvVar 18, RunCommand 19, Exit 20, OsName 21, Now 22, Clock 23, Sleep 24, FormatDate 25, ParseDate 26, DateParts 27, Random 28, RandomInt 29, TcpConnect 30, TcpListen 31, TcpAccept 32, TcpRead 33, TcpReadLine 34, TcpWrite 35, UdpOpen 36, UdpSend 37, UdpReceive 38, Close 39, LocalPort 40, SetTimeout 41, HttpGet 42, HttpRequest 43, HttpRead 44, HttpReply 45, UrlParse 46, UrlEncode 47, UrlDecode 48, UrlQuery 49, PasswordHash 50, PasswordCheck 51, SecretToken 52, HttpSendFile 53, Sha256 54, RemoteAddress 55, SqliteOpen 56, HttpReceive 57, ImageClean 58, ImageResize 59. EnvVar pushes an `Option`. The VM refuses those that need `allow_fs`, `allow_env`, `allow_run` or `allow_net` |
-| MATH | AD | u8 function | like STR for math: AbsInt 0, AbsFloat 1, Sqrt 2, Pow 3, Floor 4, Ceil 5, Round 6, MinInt 7, MaxInt 8, MinFloat 9, MaxFloat 10, Sin 11, Cos 12, Tan 13, Ln 14, Exp 15 |
+| MATH | AD | u8 function | like STR for math: AbsInt 0, AbsFloat 1, Sqrt 2, Pow 3, Floor 4, Ceil 5, Round 6, MinInt 7, MaxInt 8, MinFloat 9, MaxFloat 10, Sin 11, Cos 12, Tan 13, Ln 14, Exp 15, Asin 16, Acos 17, Atan 18, Atan2 19, Log10 20, Log2 21 |
 | NUM | B3 | u8 function | like STR for the other numeric types: 0–5 check that an `Int` fits `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32`; 6 Int→UInt, 7 UInt→Int, 8 UInt→Float, 9 Float→UInt, 10 Float→Float32, 11 Float32→Float, 12 Char→Int, 13 Int→Char, 14 negate Float32; 15–23 `+ - * / % < <= > >=` on UInt; 24–32 the same on Float32; 33–36 `< <= > >=` on Char |
 | PUSH_UINT | B4 | u64 (8 bytes LE) | → v |
 | MAKE_CLOSURE | B5 | u32 function index, u8 n | v₁ … vₙ → closure |
@@ -91,7 +91,7 @@ remaining input are rejected.
 | JSON | B8 | u8 function · u32 enum index | like STR for JSON: Parse 0, Text 1, Pretty 2, Get 3, Bool 4, Int 5, Float 6, String 7, List 8, SqliteQuery 9, SqliteRun 10 (both take 3 arguments and push a `Result`). The enum is `Json`, and the verifier checks its variants |
 | ATTEMPT | B9 | | closure → `Ok` of its value, or `Err` with the message of the run-time error that stopped it. Neither `exit` nor the instruction limit is an error for it |
 | CALL_VALUE | B6 | u8 n | closure, a₀ … aₙ₋₁ → result |
-| LIST | AC | u8 function | like STR for lists: Sort 0, Reverse 1, SumInt 2, SumFloat 3, MinInt 4, MaxInt 5, MinFloat 6, MaxFloat 7, Range 8, Slice 9 |
+| LIST | AC | u8 function | like STR for lists: Sort 0, Reverse 1, SumInt 2, SumFloat 3, MinInt 4, MaxInt 5, MinFloat 6, MaxFloat 7, Range 8, Slice 9, SortBy 10 (the list, then the keys), Unique 11, Flatten 12, Zip 13 |
 | STR | AB | u8 function | pops the function's arguments (first one deepest), pushes the result: Len 0, Contains 1, StartsWith 2, EndsWith 3, Find 4, Substr 5, ToUpper 6, ToLower 7, Trim 8, Replace 9, Split 10, Join 11, IntToStr 12, FloatToStr 13, BoolToStr 14, ParseInt 15 (pushes a `Result`), IsInt 16, chars 17, bytes 18, from_chars 19 |
 | ASSERT_FAIL | AA | u32 const | (raises the run-time error `AssertionFailed` with the string constant as message; emitted after `JUMP_IF_TRUE ok` by `assert`) |
 | JUMP_IF_NOT_LT / LE / GT / GE | A6 / A7 / A8 / A9 | u32 target | a b → (jumps if the comparison is false) |
@@ -107,7 +107,7 @@ comparisons, `NEG` and `NOT` (never an operation that would fail at run time).
 Because the step limit counts
 executed instructions, optimized code uses fewer steps than unoptimized code.
 The VM predecodes each function once into an instruction array. Versions 7 to 10
-files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`, 16 `UNWRAP`, the `Result` enum and `IO` returning it, 17 `STR` ParseInt returning it, 18 `SHOW` and the globals, 19 the system functions of `IO`, 20 `IO_START`, 21 `JSON`, 22 `ATTEMPT`, and passwords in `IO`, 23 `sha256`, `remote_address` and the databases, 24 `http_receive` and `image_clean`, 25 `image_resize`).
+files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`, 16 `UNWRAP`, the `Result` enum and `IO` returning it, 17 `STR` ParseInt returning it, 18 `SHOW` and the globals, 19 the system functions of `IO`, 20 `IO_START`, 21 `JSON`, 22 `ATTEMPT`, and passwords in `IO`, 23 `sha256`, `remote_address` and the databases, 24 `http_receive` and `image_clean`, 25 `image_resize`, 26 the list and math functions of 0.21).
 
 Enums have a table like structs (name, and variants with payload sizes), placed
 between the struct table and the function table. Payload values are read with

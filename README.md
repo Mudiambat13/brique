@@ -11,7 +11,7 @@ predictable execution and a verified bytecode architecture. It has its own
 lexer, parser, type checker, bytecode format, verifier and virtual machine, a
 native backend powered by Cranelift, and its own package manager, Stone.
 
-> **Status:** 0.20.0, before the first stable release. Until 1.0.0, any version
+> **Status:** 0.21.0, before the first stable release. Until 1.0.0, any version
 > may change the language: see the [changelog](CHANGELOG.md).
 
 ```rust bq
@@ -624,6 +624,7 @@ examples of this page are run by the tests.
 | 0.18.0 | SQLite databases, inside BRIQUE | ✅ |
 | 0.19.0 | Files and images sent by visitors | ✅ |
 | 0.20.0 | Smaller copies of photos | ✅ |
+| 0.21.0 | Constants, angles and list algorithms; standard library page | ✅ |
 | 1.0.0 | Stable language | Planned |
 
 Next: more examples.
@@ -632,6 +633,7 @@ Next: more examples.
 
 - **[Learn BRIQUE step by step](docs/tutorial.md)**, for people who have never programmed
 - [Language reference](docs/specification/language.md)
+- [Standard library](docs/standard-library.md)
 - [Grammar (EBNF)](docs/specification/grammar.ebnf)
 - [Stone, the package manager](docs/stone.md)
 - [Native code](docs/native.md)

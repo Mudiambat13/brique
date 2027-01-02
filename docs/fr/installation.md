@@ -73,7 +73,7 @@ Sous Windows, il ne faut rien de plus.
 Relancez la commande d'installation. Pour une version précise, sous Linux et macOS :
 
 ```sh
-curl -fsSL https://github.com/Mudiambat13/brique/releases/latest/download/install.sh | BRIQUE_VERSION=0.20.0 sh
+curl -fsSL https://github.com/Mudiambat13/brique/releases/latest/download/install.sh | BRIQUE_VERSION=0.21.0 sh
 ```
 
 ## Désinstaller

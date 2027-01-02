@@ -304,6 +304,41 @@ pub struct Stack<'a> {
     pub bounds: Bounds,
 }
 
+/// The order of two values of one sortable type.
+fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Float(x), Value::Float(y)) => x.total_cmp(y),
+        (Value::UInt(x), Value::UInt(y)) => x.cmp(y),
+        (Value::Float32(x), Value::Float32(y)) => x.total_cmp(y),
+        (Value::Char(x), Value::Char(y)) => x.cmp(y),
+        (Value::Str(x), Value::Str(y)) => x.cmp(y),
+        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        _ => std::cmp::Ordering::Equal,
+    }
+}
+
+fn sortable(v: &[Value]) -> Result<(), Fault> {
+    let Some(first) = v.first() else {
+        return Ok(());
+    };
+    let d = std::mem::discriminant(first);
+    let known = matches!(
+        first,
+        Value::Int(_)
+            | Value::UInt(_)
+            | Value::Float(_)
+            | Value::Float32(_)
+            | Value::Char(_)
+            | Value::Str(_)
+            | Value::Bool(_)
+    );
+    if !known || v.iter().any(|x| std::mem::discriminant(x) != d) {
+        return Err(mismatch("expected a list of one sortable type"));
+    }
+    Ok(())
+}
+
 impl Stack<'_> {
     pub(crate) fn pop(&mut self) -> Result<Value, Fault> {
         self.stack
@@ -566,10 +601,14 @@ impl Stack<'_> {
                 };
                 self.stack.push(Value::Float(if pick_a { a } else { b }));
             }
-            MathFn::Pow => {
+            MathFn::Pow | MathFn::Atan2 => {
                 let b = self.pop_float()?;
                 let a = self.pop_float()?;
-                self.stack.push(Value::Float(a.powf(b)));
+                let r = match f {
+                    MathFn::Pow => a.powf(b),
+                    _ => a.atan2(b),
+                };
+                self.stack.push(Value::Float(r));
             }
             _ => {
                 let x = self.pop_float()?;
@@ -583,6 +622,11 @@ impl Stack<'_> {
                     MathFn::Cos => x.cos(),
                     MathFn::Tan => x.tan(),
                     MathFn::Ln => x.ln(),
+                    MathFn::Asin => x.asin(),
+                    MathFn::Acos => x.acos(),
+                    MathFn::Atan => x.atan(),
+                    MathFn::Log10 => x.log10(),
+                    MathFn::Log2 => x.log2(),
                     _ => x.exp(),
                 };
                 self.stack.push(Value::Float(r));
@@ -596,33 +640,65 @@ impl Stack<'_> {
         match f {
             ListFn::Sort => {
                 let mut v = self.pop_list_owned()?;
-                if let Some(first) = v.first() {
-                    let d = std::mem::discriminant(first);
-                    let sortable = matches!(
-                        first,
-                        Value::Int(_)
-                            | Value::UInt(_)
-                            | Value::Float(_)
-                            | Value::Float32(_)
-                            | Value::Char(_)
-                            | Value::Str(_)
-                            | Value::Bool(_)
-                    );
-                    if !sortable || v.iter().any(|x| std::mem::discriminant(x) != d) {
-                        return Err(mismatch("expected a list of one sortable type"));
+                sortable(&v)?;
+                v.sort_by(order);
+                self.stack.push(Value::List(Rc::new(v)));
+            }
+            ListFn::SortBy => {
+                let keys = self.pop_list_owned()?;
+                let v = self.pop_list_owned()?;
+                if keys.len() != v.len() {
+                    return Err(mismatch("expected one key for each element"));
+                }
+                sortable(&keys)?;
+                let mut pairs: Vec<(Value, Value)> = keys.into_iter().zip(v).collect();
+                // stable: equal keys keep the order of the list
+                pairs.sort_by(|a, b| order(&a.0, &b.0));
+                let out: Vec<Value> = pairs.into_iter().map(|p| p.1).collect();
+                self.stack.push(Value::List(Rc::new(out)));
+            }
+            ListFn::Unique => {
+                let v = self.pop_list_owned()?;
+                sortable(&v)?;
+                // sorting the places finds the repetitions; the first one stays
+                let mut places: Vec<usize> = (0..v.len()).collect();
+                places.sort_by(|&a, &b| order(&v[a], &v[b]));
+                let mut kept = vec![true; v.len()];
+                for pair in places.windows(2) {
+                    if order(&v[pair[0]], &v[pair[1]]).is_eq() {
+                        kept[pair[1]] = false;
                     }
                 }
-                v.sort_by(|a, b| match (a, b) {
-                    (Value::Int(x), Value::Int(y)) => x.cmp(y),
-                    (Value::Float(x), Value::Float(y)) => x.total_cmp(y),
-                    (Value::UInt(x), Value::UInt(y)) => x.cmp(y),
-                    (Value::Float32(x), Value::Float32(y)) => x.total_cmp(y),
-                    (Value::Char(x), Value::Char(y)) => x.cmp(y),
-                    (Value::Str(x), Value::Str(y)) => x.cmp(y),
-                    (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
-                    _ => std::cmp::Ordering::Equal,
-                });
-                self.stack.push(Value::List(Rc::new(v)));
+                let out: Vec<Value> = v
+                    .into_iter()
+                    .zip(kept)
+                    .filter_map(|(x, keep)| keep.then_some(x))
+                    .collect();
+                self.stack.push(Value::List(Rc::new(out)));
+            }
+            ListFn::Flatten => {
+                let v = self.pop_list_owned()?;
+                let mut out = Vec::new();
+                for part in &v {
+                    let Value::List(items) = part else {
+                        return Err(mismatch("expected a list of lists"));
+                    };
+                    if items.len() > self.bounds.max_collection_len - out.len() {
+                        return Err(self.bounds.too_large());
+                    }
+                    out.extend(items.iter().cloned());
+                }
+                self.stack.push(Value::List(Rc::new(out)));
+            }
+            ListFn::Zip => {
+                let b = self.pop_list_owned()?;
+                let a = self.pop_list_owned()?;
+                let out: Vec<Value> = a
+                    .into_iter()
+                    .zip(b)
+                    .map(|(x, y)| Value::Tuple(Rc::from(vec![x, y])))
+                    .collect();
+                self.stack.push(Value::List(Rc::new(out)));
             }
             ListFn::Reverse => {
                 let mut v = self.pop_list_owned()?;

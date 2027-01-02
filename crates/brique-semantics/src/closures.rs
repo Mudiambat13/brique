@@ -13,7 +13,7 @@ use brique_ast::BinaryOp;
 use brique_diagnostics::{Diagnostic, Span};
 use brique_types::Type;
 
-use crate::{diverges, hir, Checker, Var};
+use crate::{diverges, hir, Checker, Var, OPTION_ENUM};
 
 /// Most variables one closure can copy, and most parameters it can have.
 const MAX_CAPTURES: usize = 255;
@@ -42,13 +42,28 @@ pub(crate) struct Enclosing {
 }
 
 /// Names of the functions below; a function of the program wins over them.
-pub(crate) const HIGHER_ORDER: &[&str] = &["map", "filter", "fold", "any", "all", "attempt"];
+pub(crate) const HIGHER_ORDER: &[&str] = &[
+    "map",
+    "filter",
+    "fold",
+    "any",
+    "all",
+    "count",
+    "position",
+    "first_where",
+    "sort_by",
+    "attempt",
+];
 
 /// The other built-in functions, to explain why they are not values.
 pub(crate) const LIBRARY: &[&str] = &[
     "abs",
+    "acos",
     "append_file",
     "args",
+    "asin",
+    "atan",
+    "atan2",
     "bytes",
     "ceil",
     "chars",
@@ -65,6 +80,7 @@ pub(crate) const LIBRARY: &[&str] = &[
     "file_exists",
     "file_size",
     "find",
+    "flatten",
     "floor",
     "format_date",
     "from_chars",
@@ -95,6 +111,8 @@ pub(crate) const LIBRARY: &[&str] = &[
     "list_dir",
     "ln",
     "local_port",
+    "log10",
+    "log2",
     "max",
     "min",
     "now",
@@ -801,7 +819,7 @@ impl Checker {
         }
         let (params, ret) = match (&start, name) {
             (Some(s), _) => (vec![s.ty.clone(), elem.clone()], Some(s.ty.clone())),
-            (None, "map") => (vec![elem.clone()], None),
+            (None, "map" | "sort_by") => (vec![elem.clone()], None),
             _ => (vec![elem.clone()], Some(Type::Bool)),
         };
         // `let xs: List<Float32> = map(..)` says what the function returns
@@ -821,6 +839,17 @@ impl Checker {
                 Diagnostic::error("the function given to `map` returns nothing", f.span)
                     .with_note("use a `for` loop to do something with each element"),
             );
+            return None;
+        }
+
+        let sortable = returned.is_key() || matches!(returned, Type::Float | Type::Float32);
+        if name == "sort_by" && !sortable {
+            self.error(Diagnostic::error(
+                format!(
+                    "`sort_by` needs a function that returns a number, String, Char or Bool, found `{returned}`"
+                ),
+                f.span,
+            ));
             return None;
         }
 
@@ -859,6 +888,18 @@ impl Checker {
             hir::ExprKind::Len(Box::new(local(xs, list_ty.clone(), span))),
             Type::Int,
         );
+        // `first_where` and `position` give an `Option`: `None` until found
+        let option = |variant, fields, ty| {
+            expr(
+                hir::ExprKind::EnumNew {
+                    def: OPTION_ENUM,
+                    variant,
+                    fields,
+                },
+                ty,
+            )
+        };
+        let returned_ty = returned.clone();
         let (out_ty, init) = match (start, name) {
             (Some(s), _) => (s.ty.clone(), s),
             (None, "map") => {
@@ -867,8 +908,23 @@ impl Checker {
             }
             (None, "filter") => (
                 list_ty.clone(),
-                expr(hir::ExprKind::List(Vec::new()), list_ty),
+                expr(hir::ExprKind::List(Vec::new()), list_ty.clone()),
             ),
+            (None, "sort_by") => {
+                // the keys, then the list is sorted by them
+                let ty = Type::List(Box::new(returned_ty));
+                (ty.clone(), expr(hir::ExprKind::List(Vec::new()), ty))
+            }
+            (None, "count") => (Type::Int, int(0)),
+            (None, "first_where" | "position") => {
+                let held = if name == "position" {
+                    Type::Int
+                } else {
+                    elem.clone()
+                };
+                let ty = Type::Option(Box::new(held));
+                (ty.clone(), option(1, Vec::new(), ty))
+            }
             _ => (Type::Bool, bool(name == "all")),
         };
         let so_far = local(out, out_ty.clone(), span);
@@ -882,6 +938,16 @@ impl Checker {
             );
             cond = binary(BinaryOp::And, cond, more, Type::Bool);
         }
+        if matches!(name, "first_where" | "position") {
+            let none = expr(
+                hir::ExprKind::IsVariant {
+                    base: Box::new(so_far.clone()),
+                    variant: 1,
+                },
+                Type::Bool,
+            );
+            cond = binary(BinaryOp::And, cond, none, Type::Bool);
+        }
         let mut call_args = vec![item.clone()];
         if name == "fold" {
             call_args.insert(0, so_far.clone());
@@ -893,8 +959,20 @@ impl Checker {
             },
             returned,
         );
+        let when = |cond, slot, value| hir::StmtKind::If {
+            cond,
+            then_body: vec![stmt(hir::StmtKind::Assign { slot, value })],
+            else_body: Vec::new(),
+        };
         let step = match name {
-            "map" => hir::StmtKind::Push {
+            "count" => when(
+                call,
+                out,
+                binary(BinaryOp::Add, so_far.clone(), int(1), Type::Int),
+            ),
+            "first_where" => when(call, out, option(0, vec![item], out_ty.clone())),
+            "position" => when(call, out, option(0, vec![index.clone()], out_ty.clone())),
+            "map" | "sort_by" => hir::StmtKind::Push {
                 slot: out,
                 value: call,
             },
@@ -941,10 +1019,19 @@ impl Checker {
             cond,
             body: vec![stmt(step), stmt(next)],
         }));
+        let (result, out_ty) = if name == "sort_by" {
+            let sorted = hir::ExprKind::ListCall {
+                f: brique_types::ListFn::SortBy,
+                args: vec![local(xs, list_ty.clone(), span), so_far],
+            };
+            (expr(sorted, list_ty.clone()), list_ty)
+        } else {
+            (so_far, out_ty)
+        };
         Some(hir::Expr {
             kind: hir::ExprKind::Block {
                 stmts,
-                result: Box::new(so_far),
+                result: Box::new(result),
             },
             ty: out_ty,
             span,

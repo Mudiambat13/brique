@@ -318,10 +318,18 @@ pub enum ListFn {
     Range = 8,
     /// `slice(List<T>, Int, Int) -> List<T>`: start and element count
     Slice = 9,
+    /// `sort_by`: a list and the key of each element, in the same order
+    SortBy = 10,
+    /// `unique(List<T>) -> List<T>`: without the repetitions
+    Unique = 11,
+    /// `flatten(List<List<T>>) -> List<T>`
+    Flatten = 12,
+    /// `zip(List<T>, List<U>) -> List<(T, U)>`, as long as the shortest
+    Zip = 13,
 }
 
 impl ListFn {
-    pub const ALL: [ListFn; 10] = [
+    pub const ALL: [ListFn; 14] = [
         ListFn::Sort,
         ListFn::Reverse,
         ListFn::SumInt,
@@ -332,6 +340,10 @@ impl ListFn {
         ListFn::MaxFloat,
         ListFn::Range,
         ListFn::Slice,
+        ListFn::SortBy,
+        ListFn::Unique,
+        ListFn::Flatten,
+        ListFn::Zip,
     ];
 
     pub fn code(self) -> u8 {
@@ -344,7 +356,7 @@ impl ListFn {
 
     pub fn arity(self) -> u32 {
         match self {
-            ListFn::Range => 2,
+            ListFn::Range | ListFn::SortBy | ListFn::Zip => 2,
             ListFn::Slice => 3,
             _ => 1,
         }
@@ -466,10 +478,22 @@ pub enum MathFn {
     Ln = 14,
     /// `exp(Float) -> Float`
     Exp = 15,
+    /// `asin(Float) -> Float`
+    Asin = 16,
+    /// `acos(Float) -> Float`
+    Acos = 17,
+    /// `atan(Float) -> Float`
+    Atan = 18,
+    /// `atan2(Float, Float) -> Float`: the angle of the point `(x, y)`, given as `(y, x)`
+    Atan2 = 19,
+    /// `log10(Float) -> Float`
+    Log10 = 20,
+    /// `log2(Float) -> Float`
+    Log2 = 21,
 }
 
 impl MathFn {
-    pub const ALL: [MathFn; 16] = [
+    pub const ALL: [MathFn; 22] = [
         MathFn::AbsInt,
         MathFn::AbsFloat,
         MathFn::Sqrt,
@@ -486,6 +510,12 @@ impl MathFn {
         MathFn::Tan,
         MathFn::Ln,
         MathFn::Exp,
+        MathFn::Asin,
+        MathFn::Acos,
+        MathFn::Atan,
+        MathFn::Atan2,
+        MathFn::Log10,
+        MathFn::Log2,
     ];
 
     pub fn code(self) -> u8 {
@@ -498,9 +528,12 @@ impl MathFn {
 
     pub fn arity(self) -> u32 {
         match self {
-            MathFn::Pow | MathFn::MinInt | MathFn::MaxInt | MathFn::MinFloat | MathFn::MaxFloat => {
-                2
-            }
+            MathFn::Pow
+            | MathFn::Atan2
+            | MathFn::MinInt
+            | MathFn::MaxInt
+            | MathFn::MinFloat
+            | MathFn::MaxFloat => 2,
             _ => 1,
         }
     }
@@ -1035,7 +1068,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(ListFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(ListFn::from_code(10), None);
+        assert_eq!(ListFn::from_code(14), None);
     }
 
     #[test]
@@ -1044,7 +1077,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(MathFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(MathFn::from_code(16), None);
+        assert_eq!(MathFn::from_code(22), None);
         for (i, f) in JsonFn::ALL.iter().enumerate() {
             assert_eq!(f.code() as usize, i);
             assert_eq!(JsonFn::from_code(f.code()), Some(*f));

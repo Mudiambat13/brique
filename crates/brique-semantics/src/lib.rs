@@ -456,6 +456,18 @@ enum CPat {
 /// `match` cannot make the compiler run forever.
 const EXHAUSTIVENESS_BUDGET: usize = 200_000;
 
+/// The constants of the library. A name of the program wins over them.
+fn library_constant(name: &str) -> Option<Var> {
+    let (ty, value) = match name {
+        "PI" => (Type::Float, hir::ExprKind::Float(std::f64::consts::PI)),
+        "E" => (Type::Float, hir::ExprKind::Float(std::f64::consts::E)),
+        "INT_MIN" => (Type::Int, hir::ExprKind::Int(i64::MIN)),
+        "INT_MAX" => (Type::Int, hir::ExprKind::Int(i64::MAX)),
+        _ => return None,
+    };
+    Some(Var::constant(Some((ty, value))))
+}
+
 fn constant_change(name: &str, span: Span) -> Diagnostic {
     Diagnostic::error(format!("cannot change the constant `{name}`"), span)
         .with_note("a `const` never changes; use `var` for a value that does")
@@ -2509,8 +2521,10 @@ impl Checker {
                 return Some(v);
             }
         }
-        let key = self.const_key(name)?;
-        self.consts.get(&key).cloned()
+        if let Some(key) = self.const_key(name) {
+            return self.consts.get(&key).cloned();
+        }
+        library_constant(name)
     }
 
     /// The key of the top-level constant `name` refers to from the current
@@ -2532,7 +2546,7 @@ impl Checker {
         let found = self.scopes.iter().rev().find_map(|s| s.get(name)).cloned();
         match found.or_else(|| self.capture(name)) {
             Some(v) => v.value.is_some(),
-            None => self.const_key(name).is_some(),
+            None => self.const_key(name).is_some() || library_constant(name).is_some(),
         }
     }
 
@@ -7238,12 +7252,18 @@ impl Checker {
                     | "tan"
                     | "ln"
                     | "exp"
+                    | "asin"
+                    | "acos"
+                    | "atan"
+                    | "atan2"
+                    | "log10"
+                    | "log2"
             )
             || (matches!(name, "min" | "max") && checked.len() == 1)
         {
             return None;
         }
-        let arity = if matches!(name, "pow" | "min" | "max") {
+        let arity = if matches!(name, "pow" | "atan2" | "min" | "max") {
             2
         } else {
             1
@@ -7314,6 +7334,12 @@ impl Checker {
             ("cos", _) => F::Cos,
             ("tan", _) => F::Tan,
             ("ln", _) => F::Ln,
+            ("asin", _) => F::Asin,
+            ("acos", _) => F::Acos,
+            ("atan", _) => F::Atan,
+            ("atan2", _) => F::Atan2,
+            ("log10", _) => F::Log10,
+            ("log2", _) => F::Log2,
             _ => F::Exp,
         };
         Some(Some(hir::Expr {
@@ -7338,13 +7364,22 @@ impl Checker {
             || (matches!(name, "min" | "max") && checked.len() == 2)
             || !matches!(
                 name,
-                "sort" | "reverse" | "sum" | "min" | "max" | "range" | "slice"
+                "sort"
+                    | "reverse"
+                    | "sum"
+                    | "min"
+                    | "max"
+                    | "range"
+                    | "slice"
+                    | "unique"
+                    | "flatten"
+                    | "zip"
             )
         {
             return None;
         }
         let arity = match name {
-            "range" => 2,
+            "range" | "zip" => 2,
             "slice" => 3,
             _ => 1,
         };
@@ -7414,6 +7449,43 @@ impl Checker {
                     (F::Sort, list_ty)
                 }
                 "reverse" => (F::Reverse, list_ty),
+                "unique" => {
+                    if !elem.is_key() && !matches!(elem, Type::Float | Type::Float32) {
+                        self.error(Diagnostic::error(
+                            format!(
+                                "`unique` needs a list of numbers, String, Char or Bool, found `{}`",
+                                args[0].ty
+                            ),
+                            args[0].span,
+                        ));
+                        return Some(None);
+                    }
+                    (F::Unique, list_ty)
+                }
+                "flatten" => {
+                    if !matches!(elem, Type::List(_)) {
+                        self.error(Diagnostic::error(
+                            format!("`flatten` needs a list of lists, found `{}`", args[0].ty),
+                            args[0].span,
+                        ));
+                        return Some(None);
+                    }
+                    (F::Flatten, elem)
+                }
+                "zip" => {
+                    let Type::List(other) = args[1].ty.clone() else {
+                        self.error(Diagnostic::error(
+                            format!(
+                                "mismatched types: `zip` expects two lists, found `{}`",
+                                args[1].ty
+                            ),
+                            args[1].span,
+                        ));
+                        return Some(None);
+                    };
+                    let pair = Type::Tuple(vec![elem, *other]);
+                    (F::Zip, Type::List(Box::new(pair)))
+                }
                 "slice" => {
                     if !want_int(self, &args[1], "argument 2")
                         || !want_int(self, &args[2], "argument 3")

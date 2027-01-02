@@ -6,6 +6,18 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.21.0] - 2027-01-02
+
+More of the standard library, and a page that lists it.
+
+The bytecode format is now version 26: `.bbc` files from 0.20.0 must be recompiled.
+
+### Added
+- The constants `PI`, `E`, `INT_MIN` and `INT_MAX`.
+- `asin`, `acos`, `atan`, `atan2`, `log10` and `log2`.
+- `count`, `position`, `first_where`, `sort_by`, `unique`, `flatten` and `zip` for lists.
+- A page for the [standard library](docs/standard-library.md), in English and in French.
+
 ## [0.20.0] - 2027-01-01
 
 Photos that open fast on a phone.

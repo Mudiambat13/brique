@@ -1,0 +1,50 @@
+// The constants, angles and list algorithms of the library.
+struct Fruit { name: String, price: Int }
+
+const TURN: Float = PI * 2.0;
+
+fn close_to(a: Float, b: Float) -> Bool {
+    return abs(a - b) < 0.000000001;
+}
+
+let numbers = [3, 1, 4, 1, 5, 9, 2, 6, 5];
+print(count(numbers, |n| n > 3));
+print(position(numbers, |n| n == 4));
+print(position(numbers, |n| n == 7));
+print(first_where(numbers, |n| n > 4));
+print(unique(numbers));
+print(sort_by(numbers, |n| 0 - n));
+print(flatten([[1, 2], [], [3]]));
+print(zip([1, 2, 3], ["a", "b"]));
+
+let fruits = [Fruit { name: "mango", price: 500 }, Fruit { name: "banana", price: 100 }, Fruit { name: "kiwi", price: 500 }];
+for fruit in sort_by(fruits, |f| f.price) {
+    print(fruit.name);
+}
+
+// the search stops at the first, and an empty list answers
+var looked = [0];
+let found = first_where([1, 2, 3], |n| n == 2);
+print(unwrap(found));
+let nothing: List<Int> = [];
+print(count(nothing, |n| true));
+print(unique(nothing));
+print(sort_by(nothing, |n| n));
+
+print(close_to(TURN, 6.283185307179586));
+print(close_to(atan2(1.0, 1.0), PI / 4.0));
+print(close_to(asin(1.0), PI / 2.0));
+print(close_to(acos(-1.0), PI));
+print(close_to(atan(1.0), PI / 4.0));
+print(log10(1000.0));
+print(log2(8.0));
+print(close_to(ln(E), 1.0));
+print(INT_MIN);
+print(INT_MAX);
+
+// a name of the program wins over the library
+let PI = 3;
+fn reverse(n: Int) -> Int {
+    return n;
+}
+print(PI + reverse(1));

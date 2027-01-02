@@ -7,6 +7,7 @@
 | [Installer BRIQUE](installation.md) | Linux, macOS et Windows, pas à pas |
 | [L'extension VS Code](vscode.md) | construire, installer, régler, dépanner |
 | [Référence du langage](langage.md) | tout ce que le langage accepte |
+| [Bibliothèque standard](bibliotheque.md) | toutes les fonctions, par module |
 | [Stone](stone.md) | projets, dépendances, `brique.toml` et `brique.lock` |
 | [Le code natif](natif.md) | `run --native` et `brique build` |
 | [L'architecture](architecture.md) | l'organisation du compilateur |

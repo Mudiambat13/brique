@@ -64,7 +64,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | `if`/`else if`, `for`, `while`, `loop`, `break`, `continue` | ✅ | |
 | Fonctions, retours, récursion | ✅ | |
 | Fonctions génériques | ✅ | types déduits, jamais écrits à l'appel |
-| Fermetures | ✅ | copie des variables locales ; pas de récursion sans nom ; `map`, `filter`, `fold`, `any`, `all` |
+| Fermetures | ✅ | copie des variables locales ; pas de récursion sans nom ; `map`, `filter`, `fold`, `any`, `all`, `count`, `position`, `first_where`, `sort_by` |
 | Surcharge | ❌ | facultative dans le cahier des charges |
 | Structures : construction et champs | ✅ | |
 | Méthodes | ✅ | |
@@ -125,8 +125,8 @@ cahier, marchent aussi.
 | Module | État | Manque |
 |---|---|---|
 | Core | ✅ | les autres types numériques sont comptés au §6 |
-| Collections | 🟡 | itérateurs, `map`/`filter` |
-| Math | 🟡 | constantes |
+| Collections | 🟡 | itérateurs |
+| Math | ✅ | |
 | Strings | 🟡 | formatage (l'interpolation existe) |
 | IO | ✅ | |
 | Filesystem | ✅ | |
@@ -163,13 +163,13 @@ cahier, marchent aussi.
 🟡 README, CHANGELOG, CONTRIBUTING, SECURITY, référence du langage, architecture,
 VM, code natif et Stone existent. En français : présentation, installation,
 extension VS Code, référence du langage, Stone, code natif et architecture.
-Manquent : philosophie du langage, page sur la bibliothèque standard, et plus
+Manquent : philosophie du langage, et plus
 d'exemples complets (`examples/` contient `hello.bq`, `notes.bq`, `server.bq`, `weather.bq`, `boutique` et `shop`).
 
 ## Sections 19 et 20 : jalons et Git
 
 Le cahier ne considère un jalon terminé que lorsque ses tests d'acceptation
-passent. Les tags 0.5.0 à 0.20.0 couvrent des périmètres réduits.
+passent. Les tags 0.5.0 à 0.21.0 couvrent des périmètres réduits.
 
 | Jalon | État | Manque |
 |---|---|---|

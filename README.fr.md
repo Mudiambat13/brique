@@ -11,7 +11,7 @@ exécution prévisible et d'un bytecode vérifié. Il a son propre analyseur, so
 vérificateur de types, son bytecode, sa machine virtuelle, un générateur de code
 natif fondé sur Cranelift, et son gestionnaire de paquets, Stone.
 
-> **État :** 0.20.0, avant la première version stable. Jusqu'à la 1.0.0, chaque
+> **État :** 0.21.0, avant la première version stable. Jusqu'à la 1.0.0, chaque
 > version peut changer le langage : voir le [journal des versions](CHANGELOG.md)
 > (en anglais).
 
@@ -474,6 +474,7 @@ complète les noms, et donne les types et les définitions. [Guide d'installatio
 - [Installer BRIQUE](docs/fr/installation.md)
 - [Installer l'extension VS Code](docs/fr/vscode.md)
 - [Référence du langage](docs/fr/langage.md)
+- [Bibliothèque standard](docs/fr/bibliotheque.md)
 - [Stone, le gestionnaire de paquets](docs/fr/stone.md)
 - [Le code natif](docs/fr/natif.md)
 - [L'architecture](docs/fr/architecture.md)

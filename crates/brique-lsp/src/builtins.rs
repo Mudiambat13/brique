@@ -98,6 +98,41 @@ pub const FUNCTIONS: &[Builtin] = &[
         "Is `f` true for every element? Stops at the first that is not.",
     ),
     b(
+        "count",
+        "count(list: List<T>, f: fn(T) -> Bool) -> Int",
+        "How many elements `f` is true for.",
+    ),
+    b(
+        "position",
+        "position(list: List<T>, f: fn(T) -> Bool) -> Option<Int>",
+        "The index of the first element `f` is true for.",
+    ),
+    b(
+        "first_where",
+        "first_where(list: List<T>, f: fn(T) -> Bool) -> Option<T>",
+        "The first element `f` is true for.",
+    ),
+    b(
+        "sort_by",
+        "sort_by(list: List<T>, key: fn(T) -> K) -> List<T>",
+        "A copy sorted by the key of each element; equal keys keep their order.",
+    ),
+    b(
+        "unique",
+        "unique(list: List<T>) -> List<T>",
+        "A copy without the repetitions; the first of each stays.",
+    ),
+    b(
+        "flatten",
+        "flatten(lists: List<List<T>>) -> List<T>",
+        "The elements of all the lists, one after the other.",
+    ),
+    b(
+        "zip",
+        "zip(first: List<T>, second: List<U>) -> List<(T, U)>",
+        "Pairs of elements, as many as the shortest list has.",
+    ),
+    b(
         "sort",
         "sort(list: List<T>) -> List<T>",
         "A sorted copy of a list of numbers, texts, characters or booleans.",
@@ -135,6 +170,16 @@ pub const FUNCTIONS: &[Builtin] = &[
     ),
     b("sqrt", "sqrt(x: Float) -> Float", "Square root."),
     b("pow", "pow(x: Float, y: Float) -> Float", "`x` to the power `y`."),
+    b("asin", "asin(x: Float) -> Float", "Angle, in radians, whose sine is `x`."),
+    b("acos", "acos(x: Float) -> Float", "Angle, in radians, whose cosine is `x`."),
+    b("atan", "atan(x: Float) -> Float", "Angle, in radians, whose tangent is `x`."),
+    b("atan2", "atan2(y: Float, x: Float) -> Float", "Angle of the point `(x, y)`, in radians."),
+    b("log10", "log10(x: Float) -> Float", "Logarithm in base 10."),
+    b("log2", "log2(x: Float) -> Float", "Logarithm in base 2."),
+    b("PI", "PI: Float", "The circle constant."),
+    b("E", "E: Float", "The base of the natural logarithm."),
+    b("INT_MIN", "INT_MIN: Int", "The smallest Int."),
+    b("INT_MAX", "INT_MAX: Int", "The largest Int."),
     b("floor", "floor(x: Float) -> Float", "Rounds down."),
     b("ceil", "ceil(x: Float) -> Float", "Rounds up."),
     b(
@@ -414,3 +459,29 @@ pub const KEYWORDS: &[&str] = &[
     "if", "impl", "import", "in", "let", "loop", "match", "pub", "return", "self", "struct",
     "trait", "true", "var", "while",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::FUNCTIONS;
+
+    /// Every public function has its line in the two library pages.
+    #[test]
+    fn every_function_is_documented() {
+        let pages = [
+            include_str!("../../../docs/standard-library.md"),
+            include_str!("../../../docs/fr/bibliotheque.md"),
+        ];
+        for page in pages {
+            for f in FUNCTIONS {
+                let call = format!("`{}(", f.name);
+                let value = format!("`{}:", f.name);
+                let variant = ["Ok", "Err", "Some", "None"].contains(&f.name);
+                assert!(
+                    variant || page.contains(&call) || page.contains(&value),
+                    "`{}` is not in the library page",
+                    f.name
+                );
+            }
+        }
+    }
+}
