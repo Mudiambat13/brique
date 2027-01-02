@@ -83,6 +83,23 @@ pub fn json_type() -> ast::EnumDecl {
 
 const JSON: &str = "Json";
 
+/// What the lazy sequences declare, for the entry file and its modules alike.
+const ITERATOR_NAMES: [&str; 13] = [
+    "Iter",
+    "iter",
+    "iter_from",
+    "iter_repeat",
+    "iter_next",
+    "iter_map",
+    "iter_filter",
+    "iter_take",
+    "iter_take_while",
+    "iter_skip",
+    "iter_list",
+    "iter__next",
+    "iter__at",
+];
+
 /// Is this the declaration of [`json_type`], not one of the program?
 pub fn is_json_type(e: &ast::EnumDecl) -> bool {
     e.name.name == JSON && e.span == Span::new(0, 0)
@@ -1730,6 +1747,12 @@ impl Checker {
             || self.consts.contains_key(&key);
         // the same in every module
         if !known && name == JSON && self.json {
+            return name.to_string();
+        }
+        if !known
+            && ITERATOR_NAMES.contains(&name)
+            && (self.fns.contains_key(name) || self.types.templates.contains_key(name))
+        {
             return name.to_string();
         }
         if known && module_of(&key) != self.cur_mod && !self.public.contains(&key) {
@@ -3828,6 +3851,103 @@ impl Checker {
     /// The index is bumped before the body so `continue` needs no special case.
     /// A list is iterated as a snapshot: changing the variable it came from
     /// inside the loop does not affect the iteration.
+    /// `for x in values` over an `Iter`: its values are asked for one by one.
+    ///
+    /// ```text
+    /// var #values = values;
+    /// loop {
+    ///     match iter__next(#values) {
+    ///         Some(#pair) => { let (x, #rest) = #pair; #values = #rest; { body } }
+    ///         None => { break; }
+    ///     }
+    /// }
+    /// ```
+    fn for_lazy(
+        &mut self,
+        var: &ast::Ident,
+        values: hir::Expr,
+        body: &ast::Block,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        const VALUES: &str = "#values";
+        let ident = |name: &str| ast::Ident {
+            name: name.to_string(),
+            span,
+        };
+        let expr = |kind| ast::Expr { kind, span };
+        let name = |n: &str| expr(ast::ExprKind::Ident(n.to_string()));
+        let stmt = |kind| ast::Stmt { kind, span };
+        let block = |stmts| ast::Block { stmts, span };
+        let pattern = |kind| ast::Pattern { kind, span };
+        let bind = |n: &str| pattern(ast::PatKind::Bind(n.to_string()));
+        let parts = stmt(ast::StmtKind::LetPattern {
+            pattern: pattern(ast::PatKind::Tuple(vec![
+                ast::Pattern {
+                    kind: ast::PatKind::Bind(var.name.clone()),
+                    span: var.span,
+                },
+                bind("#rest"),
+            ])),
+            mutable: false,
+            ty: None,
+            init: name("#pair"),
+        });
+        let advance = stmt(ast::StmtKind::Assign {
+            target: ident(VALUES),
+            index: None,
+            field: None,
+            op: None,
+            value: name("#rest"),
+        });
+        let some = ast::MatchArm {
+            pats: vec![pattern(ast::PatKind::Variant {
+                path: Box::new(ast::VariantPath {
+                    enum_name: ident("Option"),
+                    variant: ident("Some"),
+                }),
+                args: vec![bind("#pair")],
+            })],
+            body: block(vec![
+                parts,
+                advance,
+                stmt(ast::StmtKind::Block(body.clone())),
+            ]),
+            span,
+        };
+        let none = ast::MatchArm {
+            pats: vec![bind("None")],
+            body: block(vec![stmt(ast::StmtKind::Break)]),
+            span,
+        };
+        let next = expr(ast::ExprKind::Call {
+            callee: ident("iter__next"),
+            args: vec![name(VALUES)],
+        });
+        let turn = stmt(ast::StmtKind::Match {
+            scrutinee: next,
+            arms: vec![some, none],
+        });
+        let all = stmt(ast::StmtKind::Loop {
+            body: block(vec![turn]),
+        });
+
+        let slot = self.hidden_slot();
+        self.scopes.push(HashMap::new());
+        let ty = Some(values.ty.clone());
+        self.declare(VALUES, span, slot, ty, true, span.end);
+        let all = self.stmts(std::slice::from_ref(&all));
+        self.scopes.pop();
+        let mut stmts = vec![hir::Stmt {
+            kind: hir::StmtKind::Let { slot, init: values },
+            span,
+        }];
+        stmts.extend(all);
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Block(stmts),
+            span,
+        })
+    }
+
     fn for_stmt(
         &mut self,
         var: &ast::Ident,
@@ -3838,6 +3958,12 @@ impl Checker {
     ) -> Option<hir::Stmt> {
         let iter = self.expr(iter);
         let end = end.map(|e| self.expr(e));
+        if let Some(values) = &iter {
+            let lazy = matches!(&values.ty, Type::Struct(n) if n.starts_with("Iter<"));
+            if lazy && end.is_none() && self.fns.contains_key("iter__next") {
+                return self.for_lazy(var, iter?, body, span);
+            }
+        }
         let (src, start, elem_ty, bound) = match (iter?, end) {
             (a, Some(b)) => {
                 let b = b?;

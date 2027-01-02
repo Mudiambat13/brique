@@ -710,7 +710,10 @@ impl Walker<'_> {
         if let Some(t) = &d.ty {
             self.type_ref(t);
         }
+        // a constant is computed before the program runs: it sees no variable
+        let top = std::mem::take(&mut self.top);
         self.expr(&d.value);
+        self.top = top;
     }
 
     fn block(&mut self, b: &Block) {

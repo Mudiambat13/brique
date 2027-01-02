@@ -828,7 +828,7 @@ fn cmd_doc(args: &[String]) -> u8 {
     let modules: Vec<_> = file
         .parts()
         .iter()
-        .filter(|p| !p.external)
+        .filter(|p| !p.external && !brique_compiler::is_library(&p.name))
         .map(|p| brique_doc::document(&p.module, &file.text()[p.start..p.end]))
         .collect();
     let md = brique_doc::render(&title, &modules);

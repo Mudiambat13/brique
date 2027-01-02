@@ -1,0 +1,55 @@
+// lazy sequences: nothing is computed before it is asked for
+let squares = iter_map(iter_from(1), |x| x * x);
+let even = iter_filter(squares, |x| x % 2 == 0);
+print(iter_list(iter_take(even, 3)));
+print(iter_list(iter(["a", "b", "c"])));
+print(iter_list(iter_skip(iter_take_while(iter_from(0), |n| n < 6), 4)));
+print(iter_list(iter_take(iter_repeat(1, |n| n * 3), 5)));
+print(iter_list(iter_map(iter_take(iter_from(0), 3), |n| "n{n}")));
+
+for x in even {
+    if x > 100 {
+        break;
+    }
+    if x % 3 == 0 {
+        continue;
+    }
+    print(x);
+}
+for word in iter(["x", "y"]) {
+    for n in iter_take(iter_from(0), 2) {
+        print("{word}{n}");
+    }
+}
+
+// each value is computed once, and only if it is needed
+fn noisy(n: Int) -> Int {
+    print("computing {n}");
+    return n;
+}
+let quiet = iter_map(iter_from(1), noisy);
+print("made");
+print(iter_list(iter_take(quiet, 2)));
+
+fn first_over(values: Iter<Int>, limit: Int) -> Option<Int> {
+    for v in values {
+        if v > limit {
+            return Some(v);
+        }
+    }
+    return None;
+}
+print(first_over(iter_from(0), 41));
+
+// long sequences do not exhaust the stack
+match iter_next(iter_skip(iter_from(0), 100000)) {
+    Some(pair) => {
+        let (x, rest) = pair;
+        print(x);
+    }
+    None => {
+        print("none");
+    }
+}
+print(len(iter_list(iter_filter(iter_take(iter_from(0), 100000), |n| n % 2 == 0))));
+print(iter_list(iter_filter(iter_take(iter_from(0), 100000), |n| n > 99998)));

@@ -39,6 +39,25 @@ pub const STANDARD_MODULES: &[&str] = &[
     "json",
 ];
 
+/// The lazy sequences, written in BRIQUE.
+const ITERATORS: &str = include_str!("iter.bq");
+/// How the file is shown in messages.
+const ITERATORS_NAME: &str = "<iterators>";
+
+/// Is this file of a program one of ours, not one of its own?
+pub fn is_library(name: &str) -> bool {
+    name == ITERATORS_NAME
+}
+
+/// Adds what is written in BRIQUE to a program that may use it: a program that
+/// does not stays as it is.
+pub fn add_libraries(source: &mut SourceFile) {
+    let text = source.text();
+    if ["Iter<", "iter(", "iter_"].iter().any(|w| text.contains(w)) {
+        source.add_part(ITERATORS_NAME, ITERATORS);
+    }
+}
+
 fn read_text(path: &Path) -> Result<String, String> {
     let bytes =
         std::fs::read(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
@@ -259,6 +278,7 @@ pub fn load_project_over(
     for (i, (external, imports)) in imports.into_iter().enumerate() {
         source.set_imports(i, external, imports);
     }
+    add_libraries(&mut source);
     Ok(source)
 }
 
@@ -347,6 +367,9 @@ fn merge(file: &SourceFile) -> (brique_ast::Program, Vec<Diagnostic>) {
                 );
             }
         }
+        if part.name == ITERATORS_NAME {
+            keep_theirs(&merged, &mut prog);
+        }
         merged.funcs.append(&mut prog.funcs);
         merged.consts.append(&mut prog.consts);
         merged.structs.append(&mut prog.structs);
@@ -358,6 +381,25 @@ fn merge(file: &SourceFile) -> (brique_ast::Program, Vec<Diagnostic>) {
     }
     add_json(&mut merged, file.text());
     (merged, diags)
+}
+
+/// What the program declares wins over what a library of ours declares under
+/// the same name.
+fn keep_theirs(program: &brique_ast::Program, library: &mut brique_ast::Program) {
+    let types: HashSet<&str> = (program.structs.iter().map(|d| d.name.name.as_str()))
+        .chain(program.enums.iter().map(|d| d.name.name.as_str()))
+        .chain(program.traits.iter().map(|d| d.name.name.as_str()))
+        .collect();
+    if library
+        .structs
+        .iter()
+        .any(|d| types.contains(&*d.name.name))
+    {
+        *library = brique_ast::Program::default();
+        return;
+    }
+    let functions: HashSet<&str> = program.funcs.iter().map(|f| f.name.name.as_str()).collect();
+    library.funcs.retain(|f| !functions.contains(&*f.name.name));
 }
 
 /// Declare the built-in enum `Json` in a program that may use it. A program that
@@ -394,6 +436,11 @@ pub fn analyze(file: &SourceFile) -> Analysis {
     let (result, types) = brique_semantics::check_and_note(&program);
     // it is nowhere in the text
     program.enums.retain(|e| !brique_semantics::is_json_type(e));
+    // nor are these in a file of the program: to an editor they are built in
+    if let Some(ours) = file.parts().iter().find(|p| is_library(&p.name)) {
+        program.funcs.retain(|f| f.span.start < ours.start);
+        program.structs.retain(|s| s.span.start < ours.start);
+    }
     let syntax_errors = syntax.len();
     let diagnostics = if !syntax.is_empty() {
         syntax // what follows from a missing part is noise

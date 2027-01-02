@@ -68,6 +68,16 @@ Everything is there without any import. A function of your program with the same
 | `sum(list: List<Int>) -> Int`<br>`sum(list: List<Float>) -> Float` | The total; 0 when empty. |
 | `range(start: Int, end: Int) -> List<Int>` | The integers from `start` up to, but not including, `end`. |
 | `slice(list: List<T>, start: Int, count: Int) -> List<T>` | `count` elements from `start`. |
+| `iter(list: List<T>) -> Iter<T>` | The elements of a list, one by one, when asked for. |
+| `iter_from(start: Int) -> Iter<Int>` | `start`, `start + 1` and so on without end. |
+| `iter_repeat(first: T, then: fn(T) -> T) -> Iter<T>` | `first`, then what the function gives from the value before, without end. |
+| `iter_map(values: Iter<T>, change: fn(T) -> U) -> Iter<U>` | Each value changed, only when it is asked for. |
+| `iter_filter(values: Iter<T>, keep: fn(T) -> Bool) -> Iter<T>` | The values for which the function is true. |
+| `iter_take(values: Iter<T>, count: Int) -> Iter<T>` | At most `count` values. |
+| `iter_take_while(values: Iter<T>, holds: fn(T) -> Bool) -> Iter<T>` | The values until the first for which the function is false. |
+| `iter_skip(values: Iter<T>, count: Int) -> Iter<T>` | All but the first `count` values. |
+| `iter_next(values: Iter<T>) -> Option<(T, Iter<T>)>` | The first value and what follows it, or `None`. |
+| `iter_list(values: Iter<T>) -> List<T>` | All the values in a list; cut an endless sequence first. |
 
 ## Math
 
@@ -235,5 +245,4 @@ Everything is there without any import. A function of your program with the same
 
 ## Not there yet
 
-- Lazy iterators.
 - Threads and synchronisation: `async` tasks share one thread.

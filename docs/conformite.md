@@ -60,7 +60,8 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | `Int`, `Float64`, `Bool`, `String`, `Unit` | ✅ | dépassement d'entier = erreur |
 | `UInt`, `Int8` à `Int64`, `UInt8` à `UInt64`, `Float32`, `Char`, `Byte` | ✅ | `Int64`, `UInt64` et `Byte` sont d'autres noms de `Int`, `UInt` et `UInt8` |
 | `List`, `Map`, `Set`, tuples | ✅ | |
-| `Array`, itérateurs | ❌ | |
+| Itérateurs | ✅ | `Iter<T>`, paresseux |
+| `Array` | ❌ | |
 | `if`/`else if`, `for`, `while`, `loop`, `break`, `continue` | ✅ | |
 | Fonctions, retours, récursion | ✅ | |
 | Fonctions génériques | ✅ | types déduits, jamais écrits à l'appel |
@@ -125,7 +126,7 @@ cahier, marchent aussi.
 | Module | État | Manque |
 |---|---|---|
 | Core | ✅ | les autres types numériques sont comptés au §6 |
-| Collections | 🟡 | itérateurs |
+| Collections | ✅ | |
 | Math | ✅ | |
 | Strings | ✅ | |
 | IO | ✅ | |

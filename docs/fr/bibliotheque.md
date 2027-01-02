@@ -68,6 +68,16 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 | `sum(list: List<Int>) -> Int`<br>`sum(list: List<Float>) -> Float` | Le total ; 0 si la liste est vide. |
 | `range(start: Int, end: Int) -> List<Int>` | Les entiers de `start` jusqu'à `end`, non compris. |
 | `slice(list: List<T>, start: Int, count: Int) -> List<T>` | `count` éléments à partir de `start`. |
+| `iter(list: List<T>) -> Iter<T>` | Les éléments d’une liste, un par un, à la demande. |
+| `iter_from(start: Int) -> Iter<Int>` | `start`, `start + 1` et ainsi de suite, sans fin. |
+| `iter_repeat(first: T, then: fn(T) -> T) -> Iter<T>` | `first`, puis ce que la fonction donne à partir de la valeur précédente, sans fin. |
+| `iter_map(values: Iter<T>, change: fn(T) -> U) -> Iter<U>` | Chaque valeur transformée, seulement quand on la demande. |
+| `iter_filter(values: Iter<T>, keep: fn(T) -> Bool) -> Iter<T>` | Les valeurs pour lesquelles la fonction est vraie. |
+| `iter_take(values: Iter<T>, count: Int) -> Iter<T>` | Au plus `count` valeurs. |
+| `iter_take_while(values: Iter<T>, holds: fn(T) -> Bool) -> Iter<T>` | Les valeurs jusqu’à la première pour laquelle la fonction est fausse. |
+| `iter_skip(values: Iter<T>, count: Int) -> Iter<T>` | Tout sauf les `count` premières valeurs. |
+| `iter_next(values: Iter<T>) -> Option<(T, Iter<T>)>` | La première valeur et la suite, ou `None`. |
+| `iter_list(values: Iter<T>) -> List<T>` | Toutes les valeurs dans une liste ; coupez d’abord une séquence sans fin. |
 
 ## Mathématiques
 
@@ -235,5 +245,4 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 
 ## Pas encore là
 
-- Itérateurs paresseux.
 - Threads et synchronisation : les tâches `async` partagent un seul fil.

@@ -43,7 +43,8 @@ impl Session {
     /// Compile and run `source + extra`; the program's whole output on success.
     fn execute(&self, extra: &str) -> Result<(String, Journal), String> {
         let text = format!("{}{}", self.source, extra);
-        let file = SourceFile::new("<repl>", text);
+        let mut file = SourceFile::new("<repl>", text);
+        brique_compiler::add_libraries(&mut file);
         let module = compile_verified(&file).map_err(|diags| {
             diags
                 .iter()

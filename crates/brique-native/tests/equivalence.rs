@@ -312,7 +312,8 @@ fn whole_corpus_agrees() {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap();
-            let file = SourceFile::new(path.display().to_string(), text);
+            let mut file = SourceFile::new(path.display().to_string(), text);
+            brique_compiler::add_libraries(&mut file);
             let n = native(&file).unwrap_or_else(|| panic!("refused: {}", path.display()));
             assert_eq!(vm(&file), n, "{}", path.display());
             compared += 1;

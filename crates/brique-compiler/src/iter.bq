@@ -1,0 +1,136 @@
+// Lazy sequences. This file is added to the programs that use them.
+
+// `step` gives the first value and what follows it, only when it is called.
+struct Iter<T> {
+    step: fn() -> Option<(T, Iter<T>)>,
+}
+
+fn iter__next<T>(values: Iter<T>) -> Option<(T, Iter<T>)> {
+    let step = values.step;
+    return step();
+}
+
+// The first value and what follows it.
+fn iter_next<T>(values: Iter<T>) -> Option<(T, Iter<T>)> {
+    return iter__next(values);
+}
+
+fn iter<T>(list: List<T>) -> Iter<T> {
+    return iter__at(list, 0);
+}
+
+fn iter__at<T>(list: List<T>, index: Int) -> Iter<T> {
+    return Iter { step: || -> Option<(T, Iter<T>)> {
+        if index < len(list) {
+            return Some((list[index], iter__at(list, index + 1)));
+        }
+        return None;
+    } };
+}
+
+fn iter_from(start: Int) -> Iter<Int> {
+    return Iter { step: || -> Option<(Int, Iter<Int>)> {
+        return Some((start, iter_from(start + 1)));
+    } };
+}
+
+fn iter_repeat<T>(first: T, then: fn(T) -> T) -> Iter<T> {
+    return Iter { step: || -> Option<(T, Iter<T>)> {
+        return Some((first, iter_repeat(then(first), then)));
+    } };
+}
+
+fn iter_map<T, U>(values: Iter<T>, change: fn(T) -> U) -> Iter<U> {
+    return Iter { step: || -> Option<(U, Iter<U>)> {
+        match iter__next(values) {
+            Some(pair) => {
+                let (first, rest) = pair;
+                return Some((change(first), iter_map(rest, change)));
+            }
+            None => { return None; }
+        }
+    } };
+}
+
+fn iter_filter<T>(values: Iter<T>, keep: fn(T) -> Bool) -> Iter<T> {
+    return Iter { step: || -> Option<(T, Iter<T>)> {
+        var left = values;
+        loop {
+            match iter__next(left) {
+                Some(pair) => {
+                    let (first, rest) = pair;
+                    if keep(first) {
+                        return Some((first, iter_filter(rest, keep)));
+                    }
+                    left = rest;
+                }
+                None => { return None; }
+            }
+        }
+    } };
+}
+
+fn iter_take<T>(values: Iter<T>, count: Int) -> Iter<T> {
+    return Iter { step: || -> Option<(T, Iter<T>)> {
+        if count <= 0 {
+            return None;
+        }
+        match iter__next(values) {
+            Some(pair) => {
+                let (first, rest) = pair;
+                return Some((first, iter_take(rest, count - 1)));
+            }
+            None => { return None; }
+        }
+    } };
+}
+
+fn iter_take_while<T>(values: Iter<T>, holds: fn(T) -> Bool) -> Iter<T> {
+    return Iter { step: || -> Option<(T, Iter<T>)> {
+        match iter__next(values) {
+            Some(pair) => {
+                let (first, rest) = pair;
+                if holds(first) {
+                    return Some((first, iter_take_while(rest, holds)));
+                }
+                return None;
+            }
+            None => { return None; }
+        }
+    } };
+}
+
+fn iter_skip<T>(values: Iter<T>, count: Int) -> Iter<T> {
+    return Iter { step: || -> Option<(T, Iter<T>)> {
+        var left = values;
+        var more = count;
+        while more > 0 {
+            match iter__next(left) {
+                Some(pair) => {
+                    let (first, rest) = pair;
+                    left = rest;
+                    more -= 1;
+                }
+                None => { return None; }
+            }
+        }
+        return iter__next(left);
+    } };
+}
+
+// All the values, in a list. An endless sequence must be cut first.
+fn iter_list<T>(values: Iter<T>) -> List<T> {
+    var found: List<T> = [];
+    var left = values;
+    loop {
+        match iter__next(left) {
+            Some(pair) => {
+                let (first, rest) = pair;
+                push(found, first);
+                left = rest;
+            }
+            None => { break; }
+        }
+    }
+    return found;
+}

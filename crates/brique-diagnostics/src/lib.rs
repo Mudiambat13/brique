@@ -143,6 +143,24 @@ impl SourceFile {
     /// Combine several files (`(display name, module name, text)`; the first is
     /// the entry file) into one offset space. Parts are separated by a newline
     /// so no span can straddle two files.
+    /// Adds a file of the entry module after the others.
+    pub fn add_part(&mut self, name: &str, text: &str) {
+        self.text.push('\n');
+        let start = self.text.len();
+        self.line_starts.push(start);
+        self.text.push_str(text);
+        let lines = text.bytes().enumerate().filter(|(_, b)| *b == b'\n');
+        self.line_starts.extend(lines.map(|(i, _)| start + i + 1));
+        self.parts.push(Part {
+            name: name.to_string(),
+            module: String::new(),
+            start,
+            end: self.text.len(),
+            external: false,
+            imports: HashMap::new(),
+        });
+    }
+
     pub fn from_parts(files: Vec<(String, String, String)>) -> Self {
         let mut text = String::new();
         let mut parts = Vec::new();
