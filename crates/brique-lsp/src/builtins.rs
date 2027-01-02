@@ -185,7 +185,6 @@ pub const FUNCTIONS: &[Builtin] = &[
     b("zone_offset", "zone_offset(zone: String, time: Int) -> Result<Int, String>", "Milliseconds that the clocks of a zone such as `Africa/Lubumbashi` are ahead of universal time at that moment."),
     b("local_zone", "local_zone() -> String", "The time zone of this computer, or `UTC` if it is not known."),
     b("format_date_in", "format_date_in(time: Int, zone: String) -> Result<String, String>", "The date and time on the clocks of a zone, as `2027-01-02T08:26:00+02:00`."),
-    b("Process", "Process", "A program started by `start_command`, still running or ended."),
     b("pow", "pow(x: Float, y: Float) -> Float", "`x` to the power `y`."),
     b("asin", "asin(x: Float) -> Float", "Angle, in radians, whose sine is `x`."),
     b("acos", "acos(x: Float) -> Float", "Angle, in radians, whose cosine is `x`."),
@@ -464,6 +463,11 @@ pub const TYPES: &[Builtin] = &[
     ),
     b("Sqlite", "Sqlite", "An open SQLite database."),
     b("UdpSocket", "UdpSocket", "Sends and receives UDP messages."),
+    b(
+        "Process",
+        "Process",
+        "A program started by `start_command`, still running or ended.",
+    ),
     b(
         "Task",
         "Task<T>",
