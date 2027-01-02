@@ -170,7 +170,7 @@ philosophie du langage (aussi en anglais). Les exemples complets sont listés da
 ## Sections 19 et 20 : jalons et Git
 
 Le cahier ne considère un jalon terminé que lorsque ses tests d'acceptation
-passent. Les tags 0.5.0 à 0.22.0 couvrent des périmètres réduits.
+passent. Les tags 0.5.0 à 0.23.0 couvrent des périmètres réduits.
 
 | Jalon | État | Manque |
 |---|---|---|
@@ -187,7 +187,6 @@ passent. Les tags 0.5.0 à 0.22.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Publier la 0.23.0.
-2. Ensuite : variables globales lisibles depuis les modules, plafond de mémoire.
-3. Avant la 1.0.0 : BRIQUE IR, compilation croisée, spécification figée et
+1. Ensuite : variables globales lisibles depuis les modules, plafond de mémoire.
+2. Avant la 1.0.0 : BRIQUE IR, compilation croisée, spécification figée et
    politique de compatibilité.

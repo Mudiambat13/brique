@@ -6,6 +6,11 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.23.0] - 2027-01-02
+
+Tasks can be cancelled, the compiler points at code that does nothing, and compiled
+programs no longer keep memory after an error.
+
 The bytecode format is now version 28: `.bbc` files from 0.22.0 must be recompiled.
 
 ### Added
