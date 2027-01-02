@@ -487,6 +487,16 @@ impl Stack<'_> {
                 let text = self.pop_str()?;
                 self.text(crate::secret::sha256(&text))?
             }
+            IoFn::TotpCode => {
+                let time = self.pop_int()?;
+                let secret = self.pop_str()?;
+                let r = match crate::secret::totp(&secret, time) {
+                    Ok(code) => Ok(self.text(code)?),
+                    Err(e) => Err(e),
+                };
+                self.push_result(r);
+                return Ok(());
+            }
             IoFn::SecretToken => {
                 self.push_result(crate::secret::token().map(|t| Value::Str(Rc::from(t))));
                 return Ok(());

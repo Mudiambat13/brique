@@ -503,6 +503,7 @@ in the file, a call waits up to 5 seconds. The other tasks do not run during a c
 | `password_check(password, kept)` | String, String → Result<Bool, String> | `Err` if `kept` does not come from `password_hash` |
 | `secret_token()` | → Result<String, String> | 64 letters and digits that nobody can guess, from the system |
 | `sha256(text)` | String → String | the SHA-256 of a text, in hexadecimal; fast, so not for passwords |
+| `totp_code(key, time)` | String, Int → Result | the six digits of an authentication application |
 
 Never keep a password itself. `password_hash` uses PBKDF2-HMAC-SHA256 with 600,000 rounds
 and a random salt: two hashes of one password are different, and finding it again takes

@@ -11,7 +11,7 @@ predictable execution and a verified bytecode architecture. It has its own
 lexer, parser, type checker, bytecode format, verifier and virtual machine, a
 native backend powered by Cranelift, and its own package manager, Stone.
 
-> **Status:** 0.25.0, before the first stable release. Until 1.0.0, any version
+> **Status:** 0.26.0, before the first stable release. Until 1.0.0, any version
 > may change the language: see the [changelog](CHANGELOG.md).
 
 ```rust bq
@@ -631,7 +631,8 @@ examples of this page are run by the tests.
 | 0.22.0 | Workers, lazy iterators, running programs, time zones, `https` server | ✅ |
 | 0.23.0 | Dead code warnings, cancelling tasks, benchmarks, the philosophy | ✅ |
 | 0.24.0 | A memory cap, `--max-memory` | ✅ |
-| 0.25.0 | Windows programs made on Linux and macOS | ✅ |
+| 0.25.0 | `totp_code`, for two-factor authentication | ✅ |
+| 0.26.0 | Windows programs made on Linux and macOS | ✅ |
 | 1.0.0 | Stable language | Planned |
 
 Next: more examples.

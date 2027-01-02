@@ -131,6 +131,7 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 | `pad_right(text: String, width: Int, fill: String) -> String` | Ajoute `fill`, un caractère, après le texte jusqu'à `width` caractères. |
 | `repeat(text: String, times: Int) -> String` | Le texte, ce nombre de fois. |
 | `sha256(text: String) -> String` | Le SHA-256 d'un texte, en hexadécimal. Pas pour les mots de passe : voir `password_hash`. |
+| `totp_code(secret: String, time: Int) -> Result<String, String>` | Les six chiffres qu'affiche une application d'authentification à cet instant (comme `now()`), pour une clé en base 32 (RFC 6238). |
 
 ## Entrées et sorties
 

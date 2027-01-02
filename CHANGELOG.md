@@ -6,7 +6,7 @@ release may change the language.
 
 ## [Unreleased]
 
-## [0.25.0] - 2027-01-02
+## [0.26.0] - 2027-01-02
 
 A Windows program can now be made on Linux or macOS. The bytecode format does not
 change.
@@ -14,6 +14,14 @@ change.
 ### Added
 - Windows programs made on Linux and macOS: `brique target add windows`, then
   `brique build --target windows`.
+
+## [0.25.0] - 2027-01-02
+
+The codes of authentication applications. The bytecode format is now version 29: `.bbc`
+files from 0.24.0 must be recompiled.
+
+### Added
+- `totp_code`, the six digits of RFC 6238, for two-factor authentication.
 
 ## [0.24.0] - 2027-01-02
 

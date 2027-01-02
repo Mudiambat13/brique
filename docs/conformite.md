@@ -170,7 +170,7 @@ philosophie du langage (aussi en anglais). Les exemples complets sont listés da
 ## Sections 19 et 20 : jalons et Git
 
 Le cahier ne considère un jalon terminé que lorsque ses tests d'acceptation
-passent. Les tags 0.5.0 à 0.25.0 couvrent des périmètres réduits.
+passent. Les tags 0.5.0 à 0.26.0 couvrent des périmètres réduits.
 
 | Jalon | État | Manque |
 |---|---|---|

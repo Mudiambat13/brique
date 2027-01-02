@@ -131,6 +131,7 @@ Everything is there without any import. A function of your program with the same
 | `pad_right(text: String, width: Int, fill: String) -> String` | Adds `fill`, one character, after the text up to `width` characters. |
 | `repeat(text: String, times: Int) -> String` | The text, this many times. |
 | `sha256(text: String) -> String` | The SHA-256 of a text, in hexadecimal. Not for passwords: see `password_hash`. |
+| `totp_code(secret: String, time: Int) -> Result<String, String>` | The six digits that an authentication application shows at this time (as `now()`), for a key in base 32 (RFC 6238). |
 
 ## Input and output
 
