@@ -179,7 +179,7 @@ passent. Les tags 0.5.0 à 0.22.0 couvrent des périmètres réduits.
 | 0.6.0 IR typée | 🟡 | BRIQUE IR, analyse du code mort |
 | 0.7.0 Natif | 🟡 | autres cibles |
 | 0.8.0 Outils | ✅ | |
-| 0.9.0 Runtime | 🟡 | serveur `https`, parallélisme |
+| 0.9.0 Runtime | ✅ | |
 | 1.0.0 Stable | ❌ | spécification figée, politique de compatibilité |
 
 - ✅ Commits conventionnels, aucun artefact de build versionné.
@@ -187,4 +187,8 @@ passent. Les tags 0.5.0 à 0.22.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. D'autres exemples.
+1. 0.23.0 : avertissements pour le code mort, annulation des tâches `async`,
+   benchmarks et tests de propriétés, philosophie du langage et exemples.
+2. Ensuite : variables globales lisibles depuis les modules, plafond de mémoire.
+3. Avant la 1.0.0 : BRIQUE IR, compilation croisée, spécification figée et
+   politique de compatibilité.
