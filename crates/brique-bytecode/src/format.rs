@@ -24,7 +24,7 @@ use std::fmt;
 use crate::{CType, Const, EnumDef, ExternDef, Function, LineEntry, Module, StructDef, VariantDef};
 
 pub const MAGIC: [u8; 4] = *b"BQBC";
-pub const FORMAT_VERSION: u16 = 26;
+pub const FORMAT_VERSION: u16 = 27;
 
 const TAG_STR: u8 = 1;
 

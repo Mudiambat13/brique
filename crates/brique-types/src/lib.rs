@@ -228,10 +228,18 @@ pub enum StrFn {
     Bytes = 18,
     /// `from_chars(List<Char>) -> String`
     FromChars = 19,
+    /// `fixed(Float, Int) -> String`: with this number of decimals
+    Fixed = 20,
+    /// `pad_left(String, Int, String) -> String`: filled before, up to a width
+    PadLeft = 21,
+    /// `pad_right(String, Int, String) -> String`: filled after, up to a width
+    PadRight = 22,
+    /// `repeat(String, Int) -> String`
+    Repeat = 23,
 }
 
 impl StrFn {
-    pub const ALL: [StrFn; 20] = [
+    pub const ALL: [StrFn; 24] = [
         StrFn::Len,
         StrFn::Contains,
         StrFn::StartsWith,
@@ -252,6 +260,10 @@ impl StrFn {
         StrFn::Chars,
         StrFn::Bytes,
         StrFn::FromChars,
+        StrFn::Fixed,
+        StrFn::PadLeft,
+        StrFn::PadRight,
+        StrFn::Repeat,
     ];
 
     pub fn code(self) -> u8 {
@@ -287,8 +299,10 @@ impl StrFn {
             | StrFn::EndsWith
             | StrFn::Find
             | StrFn::Split
-            | StrFn::Join => 2,
-            StrFn::Substr | StrFn::Replace => 3,
+            | StrFn::Join
+            | StrFn::Fixed
+            | StrFn::Repeat => 2,
+            StrFn::Substr | StrFn::Replace | StrFn::PadLeft | StrFn::PadRight => 3,
         }
     }
 }
@@ -1059,7 +1073,7 @@ mod tests {
             assert_eq!(StrFn::from_code(f.code()), Some(*f));
             assert!((1..=3).contains(&f.arity()));
         }
-        assert_eq!(StrFn::from_code(20), None);
+        assert_eq!(StrFn::from_code(24), None);
     }
 
     #[test]

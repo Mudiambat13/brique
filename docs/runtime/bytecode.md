@@ -92,7 +92,7 @@ remaining input are rejected.
 | ATTEMPT | B9 | | closure → `Ok` of its value, or `Err` with the message of the run-time error that stopped it. Neither `exit` nor the instruction limit is an error for it |
 | CALL_VALUE | B6 | u8 n | closure, a₀ … aₙ₋₁ → result |
 | LIST | AC | u8 function | like STR for lists: Sort 0, Reverse 1, SumInt 2, SumFloat 3, MinInt 4, MaxInt 5, MinFloat 6, MaxFloat 7, Range 8, Slice 9, SortBy 10 (the list, then the keys), Unique 11, Flatten 12, Zip 13 |
-| STR | AB | u8 function | pops the function's arguments (first one deepest), pushes the result: Len 0, Contains 1, StartsWith 2, EndsWith 3, Find 4, Substr 5, ToUpper 6, ToLower 7, Trim 8, Replace 9, Split 10, Join 11, IntToStr 12, FloatToStr 13, BoolToStr 14, ParseInt 15 (pushes a `Result`), IsInt 16, chars 17, bytes 18, from_chars 19 |
+| STR | AB | u8 function | pops the function's arguments (first one deepest), pushes the result: Len 0, Contains 1, StartsWith 2, EndsWith 3, Find 4, Substr 5, ToUpper 6, ToLower 7, Trim 8, Replace 9, Split 10, Join 11, IntToStr 12, FloatToStr 13, BoolToStr 14, ParseInt 15 (pushes a `Result`), IsInt 16, chars 17, bytes 18, from_chars 19, fixed 20, pad_left 21, pad_right 22, repeat 23 |
 | ASSERT_FAIL | AA | u32 const | (raises the run-time error `AssertionFailed` with the string constant as message; emitted after `JUMP_IF_TRUE ok` by `assert`) |
 | JUMP_IF_NOT_LT / LE / GT / GE | A6 / A7 / A8 / A9 | u32 target | a b → (jumps if the comparison is false) |
 
@@ -107,7 +107,7 @@ comparisons, `NEG` and `NOT` (never an operation that would fail at run time).
 Because the step limit counts
 executed instructions, optimized code uses fewer steps than unoptimized code.
 The VM predecodes each function once into an instruction array. Versions 7 to 10
-files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`, 16 `UNWRAP`, the `Result` enum and `IO` returning it, 17 `STR` ParseInt returning it, 18 `SHOW` and the globals, 19 the system functions of `IO`, 20 `IO_START`, 21 `JSON`, 22 `ATTEMPT`, and passwords in `IO`, 23 `sha256`, `remote_address` and the databases, 24 `http_receive` and `image_clean`, 25 `image_resize`, 26 the list and math functions of 0.21).
+files are no longer readable (version 9 added `ASSERT_FAIL`, 10 `STR`, 11 `LIST`, 12 `MATH`, 13 `IO`, 14 `CALL_EXTERN` and the extern table, 15 `SPAWN`/`AWAIT`/`YIELD`, 16 `UNWRAP`, the `Result` enum and `IO` returning it, 17 `STR` ParseInt returning it, 18 `SHOW` and the globals, 19 the system functions of `IO`, 20 `IO_START`, 21 `JSON`, 22 `ATTEMPT`, and passwords in `IO`, 23 `sha256`, `remote_address` and the databases, 24 `http_receive` and `image_clean`, 25 `image_resize`, 26 the list and math functions of 0.21, 27 the text formatting of 0.22).
 
 Enums have a table like structs (name, and variants with payload sizes), placed
 between the struct table and the function table. Payload values are read with

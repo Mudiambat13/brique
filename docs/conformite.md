@@ -127,7 +127,7 @@ cahier, marchent aussi.
 | Core | ✅ | les autres types numériques sont comptés au §6 |
 | Collections | 🟡 | itérateurs |
 | Math | ✅ | |
-| Strings | 🟡 | formatage (l'interpolation existe) |
+| Strings | ✅ | |
 | IO | ✅ | |
 | Filesystem | ✅ | |
 | Networking | 🟡 | serveur `https` |

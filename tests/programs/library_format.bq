@@ -1,0 +1,17 @@
+// Text made to measure: decimals and widths.
+print(fixed(3.14159, 2));
+print(fixed(2.5, 0));
+print(fixed(1250.0, 2));
+print(fixed(-0.001, 2));
+print(fixed(-1.25, 1));
+print("[{pad_left("42", 6, " ")}]");
+print("[{pad_right("riz", 6, ".")}]");
+print(pad_left("abcdef", 3, " "));
+print(pad_left("é", 3, "è"));
+print(repeat("ab", 3));
+print("[{repeat("", 1000000000000)}]");
+print("[{repeat("x", 0)}]");
+for item in [("riz", 2500.0), ("huile", 7800.5)] {
+    let (name, price) = item;
+    print("{pad_right(name, 8, " ")}{pad_left(fixed(price, 2), 10, " ")} FC");
+}

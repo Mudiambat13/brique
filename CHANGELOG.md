@@ -6,6 +6,11 @@ release may change the language.
 
 ## [Unreleased]
 
+The bytecode format is now version 27: `.bbc` files from 0.21.0 must be recompiled.
+
+### Added
+- `fixed`, `pad_left`, `pad_right` and `repeat`, to lay out prices and tables.
+
 ## [0.21.0] - 2027-01-02
 
 More of the standard library, and a page that lists it.

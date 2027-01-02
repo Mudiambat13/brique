@@ -116,6 +116,10 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 | `replace(text: String, from: String, to: String) -> String` | Remplace chaque `from`. |
 | `split(text: String, separator: String) -> List<String>` | Les parties entre les séparateurs. |
 | `join(parts: List<String>, separator: String) -> String` | Les parties avec un séparateur entre elles. |
+| `fixed(x: Float, decimals: Int) -> String` | Le nombre avec ce nombre de décimales, de 0 à 17 ; une moitié exacte va vers le chiffre pair : `fixed(2.5, 0)` donne `2`. |
+| `pad_left(text: String, width: Int, fill: String) -> String` | Ajoute `fill`, un caractère, avant le texte jusqu'à `width` caractères. |
+| `pad_right(text: String, width: Int, fill: String) -> String` | Ajoute `fill`, un caractère, après le texte jusqu'à `width` caractères. |
+| `repeat(text: String, times: Int) -> String` | Le texte, ce nombre de fois. |
 | `sha256(text: String) -> String` | Le SHA-256 d'un texte, en hexadécimal. Pas pour les mots de passe : voir `password_hash`. |
 
 ## Entrées et sorties
@@ -220,7 +224,6 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 ## Pas encore là
 
 - Itérateurs paresseux.
-- Formatage avancé (largeur, décimales) : l'interpolation `"{x}"` existe.
 - Serveur `https`.
 - Threads et synchronisation : les tâches `async` partagent un seul fil.
 - Processus en arrière-plan ou avec une entrée, fuseaux horaires.

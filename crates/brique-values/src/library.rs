@@ -791,12 +791,77 @@ impl Stack<'_> {
         Ok(())
     }
 
+    /// `count` pieces of `size` bytes, if a text can be that long.
+    fn room(&self, count: i64, size: usize) -> Result<usize, Fault> {
+        let count = usize::try_from(count).map_err(|_| self.bounds.too_large())?;
+        match count.checked_mul(size) {
+            Some(bytes) if size == 0 || bytes <= self.bounds.max_collection_len => Ok(count),
+            None if size == 0 => Ok(count),
+            _ => Err(self.bounds.too_large()),
+        }
+    }
+
     /// The string library functions (`STR` instruction).
     pub fn str_call(&mut self, f: StrFn) -> Result<(), Fault> {
         match f {
             StrFn::Len => {
                 let s = self.pop_str()?;
                 self.stack.push(Value::Int(s.chars().count() as i64));
+            }
+            StrFn::Fixed => {
+                let decimals = self.pop_int()?;
+                let x = self.pop_float()?;
+                if !(0..=17).contains(&decimals) {
+                    return Err(fault(
+                        RuntimeErrorKind::IndexOutOfBounds,
+                        format!("`fixed` takes from 0 to 17 decimals, not {decimals}"),
+                    ));
+                }
+                let mut text = format!("{x:.*}", decimals as usize);
+                // what rounds to nothing has no sign
+                if text.starts_with('-') && text.chars().all(|c| matches!(c, '-' | '0' | '.')) {
+                    text.remove(0);
+                }
+                self.stack.push(Value::Str(Rc::from(text)));
+            }
+            StrFn::PadLeft | StrFn::PadRight => {
+                let fill = self.pop_str()?;
+                let width = self.pop_int()?;
+                let s = self.pop_str()?;
+                let mut fills = fill.chars();
+                let (Some(c), None) = (fills.next(), fills.next()) else {
+                    return Err(fault(
+                        RuntimeErrorKind::IndexOutOfBounds,
+                        "the filling of `pad_left` and `pad_right` is one character",
+                    ));
+                };
+                let missing = width.saturating_sub(s.chars().count() as i64).max(0);
+                let missing = self.room(missing, c.len_utf8())?;
+                let filling: String = std::iter::repeat_n(c, missing).collect();
+                let text = if f == StrFn::PadLeft {
+                    filling + &s
+                } else {
+                    s.to_string() + &filling
+                };
+                self.stack.push(Value::Str(Rc::from(text)));
+            }
+            StrFn::Repeat => {
+                let times = self.pop_int()?;
+                let s = self.pop_str()?;
+                if times < 0 {
+                    return Err(fault(
+                        RuntimeErrorKind::IndexOutOfBounds,
+                        format!("`repeat` cannot repeat a text {times} times"),
+                    ));
+                }
+                let times = self.room(times, s.len())?;
+                // an empty text stays empty, however many times
+                let text = if s.is_empty() {
+                    String::new()
+                } else {
+                    s.repeat(times)
+                };
+                self.stack.push(Value::Str(Rc::from(text)));
             }
             StrFn::Contains | StrFn::StartsWith | StrFn::EndsWith => {
                 let pat = self.pop_str()?;

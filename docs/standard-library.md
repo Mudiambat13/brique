@@ -116,6 +116,10 @@ Everything is there without any import. A function of your program with the same
 | `replace(text: String, from: String, to: String) -> String` | Replaces every `from`. |
 | `split(text: String, separator: String) -> List<String>` | The parts between separators. |
 | `join(parts: List<String>, separator: String) -> String` | The parts with a separator between them. |
+| `fixed(x: Float, decimals: Int) -> String` | The number with this many decimals, from 0 to 17; an exact half goes to the even digit, as `fixed(2.5, 0)` giving `2`. |
+| `pad_left(text: String, width: Int, fill: String) -> String` | Adds `fill`, one character, before the text up to `width` characters. |
+| `pad_right(text: String, width: Int, fill: String) -> String` | Adds `fill`, one character, after the text up to `width` characters. |
+| `repeat(text: String, times: Int) -> String` | The text, this many times. |
 | `sha256(text: String) -> String` | The SHA-256 of a text, in hexadecimal. Not for passwords: see `password_hash`. |
 
 ## Input and output
@@ -220,7 +224,6 @@ Everything is there without any import. A function of your program with the same
 ## Not there yet
 
 - Lazy iterators.
-- Advanced formatting (width, decimals): interpolation `"{x}"` exists.
 - An `https` server.
 - Threads and synchronisation: `async` tasks share one thread.
 - Processes in the background or with an input, time zones.

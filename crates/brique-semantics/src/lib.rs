@@ -6822,6 +6822,10 @@ impl Checker {
                 Type::Result(Box::new(Type::Int), Box::new(Type::String)),
             ),
             "is_int" => (F::IsInt, vec![s], Type::Bool),
+            "fixed" => (F::Fixed, vec![Type::Float, Type::Int], Type::String),
+            "pad_left" => (F::PadLeft, vec![s.clone(), Type::Int, s], Type::String),
+            "pad_right" => (F::PadRight, vec![s.clone(), Type::Int, s], Type::String),
+            "repeat" => (F::Repeat, vec![s, Type::Int], Type::String),
             "chars" => (F::Chars, vec![s], Type::List(Box::new(Type::Char))),
             "bytes" => (
                 F::Bytes,
