@@ -6,6 +6,11 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.25.0] - 2027-01-02
+
+A Windows program can now be made on Linux or macOS. The bytecode format does not
+change.
+
 ### Added
 - Windows programs made on Linux and macOS: `brique target add windows`, then
   `brique build --target windows`.
