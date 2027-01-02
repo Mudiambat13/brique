@@ -15,13 +15,14 @@ mod packages;
 mod repl;
 mod testrun;
 
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use brique_bytecode::{verify, Module};
 use brique_compiler::{check, compile, compile_verified, warnings};
 use brique_diagnostics::{Diagnostic, SourceFile};
+use brique_runtime::memory;
 use brique_stone::manifest;
 use brique_vm::{run, Limits};
 
@@ -49,6 +50,8 @@ COMMANDS:
                                    before them if there is no file, or if one starts with `-`
                                    --max-steps N   instruction limit (default 1000000000)
                                    --max-depth N   nested call limit (default 10000)
+                                   --max-memory N  memory limit in MiB (default 2048, 0: none;
+                                                   also BRIQUE_MAX_MEMORY)
                                    --allow-ffi     let `extern fn` call C code (off by default:
                                                    foreign code can do anything)
                                    --allow-fs      let the program read and write files (off by
@@ -61,7 +64,7 @@ COMMANDS:
     check [file.bq]                Parse and type-check without running
     fmt [--check] [files or dirs]  Format .bq files in place (default: the project's source
                                    directory). --check only reports files that would change
-    test [--allow-fs|env|run|net] [files or dirs]
+    test [--allow-fs|env|run|net] [--max-memory N] [files or dirs]
                                    Run .bq programs as tests (default: ./tests). A test passes
                                    when it runs without error and matches NAME.expected if that
                                    file exists; `// error: TEXT` / `// runtime-error: TEXT` as
@@ -233,6 +236,7 @@ fn parse_run_args(args: &[String]) -> u8 {
     let mut limits = Limits::default();
     let mut file: Option<&str> = None;
     let mut native = false;
+    let mut memory = None;
     let mut arguments: Vec<String> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -250,6 +254,10 @@ fn parse_run_args(args: &[String]) -> u8 {
                 Some(Ok(n)) if n > 0 => limits.max_steps = n,
                 _ => return usage_error("`--max-steps` needs a positive integer"),
             },
+            "--max-memory" => match it.next().and_then(|v| memory::parse_mib(v)) {
+                Some(n) => memory = Some(n),
+                None => return usage_error("`--max-memory` needs a number of MiB, or 0"),
+            },
             "--max-depth" => match it.next().map(|v| v.parse::<usize>()) {
                 Some(Ok(n)) if n > 0 => limits.max_call_depth = n,
                 _ => return usage_error("`--max-depth` needs a positive integer"),
@@ -264,7 +272,12 @@ fn parse_run_args(args: &[String]) -> u8 {
         }
     }
     brique_vm::set_arguments(arguments);
+    let memory = match memory.map_or_else(memory::from_environment, Ok) {
+        Ok(mib) => mib,
+        Err(m) => return usage_error(&m),
+    };
     let go = |p: &Path| {
+        memory::limit(memory);
         if native {
             cmd_run_native(p, limits)
         } else {
@@ -309,7 +322,7 @@ fn cmd_run_native(path: &Path, limits: Limits) -> u8 {
         }
     };
     show_warnings(&file, &hir.warnings);
-    let mut out = BufWriter::new(std::io::stdout());
+    let mut out = memory::Output;
     let result = brique_native::run(&hir, &file, &mut out, limits);
     let flushed = out.flush();
     match result {
@@ -382,7 +395,7 @@ fn cmd_run(path: &Path, limits: Limits) -> u8 {
     };
 
     // not locked: workers write to it from their own threads
-    let mut out = BufWriter::new(std::io::stdout());
+    let mut out = memory::Output;
     let result = run(&module, &mut out, limits);
     // Flush program output before any error text so the order is sensible.
     let flushed = out.flush();
@@ -732,7 +745,16 @@ fn cmd_fmt(args: &[String]) -> u8 {
 fn cmd_test(args: &[String]) -> u8 {
     let mut targets: Vec<PathBuf> = Vec::new();
     let mut limits = Limits::default();
-    for a in args {
+    let mut memory = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--max-memory" {
+            match it.next().and_then(|v| memory::parse_mib(v)) {
+                Some(n) => memory = Some(n),
+                None => return usage_error("`--max-memory` needs a number of MiB, or 0"),
+            }
+            continue;
+        }
         match a.as_str() {
             "--allow-fs" => limits.allow_fs = true,
             "--allow-env" => limits.allow_env = true,
@@ -761,6 +783,10 @@ fn cmd_test(args: &[String]) -> u8 {
     if files.is_empty() {
         errln!("error: no .bq test files found");
         return EXIT_USAGE;
+    }
+    match memory.map_or_else(memory::from_environment, Ok) {
+        Ok(mib) => memory::limit(mib),
+        Err(m) => return usage_error(&m),
     }
     let (mut passed, mut failed) = (0usize, 0usize);
     for f in &files {

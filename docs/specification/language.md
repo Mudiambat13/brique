@@ -1393,9 +1393,22 @@ limit fail with the usual `string exceeds the limit` error.
 Nesting of blocks, loops, functions, parentheses and operator chains is limited
 to 256 levels (a diagnostic is reported beyond that). At run time: 1,000,000,000
 instructions (`--max-steps N`), 10,000 nested calls (`--max-depth N`), 16 MiB per
-string and 10,000,000 elements per list (total memory is not capped yet). Expressions that would need more than 1024 operand-stack slots and
+string and 10,000,000 elements per list. Expressions that would need more than 1024 operand-stack slots and
 functions with more than 65,536 locals are rejected at compile time. A non-terminating loop therefore ends with a runtime error rather than
 hanging forever.
+
+### The memory cap
+
+A program that asks for more than 2048 MiB stops with `runtime error: out of
+memory`, on the VM, compiled and in executables. What it had printed stays
+printed, and `attempt` cannot take this error.
+
+* `brique run --max-memory 500` changes the limit (in MiB); `0` removes it.
+  `brique test` takes the same option.
+* The environment variable `BRIQUE_MAX_MEMORY` does the same, and is the way to
+  do it for an executable made by `brique build`.
+* Memory taken by C code (SQLite, `extern fn`) and the stacks of tasks are not
+  counted. The limit is checked to within a few tens of KiB.
 
 ## Diagnostics and exit codes
 

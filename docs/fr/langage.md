@@ -1410,10 +1410,23 @@ une fonction à vous passe avant. Un résultat trop long donne l'erreur
 Les blocs, boucles, fonctions, parenthèses et suites d'opérateurs s'imbriquent sur
 256 niveaux au plus. À l'exécution : 1 000 000 000 d'instructions
 (`--max-steps N`), 10 000 appels imbriqués (`--max-depth N`), 16 Mio par texte et
-10 000 000 d'éléments par liste (la mémoire totale n'est pas encore limitée). Une
+10 000 000 d'éléments par liste. Une
 expression qui demande plus de 1024 places, ou une fonction de plus de 65 536
 variables, est refusée à la compilation. Une boucle sans fin se termine donc par
 une erreur au lieu de tourner toujours.
+
+### Le plafond de mémoire
+
+Un programme qui demande plus de 2048 Mio s'arrête avec `runtime error: out of
+memory`, dans la VM, en code compilé et dans les exécutables. Ce qu'il avait
+affiché reste affiché, et `attempt` ne peut pas rattraper cette erreur.
+
+* `brique run --max-memory 500` change la limite (en Mio) ; `0` la retire.
+  `brique test` accepte la même option.
+* La variable d'environnement `BRIQUE_MAX_MEMORY` fait de même, et c'est le
+  moyen de le faire pour un exécutable produit par `brique build`.
+* La mémoire que prend du code C (SQLite, `extern fn`) et les piles des tâches
+  ne sont pas comptées. La limite est vérifiée à quelques dizaines de Kio près.
 
 ## Les erreurs et les codes de sortie
 

@@ -55,7 +55,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | Exigence | État | Remarque |
 |---|---|---|
 | `let`, `var`, inférence, initialisation obligatoire | ✅ | |
-| Variables globales | 🟡 | lisibles depuis le fichier principal, pas depuis les modules |
+| Variables globales | ✅ | lisibles depuis le fichier principal ; refusé aux modules, qui reçoivent des paramètres : un choix |
 | `const` | ✅ | `Int`, `Float`, `Bool`, `String`, calculées à la compilation |
 | `Int`, `Float64`, `Bool`, `String`, `Unit` | ✅ | dépassement d'entier = erreur |
 | `UInt`, `Int8` à `Int64`, `UInt8` à `UInt64`, `Float32`, `Char`, `Byte` | ✅ | `Int64`, `UInt64` et `Byte` sont d'autres noms de `Int`, `UInt` et `UInt8` |
@@ -154,7 +154,7 @@ cahier, marchent aussi.
 | Tests de propriétés, benchmarks | ✅ | programmes au hasard comparés à un interpréteur de référence, VM et natif (`proptest`) ; `benchmarks/` |
 | CI Windows, Linux, macOS | ✅ | les trois passent depuis le 31 décembre |
 | Sources et bytecode malformés | ✅ | essai du 31 décembre : 16 000 sources mutées, aucun plantage |
-| Limites de ressources | 🟡 | mémoire totale non plafonnée |
+| Limites de ressources | ✅ | instructions, appels, textes, listes, tâches et mémoire (`--max-memory`) ; la mémoire prise par du code C n'est pas comptée |
 | Accès aux fichiers contrôlé | ✅ | `--allow-fs`, tout ou rien |
 | FFI fermé par défaut, pas de scripts de build | ✅ | `--allow-ffi` |
 | Intégrité des dépendances | ✅ | un paquet Git modifié est refusé avant la compilation |
@@ -187,6 +187,6 @@ passent. Les tags 0.5.0 à 0.23.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. Ensuite : variables globales lisibles depuis les modules, plafond de mémoire.
+1. 0.24.0 : plafond de mémoire (fait, à publier).
 2. Avant la 1.0.0 : BRIQUE IR, compilation croisée, spécification figée et
    politique de compatibilité.

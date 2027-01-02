@@ -129,6 +129,7 @@ dependencies = [
  "brique-lexer",
  "brique-lsp",
  "brique-native",
+ "brique-runtime",
  "brique-stone",
  "brique-vm",
  "rustls",

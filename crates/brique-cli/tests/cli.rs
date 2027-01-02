@@ -1311,6 +1311,43 @@ fn the_examples_print_what_is_expected() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A program that never stops growing is stopped, and what it printed is kept.
+#[test]
+fn memory_is_capped() {
+    let dir = std::env::temp_dir().join(format!("brique-memory-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let grows = "print(\"start\");\nvar all: List<String> = [];\nwhile true { push(all, repeat(\"x\", 1000000)); }\n";
+    fs::write(dir.join("grows.bq"), grows).unwrap();
+    let go = |args: &[&str], variable: &str| {
+        let o = brique()
+            .current_dir(&dir)
+            .args(args)
+            .env("BRIQUE_MAX_MEMORY", variable)
+            .output()
+            .unwrap();
+        (stdout(&o), stderr(&o), o.status.code().unwrap())
+    };
+    let stopped = |(out, err, code): (String, String, i32)| {
+        assert_eq!((out.as_str(), code), ("start\n", 3), "{err}");
+        assert!(err.contains("more than its limit of 64 MiB"), "{err}");
+    };
+    // the option wins over the variable
+    stopped(go(&["run", "--max-memory", "64", "grows.bq"], "0"));
+    stopped(go(&["run", "grows.bq"], "64"));
+    if cfg!(feature = "native") {
+        stopped(go(&["run", "--native", "grows.bq"], "64"));
+        assert_eq!(go(&["build", "grows.bq", "-o", "grows.exe"], "").2, 0);
+        let o = Command::new(dir.join("grows.exe"))
+            .env("BRIQUE_MAX_MEMORY", "64")
+            .output()
+            .unwrap();
+        stopped((stdout(&o), stderr(&o), o.status.code().unwrap()));
+    }
+    assert_eq!(go(&["run", "grows.bq"], "much").2, 2);
+    assert_eq!(go(&["run", "--max-memory", "much", "grows.bq"], "").2, 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_examples_of_the_readme_run() {
     let dir = std::env::temp_dir().join(format!("brique-readme-{}", std::process::id()));

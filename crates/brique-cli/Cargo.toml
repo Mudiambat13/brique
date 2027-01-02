@@ -36,6 +36,7 @@ brique-lsp.workspace = true
 brique-debug.workspace = true
 brique-lexer.workspace = true
 brique-vm.workspace = true
+brique-runtime.workspace = true
 
 # A server for the tests of `https`.
 [dev-dependencies]

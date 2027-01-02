@@ -14,7 +14,8 @@ pub use system::Fiber;
 #[cfg(all(unix, any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod system {
     use super::Start;
-    use std::alloc::{alloc, dealloc, Layout};
+    // not the counted allocator: a stack is large, and little of it is used
+    use std::alloc::{GlobalAlloc, Layout, System};
 
     /// A stack that is not running, or the place where the running one will be
     /// saved. It is reached through pointers, so it stays in its box.
@@ -41,7 +42,7 @@ mod system {
         pub fn new(size: usize, start: Start, data: *mut u8) -> Option<Box<Fiber>> {
             let layout = Layout::from_size_align(size.max(64 * 1024), 16).ok()?;
             // SAFETY: the size is not zero.
-            let memory = unsafe { alloc(layout) };
+            let memory = unsafe { System.alloc(layout) };
             if memory.is_null() {
                 return None;
             }
@@ -69,7 +70,7 @@ mod system {
         fn drop(&mut self) {
             if !self.memory.is_null() {
                 // SAFETY: allocated in `new` with this layout.
-                unsafe { dealloc(self.memory, self.layout) }
+                unsafe { System.dealloc(self.memory, self.layout) }
             }
         }
     }

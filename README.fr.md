@@ -444,7 +444,7 @@ un compilateur C (`gcc` ou `clang`) ; sous Windows, rien de plus. Plus de détai
 
 Options de `run` : `--allow-fs` (fichiers), `--allow-env` (variables
 d'environnement), `--allow-run` (autres programmes), `--allow-net` (réseau), `--allow-ffi` (appels C),
-`--max-steps N`, `--max-depth N`. Ce qui suit le fichier va au programme. `brique help` et `stone help` donnent les
+`--max-steps N`, `--max-depth N`, `--max-memory N` (Mio). Ce qui suit le fichier va au programme. `brique help` et `stone help` donnent les
 détails.
 
 | Code de sortie | Sens |

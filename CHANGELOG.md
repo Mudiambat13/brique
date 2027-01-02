@@ -6,6 +6,10 @@ release may change the language.
 
 ## [Unreleased]
 
+### Added
+- A memory cap: a program that needs more than 2048 MiB stops with a run-time error.
+  `--max-memory` and `BRIQUE_MAX_MEMORY` change it; 0 removes it.
+
 ## [0.23.0] - 2027-01-02
 
 Tasks can be cancelled, the compiler points at code that does nothing, and compiled

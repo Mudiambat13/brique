@@ -26,6 +26,7 @@
 mod dl;
 mod fiber;
 pub mod image;
+pub mod memory;
 mod tasks;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1062,6 +1063,7 @@ mod standalone {
     }
 
     /// Exit codes, as those of `brique run`.
+    const USAGE_ERROR: i32 = 2;
     const RUNTIME_ERROR: i32 = 3;
     const IO_ERROR: i32 = 4;
 
@@ -1085,6 +1087,13 @@ mod standalone {
         let Some((program, allowed)) = decode(data) else {
             return IO_ERROR;
         };
+        match memory::from_environment() {
+            Ok(mib) => memory::limit(mib),
+            Err(m) => {
+                let _ = writeln!(std::io::stderr(), "error: {m}");
+                return USAGE_ERROR;
+            }
+        }
         let limits = Limits {
             // an executable has no instruction limit: 2^63 is out of reach
             max_steps: u64::MAX,
@@ -1106,7 +1115,7 @@ mod standalone {
                 .skip(1)
                 .map(|a| a.to_string_lossy().into_owned()),
         );
-        let mut out = std::io::BufWriter::new(std::io::stdout());
+        let mut out = memory::Output;
         let mut find = |x: &Extern| dl::find(x.library.as_deref(), &x.symbol);
         // SAFETY: `brique build` put this entry function and `data` together.
         let result = unsafe { start(entry, program, limits, &mut find, &mut out) };

@@ -541,7 +541,7 @@ needs a C compiler (`gcc` or `clang`); Windows needs nothing. More in
 
 Options of `run`: `--allow-fs` (files), `--allow-env` (environment variables),
 `--allow-run` (other programs), `--allow-net` (network), `--allow-ffi` (C calls), `--max-steps N`,
-`--max-depth N`. What follows the file goes to the program. `brique help` and `stone help` give the
+`--max-depth N`, `--max-memory N` (MiB). What follows the file goes to the program. `brique help` and `stone help` give the
 details.
 
 | Exit code | Meaning |
