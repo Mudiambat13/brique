@@ -10,6 +10,11 @@ The bytecode format is now version 27: `.bbc` files from 0.21.0 must be recompil
 
 ### Added
 - `fixed`, `pad_left`, `pad_right` and `repeat`, to lay out prices and tables.
+- Running programs: `start_command` with `write_input`, `close_input`, `read_output`,
+  `wait_command`, `kill_command` and `is_running`, and `run_command_input` (`--allow-run`).
+- Time zones: `zone_offset`, `local_zone` and `format_date_in`.
+- Compiled programs: writing to a pipe that nobody reads is an error and no longer ends the
+  program, as with `brique run`.
 - `tls_listen`, for an `https` server: `http_read`, `http_reply` and the others work with
   its visitors.
 

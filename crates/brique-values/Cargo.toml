@@ -12,6 +12,8 @@ workspace = true
 # All of this also goes into each executable that `brique build` makes.
 [dependencies]
 brique-types.workspace = true
+# time zones: the ones of the system, and its own copy on Windows
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 getrandom = { version = "0.2", default-features = false }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = { version = "0.10", default-features = false }

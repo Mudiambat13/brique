@@ -132,7 +132,7 @@ cahier, marchent aussi.
 | Filesystem | ✅ | |
 | Networking | ✅ | |
 | Concurrency | 🟡 | threads, synchronisation |
-| System | 🟡 | processus en arrière-plan ou avec une entrée, fuseaux horaires |
+| System | ✅ | |
 
 ## Section 15 : outils
 

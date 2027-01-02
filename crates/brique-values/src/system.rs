@@ -5,13 +5,14 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use brique_types::IoFn;
+use brique_types::{IoFn, SocketKind};
 
 use crate::library::{fault, flush, mismatch, Fault, Stack};
-use crate::net::{Answer, Job};
+use crate::net::{self, Answer, Job, Open};
+use crate::process::Process;
 use crate::{EnumVal, RuntimeErrorKind, Value};
 
 /// What the functions gave that depends on more than their arguments: the
@@ -183,6 +184,33 @@ fn format_date(time: i64) -> String {
     format!("{sign}{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
 }
 
+/// Milliseconds that the clocks of `zone` are ahead of universal time at `time`.
+fn zone_offset(zone: &str, time: i64) -> Result<i64, String> {
+    let found = jiff::tz::TimeZone::get(zone)
+        .map_err(|_| format!("there is no time zone named {zone:?}"))?;
+    let moment = jiff::Timestamp::from_millisecond(time)
+        .map_err(|_| format!("{time} is too far from today for a time zone"))?;
+    Ok(i64::from(found.to_offset(moment).seconds()) * 1000)
+}
+
+/// As [`format_date`], with the clocks that are `offset` milliseconds ahead.
+fn format_date_in(time: i64, offset: i64) -> String {
+    let local = format_date(time.saturating_add(offset));
+    let sign = if offset < 0 { '-' } else { '+' };
+    let minutes = offset.unsigned_abs() / 60_000;
+    let local = local.trim_end_matches('Z');
+    format!("{local}{sign}{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// What a program that ended gave.
+fn finished((code, output, errors): (i64, String, String)) -> Answer {
+    Answer::Tuple(vec![
+        Answer::Int(code),
+        Answer::Text(output),
+        Answer::Text(errors),
+    ])
+}
+
 /// `YYYY-MM-DD`, alone or followed by `T` or a space and `HH:MM` or
 /// `HH:MM:SS`, with or without a final `Z`.
 fn parse_date(text: &str) -> Option<i64> {
@@ -252,6 +280,22 @@ impl Stack<'_> {
         Ok(Value::List(Rc::new(items?)))
     }
 
+    /// The program and its arguments, from the top of the stack.
+    fn pop_command(&mut self) -> Result<(std::process::Command, String), Fault> {
+        let Value::List(list) = self.pop()? else {
+            return Err(mismatch("expected a list"));
+        };
+        let program = self.pop_str()?.to_string();
+        let mut command = std::process::Command::new(&program);
+        for a in list.iter() {
+            let Value::Str(a) = a else {
+                return Err(mismatch("expected a String"));
+            };
+            command.arg(&**a);
+        }
+        Ok((command, program))
+    }
+
     /// Like [`Stack::job`], for all the functions that may wait but `sleep`.
     pub(crate) fn system_job(&mut self, f: IoFn) -> Result<Job, Fault> {
         let limit = self.bounds.max_string_len;
@@ -275,37 +319,34 @@ impl Stack<'_> {
                     Err(e) => Err(format!("cannot read standard input: {e}")),
                 }
             }),
-            IoFn::RunCommand => {
-                let Value::List(list) = self.pop()? else {
-                    return Err(mismatch("expected a list"));
+            IoFn::RunCommand | IoFn::RunCommandInput => {
+                let input = match f {
+                    IoFn::RunCommandInput => self.pop_str()?.to_string(),
+                    _ => String::new(),
                 };
-                let program = self.pop_str()?.to_string();
-                let mut command = std::process::Command::new(&program);
-                for a in list.iter() {
-                    let Value::Str(a) = a else {
-                        return Err(mismatch("expected a String"));
-                    };
-                    command.arg(&**a);
-                }
+                let (command, program) = self.pop_command()?;
                 Box::new(move || {
-                    let o = command
-                        .output()
-                        .map_err(|e| format!("cannot run `{program}`: {e}"))?;
-                    let text = |b: &[u8]| {
-                        let text = String::from_utf8_lossy(b).into_owned();
-                        if text.len() > limit {
-                            return Err(format!("`{program}` wrote {}", too_long()));
-                        }
-                        Ok(Answer::Text(text))
-                    };
-                    // no code: ended by a signal
-                    let code = o.status.code().map_or(-1, i64::from);
-                    Ok(Answer::Tuple(vec![
-                        Answer::Int(code),
-                        text(&o.stdout)?,
-                        text(&o.stderr)?,
-                    ]))
+                    let process = Process::start(command, program, limit)?;
+                    // another thread reads, so a long input cannot block; a
+                    // program may end without reading all of it
+                    if !input.is_empty() {
+                        let _ = process.write(&input);
+                    }
+                    process.wait().map(finished)
                 })
+            }
+            IoFn::WriteInput => {
+                let text = self.pop_str()?.to_string();
+                let process = self.pop_process()?;
+                Box::new(move || process?.write(&text).map(|()| Answer::Unit))
+            }
+            IoFn::ReadOutput => {
+                let process = self.pop_process()?;
+                Box::new(move || process?.read_line().map(Answer::Text))
+            }
+            IoFn::WaitCommand => {
+                let process = self.pop_process()?;
+                Box::new(move || process?.wait().map(finished))
             }
             IoFn::PasswordHash => {
                 let password = self.pop_str()?.to_string();
@@ -437,8 +478,61 @@ impl Stack<'_> {
                 self.push_result(crate::secret::token().map(|t| Value::Str(Rc::from(t))));
                 return Ok(());
             }
+            IoFn::StartCommand => {
+                let (command, program) = self.pop_command()?;
+                // what was printed comes before what the program does
+                flush(out)?;
+                let started = Process::start(command, program, self.bounds.max_string_len);
+                self.push_result(
+                    started.map(|p| net::value(SocketKind::Process, Open::Process(Arc::new(p)))),
+                );
+                return Ok(());
+            }
+            IoFn::CloseInput => {
+                if let Ok(process) = self.pop_process()? {
+                    process.close_input();
+                }
+                Value::Unit
+            }
+            IoFn::KillCommand => {
+                if let Ok(process) = self.pop_process()? {
+                    process.kill();
+                }
+                Value::Unit
+            }
+            IoFn::IsRunning => {
+                let process = self.pop_process()?;
+                Value::Bool(process.is_ok_and(|p| p.is_running()))
+            }
+            IoFn::ZoneOffset => {
+                let time = self.pop_int()?;
+                let zone = self.pop_str()?;
+                let r = zone_offset(&zone, time).map(Value::Int);
+                self.push_result(r);
+                return Ok(());
+            }
+            IoFn::LocalZone => {
+                let name = jiff::tz::TimeZone::try_system()
+                    .ok()
+                    .and_then(|z| z.iana_name().map(str::to_string));
+                self.text(name.unwrap_or_else(|| "UTC".to_string()))?
+            }
+            IoFn::FormatDateIn => {
+                let zone = self.pop_str()?;
+                let time = self.pop_int()?;
+                let r = match zone_offset(&zone, time) {
+                    Ok(offset) => Ok(self.text(format_date_in(time, offset))?),
+                    Err(e) => Err(e),
+                };
+                self.push_result(r);
+                return Ok(());
+            }
             IoFn::ReadLine
             | IoFn::RunCommand
+            | IoFn::RunCommandInput
+            | IoFn::WriteInput
+            | IoFn::ReadOutput
+            | IoFn::WaitCommand
             | IoFn::PasswordHash
             | IoFn::PasswordCheck
             | IoFn::ImageResize => {

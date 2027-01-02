@@ -64,14 +64,17 @@ pub enum SocketKind {
     Udp,
     /// Not on the network, but open as the others.
     Sqlite,
+    /// A running program.
+    Process,
 }
 
 impl SocketKind {
-    pub const ALL: [SocketKind; 4] = [
+    pub const ALL: [SocketKind; 5] = [
         SocketKind::Connection,
         SocketKind::Listener,
         SocketKind::Udp,
         SocketKind::Sqlite,
+        SocketKind::Process,
     ];
 
     /// The name of its type in source code.
@@ -81,6 +84,7 @@ impl SocketKind {
             SocketKind::Listener => "Listener",
             SocketKind::Udp => "UdpSocket",
             SocketKind::Sqlite => "Sqlite",
+            SocketKind::Process => "Process",
         }
     }
 
@@ -686,6 +690,17 @@ pub enum IoFn {
     /// `tls_listen(String, Int, String, String) -> Result<Listener, String>`: as
     /// `tcp_listen`, encrypted with this certificate and key (PEM texts)
     TlsListen = 60,
+    RunCommandInput = 61,
+    StartCommand = 62,
+    WriteInput = 63,
+    CloseInput = 64,
+    ReadOutput = 65,
+    WaitCommand = 66,
+    KillCommand = 67,
+    IsRunning = 68,
+    ZoneOffset = 69,
+    LocalZone = 70,
+    FormatDateIn = 71,
 }
 
 /// What a program may do only if the person who runs it agrees.
@@ -702,7 +717,7 @@ pub enum Permission {
 }
 
 impl IoFn {
-    pub const ALL: [IoFn; 61] = [
+    pub const ALL: [IoFn; 72] = [
         IoFn::ReadLine,
         IoFn::ReadFile,
         IoFn::WriteFile,
@@ -764,6 +779,17 @@ impl IoFn {
         IoFn::ImageClean,
         IoFn::ImageResize,
         IoFn::TlsListen,
+        IoFn::RunCommandInput,
+        IoFn::StartCommand,
+        IoFn::WriteInput,
+        IoFn::CloseInput,
+        IoFn::ReadOutput,
+        IoFn::WaitCommand,
+        IoFn::KillCommand,
+        IoFn::IsRunning,
+        IoFn::ZoneOffset,
+        IoFn::LocalZone,
+        IoFn::FormatDateIn,
     ];
 
     pub fn code(self) -> u8 {
@@ -790,6 +816,13 @@ impl IoFn {
                 | IoFn::CopyFile
                 | IoFn::FileSize
                 | IoFn::RunCommand
+                | IoFn::RunCommandInput
+                | IoFn::StartCommand
+                | IoFn::WriteInput
+                | IoFn::ReadOutput
+                | IoFn::WaitCommand
+                | IoFn::ZoneOffset
+                | IoFn::FormatDateIn
                 | IoFn::TcpConnect
                 | IoFn::TcpListen
                 | IoFn::TlsListen
@@ -831,7 +864,8 @@ impl IoFn {
             | IoFn::Now
             | IoFn::Clock
             | IoFn::Random
-            | IoFn::SecretToken => 0,
+            | IoFn::SecretToken
+            | IoFn::LocalZone => 0,
             IoFn::WriteFile
             | IoFn::AppendFile
             | IoFn::Rename
@@ -839,6 +873,10 @@ impl IoFn {
             | IoFn::PathJoin
             | IoFn::RunCommand
             | IoFn::RandomInt
+            | IoFn::StartCommand
+            | IoFn::WriteInput
+            | IoFn::ZoneOffset
+            | IoFn::FormatDateIn
             | IoFn::TcpConnect
             | IoFn::TcpListen
             | IoFn::TcpWrite
@@ -846,7 +884,7 @@ impl IoFn {
             | IoFn::SetTimeout
             | IoFn::ImageClean
             | IoFn::PasswordCheck => 2,
-            IoFn::HttpReceive | IoFn::ImageResize => 3,
+            IoFn::HttpReceive | IoFn::ImageResize | IoFn::RunCommandInput => 3,
             IoFn::UdpSend
             | IoFn::HttpRequest
             | IoFn::HttpReply
@@ -862,6 +900,10 @@ impl IoFn {
             self,
             IoFn::ReadLine
                 | IoFn::RunCommand
+                | IoFn::RunCommandInput
+                | IoFn::WriteInput
+                | IoFn::ReadOutput
+                | IoFn::WaitCommand
                 | IoFn::Sleep
                 | IoFn::TcpConnect
                 | IoFn::TcpAccept
@@ -918,6 +960,18 @@ impl IoFn {
             IoFn::TcpConnect => "tcp_connect",
             IoFn::TcpListen => "tcp_listen",
             IoFn::TlsListen => "tls_listen",
+            IoFn::RunCommandInput => "run_command_input",
+            IoFn::StartCommand => "start_command",
+            IoFn::WriteInput => "write_input",
+            IoFn::CloseInput => "close_input",
+            IoFn::ReadOutput => "read_output",
+            IoFn::WaitCommand => "wait_command",
+            IoFn::KillCommand => "kill_command",
+            IoFn::IsRunning => "is_running",
+            IoFn::ZoneOffset => "zone_offset",
+            IoFn::LocalZone => "local_zone",
+            IoFn::FormatDateIn => "format_date_in",
+
             IoFn::TcpAccept => "tcp_accept",
             IoFn::TcpRead => "tcp_read",
             IoFn::TcpReadLine => "tcp_read_line",
@@ -971,7 +1025,7 @@ impl IoFn {
             // its functions need a database, which only this gives
             | IoFn::SqliteOpen => Some(Permission::Files),
             IoFn::EnvVar => Some(Permission::Env),
-            IoFn::RunCommand => Some(Permission::Run),
+            IoFn::RunCommand | IoFn::RunCommandInput | IoFn::StartCommand => Some(Permission::Run),
             // the others need a socket, which only these give
             IoFn::TcpConnect
             | IoFn::TcpListen
@@ -1116,7 +1170,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(IoFn::from_code(61), None);
+        assert_eq!(IoFn::from_code(72), None);
     }
 
     #[test]

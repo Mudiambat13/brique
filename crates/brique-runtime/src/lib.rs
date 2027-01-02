@@ -990,6 +990,17 @@ mod standalone {
 
     #[no_mangle]
     pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
+        // as in any Rust program: writing to a pipe that nobody reads any more is
+        // an error, not the end of this one
+        #[cfg(unix)]
+        {
+            extern "C" {
+                fn signal(signal: i32, handler: usize) -> usize;
+            }
+            // SIGPIPE is 13 and SIG_IGN is 1 on Linux and macOS
+            // SAFETY: ignoring a signal installs no code of ours
+            unsafe { signal(13, 1) };
+        }
         let Some((entry, data)) = program() else {
             let _ = writeln!(std::io::stderr(), "error: this file has no program in it");
             return IO_ERROR;

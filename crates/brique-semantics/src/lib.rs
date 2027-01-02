@@ -6972,6 +6972,37 @@ impl Checker {
                 vec![Type::String, Type::Int],
                 result(Type::Socket(K::Listener)),
             ),
+            "run_command_input" => (
+                F::RunCommandInput,
+                vec![s.clone(), texts, s],
+                result(Type::Tuple(vec![Type::Int, Type::String, Type::String])),
+            ),
+            "start_command" => (
+                F::StartCommand,
+                vec![s, texts],
+                result(Type::Socket(K::Process)),
+            ),
+            "write_input" => (
+                F::WriteInput,
+                vec![Type::Socket(K::Process), s],
+                result(Type::Unit),
+            ),
+            "close_input" => (F::CloseInput, vec![Type::Socket(K::Process)], Type::Unit),
+            "read_output" => (
+                F::ReadOutput,
+                vec![Type::Socket(K::Process)],
+                result(Type::String),
+            ),
+            "wait_command" => (
+                F::WaitCommand,
+                vec![Type::Socket(K::Process)],
+                result(Type::Tuple(vec![Type::Int, Type::String, Type::String])),
+            ),
+            "kill_command" => (F::KillCommand, vec![Type::Socket(K::Process)], Type::Unit),
+            "is_running" => (F::IsRunning, vec![Type::Socket(K::Process)], Type::Bool),
+            "zone_offset" => (F::ZoneOffset, vec![s, Type::Int], result(Type::Int)),
+            "local_zone" => (F::LocalZone, vec![], Type::String),
+            "format_date_in" => (F::FormatDateIn, vec![Type::Int, s], result(Type::String)),
             "tls_listen" => (
                 F::TlsListen,
                 vec![Type::String, Type::Int, Type::String, Type::String],

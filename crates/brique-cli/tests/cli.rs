@@ -2389,3 +2389,66 @@ fn https_server_of_a_program() {
     }
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// `start_command` and the others, with `brique` itself as the other program so
+/// that this runs on every system.
+#[test]
+fn running_programs() {
+    let dir = new_dir("running");
+    let echo = "while true {\n\
+             match read_line() {\n\
+                 Ok(line) => { if line == \"stop\" { break; } print(\"got {line}\"); }\n\
+                 Err(why) => { break; }\n\
+             }\n\
+         }\n\
+         print(\"bye\");\n";
+    let source = "async fn next(program: Process) -> String {\n\
+             return unwrap_or(await read_output(program), \"ended\");\n\
+         }\n\
+         async fn talk() -> Result<Unit, String> {\n\
+             let brique = args()[0];\n\
+             let child = [\"run\", args()[1]];\n\
+             let (code, output, errors) = run_command_input(brique, child, \"a\\nb\\n\")?;\n\
+             print(\"{code} {split(trim(output), \"\\n\")}\");\n\
+             let program = start_command(brique, child)?;\n\
+             write_input(program, \"one\\n\")?;\n\
+             print(await next(program));\n\
+             write_input(program, \"stop\\n\")?;\n\
+             let (c2, o2, e2) = wait_command(program)?;\n\
+             print(\"{c2} {trim(o2)} {is_running(program)}\");\n\
+             // a task waits for a line that never comes, until another stops it\n\
+             let silent = start_command(brique, child)?;\n\
+             let waiting = next(silent);\n\
+             await sleep(200);\n\
+             kill_command(silent);\n\
+             print(await waiting);\n\
+             let (c3, o3, e3) = wait_command(silent)?;\n\
+             print(c3 != 0);\n\
+             close(silent);\n\
+             print(is_err(wait_command(silent)));\n\
+             return Ok();\n\
+         }\n\
+         unwrap(await talk());\n";
+    fs::write(dir.join("echo.bq"), echo).unwrap();
+    fs::write(dir.join("talk.bq"), source).unwrap();
+    for native in [false, true] {
+        let mut command = brique();
+        command.args(["run", "--allow-run"]);
+        if native {
+            command.arg("--native");
+        }
+        let o = command
+            .arg(dir.join("talk.bq"))
+            .arg(env!("CARGO_BIN_EXE_brique"))
+            .arg(dir.join("echo.bq"))
+            .output()
+            .unwrap();
+        assert_eq!(
+            stdout(&o),
+            "0 [\"got a\", \"got b\", \"bye\"]\ngot one\n0 bye false\nended\ntrue\ntrue\n",
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

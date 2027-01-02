@@ -165,7 +165,7 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 | `udp_open(host: String, port: Int) -> Result<UdpSocket, String>` | Une prise pour des messages UDP ; le port 0 en prend un libre. Demande `--allow-net`. |
 | `udp_send(socket: UdpSocket, host: String, port: Int, text: String) -> Result<Unit, String>` | Envoie un message UDP. |
 | `udp_receive(socket: UdpSocket) -> Result<(String, String, Int), String>` | Attend un message UDP : son texte, et l'hôte et le port d'où il vient. |
-| `close(socket: Socket) -> Unit` | Ferme une `Connection`, un `Listener`, un `UdpSocket` ou un `Sqlite`. |
+| `close(socket: Socket) -> Unit` | Ferme une `Connection`, un `Listener`, un `UdpSocket`, un `Sqlite` ou un `Process`, qui est alors arrêté. |
 | `local_port(socket: Socket) -> Int` | Le port utilisé de ce côté ; 0 une fois fermé. |
 | `set_timeout(socket: Socket, milliseconds: Int) -> Unit` | Combien de temps attendre l'autre côté ; 0 est sans fin. C'est 30 secondes au départ. |
 | `remote_address(connection: Connection) -> String` | L'adresse de l'autre bout, comme `203.0.113.7` ; `""` une fois fermé. |
@@ -194,6 +194,14 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 | `args() -> List<String>` | Les arguments donnés au programme. |
 | `env_var(name: String) -> Option<String>` | Une variable d'environnement. Demande `--allow-env`. |
 | `run_command(program: String, arguments: List<String>) -> Result<(Int, String, String), String>` | Lance un programme et attend : son code de sortie, sa sortie et ses erreurs. Demande `--allow-run`. |
+| `run_command_input(program: String, arguments: List<String>, input: String) -> Result<(Int, String, String), String>` | Comme `run_command`, en donnant ce texte à lire au programme. Demande `--allow-run`. |
+| `start_command(program: String, arguments: List<String>) -> Result<Process, String>` | Lance un programme et continue sans l’attendre. Demande `--allow-run`. |
+| `write_input(process: Process, text: String) -> Result<Unit, String>` | Donne ce texte à lire à un programme en marche. |
+| `close_input(process: Process) -> Unit` | Indique à un programme en marche qu’il n’y a plus rien à lire. |
+| `read_output(process: Process) -> Result<String, String>` | Attend la prochaine ligne écrite par un programme en marche ; `Err` quand il n’y en a plus. |
+| `wait_command(process: Process) -> Result<(Int, String, String), String>` | Ferme l’entrée et attend la fin : le code de sortie, puis la sortie et les erreurs pas encore lues. |
+| `kill_command(process: Process) -> Unit` | Arrête un programme en marche. |
+| `is_running(process: Process) -> Bool` | Le programme tourne-t-il encore ? |
 | `exit(code: Int) -> Unit` | Termine le programme avec ce code, de 0 à 255. |
 | `os_name() -> String` | `"linux"`, `"macos"`, `"windows"`... |
 | `now() -> Int` | La date et l'heure, en millisecondes depuis 1970. |
@@ -201,6 +209,9 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 | `format_date(time: Int) -> String` | Une date de `now()`, comme `2026-12-31T21:22:00Z` (temps universel). |
 | `parse_date(text: String) -> Result<Int, String>` | L'inverse de `format_date` ; l'heure peut être omise. |
 | `date_parts(time: Int) -> (Int, Int, Int, Int, Int, Int)` | Année, mois, jour, heure, minute et seconde, en temps universel. |
+| `zone_offset(zone: String, time: Int) -> Result<Int, String>` | Millisecondes d’avance d’un fuseau tel que `Africa/Lubumbashi` sur le temps universel, à ce moment. |
+| `local_zone() -> String` | Le fuseau horaire de cet ordinateur, ou `UTC` s’il est inconnu. |
+| `format_date_in(time: Int, zone: String) -> Result<String, String>` | La date et l’heure affichées dans un fuseau, sous la forme `2027-01-02T08:26:00+02:00`. |
 
 ## Données : JSON, SQLite, secrets
 
@@ -226,4 +237,3 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 
 - Itérateurs paresseux.
 - Threads et synchronisation : les tâches `async` partagent un seul fil.
-- Processus en arrière-plan ou avec une entrée, fuseaux horaires.

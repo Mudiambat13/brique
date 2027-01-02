@@ -165,7 +165,7 @@ Everything is there without any import. A function of your program with the same
 | `udp_open(host: String, port: Int) -> Result<UdpSocket, String>` | A socket for UDP messages; port 0 takes a free one. Needs `--allow-net`. |
 | `udp_send(socket: UdpSocket, host: String, port: Int, text: String) -> Result<Unit, String>` | Sends one UDP message. |
 | `udp_receive(socket: UdpSocket) -> Result<(String, String, Int), String>` | Waits for a UDP message: its text, and the host and port it comes from. |
-| `close(socket: Socket) -> Unit` | Closes a `Connection`, a `Listener`, a `UdpSocket` or a `Sqlite`. |
+| `close(socket: Socket) -> Unit` | Closes a `Connection`, a `Listener`, a `UdpSocket`, a `Sqlite` or a `Process`, which is then stopped. |
 | `local_port(socket: Socket) -> Int` | The port used on this side; 0 once closed. |
 | `set_timeout(socket: Socket, milliseconds: Int) -> Unit` | How long to wait for the other side; 0 is without end. It is 30 seconds at first. |
 | `remote_address(connection: Connection) -> String` | The address of who is at the other end, as `203.0.113.7`; `""` once closed. |
@@ -194,6 +194,14 @@ Everything is there without any import. A function of your program with the same
 | `args() -> List<String>` | The arguments given to the program. |
 | `env_var(name: String) -> Option<String>` | An environment variable. Needs `--allow-env`. |
 | `run_command(program: String, arguments: List<String>) -> Result<(Int, String, String), String>` | Runs a program and waits: its exit code, output and errors. Needs `--allow-run`. |
+| `run_command_input(program: String, arguments: List<String>, input: String) -> Result<(Int, String, String), String>` | As `run_command`, giving the program this text to read. Needs `--allow-run`. |
+| `start_command(program: String, arguments: List<String>) -> Result<Process, String>` | Starts a program and goes on without waiting for it. Needs `--allow-run`. |
+| `write_input(process: Process, text: String) -> Result<Unit, String>` | Gives a running program this text to read. |
+| `close_input(process: Process) -> Unit` | Tells a running program that there is nothing more to read. |
+| `read_output(process: Process) -> Result<String, String>` | Waits for the next line a running program writes; an `Err` once there is none. |
+| `wait_command(process: Process) -> Result<(Int, String, String), String>` | Closes the input and waits for the end: the exit code, and the output and errors not read yet. |
+| `kill_command(process: Process) -> Unit` | Stops a running program. |
+| `is_running(process: Process) -> Bool` | Is the program still running? |
 | `exit(code: Int) -> Unit` | Ends the program with this exit code, from 0 to 255. |
 | `os_name() -> String` | `"linux"`, `"macos"`, `"windows"`... |
 | `now() -> Int` | The date and time, in milliseconds since 1970. |
@@ -201,6 +209,9 @@ Everything is there without any import. A function of your program with the same
 | `format_date(time: Int) -> String` | A date from `now()`, as in `2026-12-31T21:22:00Z` (universal time). |
 | `parse_date(text: String) -> Result<Int, String>` | The opposite of `format_date`; the time may be left out. |
 | `date_parts(time: Int) -> (Int, Int, Int, Int, Int, Int)` | Year, month, day, hour, minute and second, in universal time. |
+| `zone_offset(zone: String, time: Int) -> Result<Int, String>` | Milliseconds that the clocks of a zone such as `Africa/Lubumbashi` are ahead of universal time at that moment. |
+| `local_zone() -> String` | The time zone of this computer, or `UTC` if it is not known. |
+| `format_date_in(time: Int, zone: String) -> Result<String, String>` | The date and time on the clocks of a zone, as `2027-01-02T08:26:00+02:00`. |
 
 ## Data: JSON, SQLite, secrets
 
@@ -226,4 +237,3 @@ Everything is there without any import. A function of your program with the same
 
 - Lazy iterators.
 - Threads and synchronisation: `async` tasks share one thread.
-- Processes in the background or with an input, time zones.

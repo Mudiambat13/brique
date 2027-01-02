@@ -8,6 +8,7 @@ mod image;
 pub mod json;
 pub mod library;
 mod net;
+mod process;
 mod secret;
 mod system;
 mod upload;

@@ -1,0 +1,16 @@
+fn main() {
+    let time = unwrap(parse_date("2027-01-02T06:26:00"));
+    print(unwrap(zone_offset("Africa/Lubumbashi", time)));
+    print(unwrap(format_date_in(time, "Africa/Lubumbashi")));
+    print(unwrap(format_date_in(time, "Africa/Kinshasa")));
+    print(unwrap(format_date_in(time, "America/St_Johns")));
+    // summer and winter
+    print(unwrap(format_date_in(unwrap(parse_date("2027-07-01T12:00")), "Europe/Paris")));
+    print(unwrap(format_date_in(unwrap(parse_date("2027-01-01T12:00")), "Europe/Paris")));
+    print(unwrap(format_date_in(time, "UTC")));
+    print(is_err(zone_offset("Mars/Olympus", time)));
+    print(is_err(zone_offset("UTC", INT_MAX)));
+    print(len(local_zone()) > 0);
+}
+
+main();
