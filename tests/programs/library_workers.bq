@@ -1,0 +1,96 @@
+// workers run on threads of their own, and only texts go from one to another
+const FIRST: Int = 2;
+
+fn is_prime(n: Int) -> Bool {
+    var d = FIRST;
+    while d * d <= n {
+        if n % d == 0 {
+            return false;
+        }
+        d += 1;
+    }
+    return n >= FIRST;
+}
+
+// counts the primes of each range it is asked about: `start end`
+fn count_primes(link: Worker) {
+    while true {
+        match receive_message(link) {
+            Ok(text) => {
+                let bounds = split(text, " ");
+                let first = unwrap(parse_int(bounds[0]));
+                let last = unwrap(parse_int(bounds[1]));
+                var found = 0;
+                for n in first..last {
+                    if is_prime(n) {
+                        found += 1;
+                    }
+                }
+                unwrap(send_message(link, "{found}"));
+            }
+            Err(why) => {
+                break;
+            }
+        }
+    }
+}
+
+// one worker can start others
+fn manager(link: Worker) {
+    let helper = unwrap(start_worker(count_primes));
+    unwrap(send_message(helper, "0 100"));
+    unwrap(send_message(link, unwrap(receive_message(helper))));
+}
+
+fn talker(link: Worker) {
+    for word in iter_list(iter_take(iter_from(1), 3)) {
+        unwrap(send_message(link, "word {word}"));
+    }
+}
+
+fn fails(link: Worker) {
+    let none: List<Int> = [];
+    print(none[3]);
+}
+
+fn run() -> Result<Unit, String> {
+    var workers: List<Worker> = [];
+    for i in 0..4 {
+        let worker = start_worker(count_primes)?;
+        send_message(worker, "{i * 5000} {(i + 1) * 5000}")?;
+        push(workers, worker);
+    }
+    var total = 0;
+    for worker in workers {
+        total += parse_int(receive_message(worker)?)?;
+        wait_worker(worker)?;
+    }
+    print("primes below 20000: {total}");
+
+    let boss = start_worker(manager)?;
+    print(receive_message(boss)?);
+
+    print("outside");
+    let other = start_worker(talker)?;
+    wait_worker(other)?;
+    // what it sent can still be read
+    for i in 0..4 {
+        match receive_message(other) {
+            Ok(text) => { print(text); }
+            Err(why) => { print(why); }
+        }
+    }
+    print(is_err(send_message(other, "late")));
+
+    let broken = start_worker(fails)?;
+    print(is_err(wait_worker(broken)));
+    close(broken);
+    print(is_err(wait_worker(broken)));
+
+    // one that still waits when the program ends is told to stop
+    let left = start_worker(count_primes)?;
+    return Ok();
+}
+
+unwrap(run());
+print("end");

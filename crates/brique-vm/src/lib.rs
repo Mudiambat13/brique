@@ -16,13 +16,15 @@ mod watch;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Write;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use brique_bytecode::{Const, Function, Module, NumFn, Op, VerifiedModule};
 use brique_values::library;
 pub use brique_values::library::{set_arguments, with_journal, Journal};
+pub use brique_values::set_worker_output;
 use brique_values::{
     write_value, Bounds, ClosureVal, Defs, EnumDef, EnumVal, Fault, Key, Stack, StructDef,
-    StructVal, Value, Waits,
+    StructVal, Value, Waits, WorkerOutput, Workers,
 };
 pub use brique_values::{RuntimeError, RuntimeErrorKind};
 use watch::Nobody;
@@ -105,15 +107,39 @@ pub fn run_watched<W: Write, D: Watch>(
     );
     library::set_sqlite(brique_sqlite::open);
     library::set_resize(brique_image::resize);
+    interpret(module, out, limits, watch, 0, None)
+}
+
+/// Stack of the thread of a worker: the calls of its program are not on it.
+const WORKER_STACK: usize = 4 * 1024 * 1024;
+
+/// Runs the function `start` of the module: the entry function, or that of a
+/// worker, which is given `link`.
+fn interpret<W: Write, D: Watch>(
+    module: &VerifiedModule,
+    out: &mut W,
+    limits: Limits,
+    watch: &mut D,
+    start: usize,
+    link: Option<Value>,
+) -> Result<(), RuntimeError> {
     let m = module.module();
+    // waited for when this function returns
+    let mut workers = Workers::default();
+    // what their threads share
+    let mut shared: Option<Arc<VerifiedModule>> = None;
     let decode = |(i, f)| Decoded::new(i, f, if D::ON { watch.statements(i) } else { &[] });
     let decoded: Vec<Decoded> = m.functions.iter().enumerate().map(decode).collect();
-    let entry = &m.functions[0]; // verified: exists
+    let entry = &m.functions[start]; // verified, or checked by who asked
+    let mut locals = vec![Value::Unit; entry.local_count as usize];
+    if let (Some(link), Some(first)) = (link, locals.first_mut()) {
+        *first = link;
+    }
     let mut frames = vec![Frame {
         func: entry,
-        dec: &decoded[0],
+        dec: &decoded[start],
         stack: Vec::new(),
-        locals: vec![Value::Unit; entry.local_count as usize],
+        locals,
         pc: 0,
         seen: 0,
         guarded: false,
@@ -194,6 +220,41 @@ pub fn run_watched<W: Write, D: Watch>(
                 seen = true;
             }
             Exit::Halt => return Ok(()),
+            Exit::StartWorker => {
+                let at = top.pc - 1;
+                let function = match top.stack.pop() {
+                    Some(Value::Int(n)) => usize::try_from(n)
+                        .ok()
+                        .filter(|i| *i > 0 && m.functions.get(*i).is_some_and(|f| f.arity == 1)),
+                    _ => None,
+                };
+                let Some(function) = function else {
+                    return Err(top.mismatch(at, "`start_worker` of an unknown function"));
+                };
+                // what was printed comes before what the worker prints
+                out.flush().map_err(|e| {
+                    let why = format!("cannot write output: {e}");
+                    top.fail(at, RuntimeErrorKind::Io, why)
+                })?;
+                let module = shared
+                    .get_or_insert_with(|| Arc::new(module.clone()))
+                    .clone();
+                // C functions are refused when the program is checked
+                let limits = Limits {
+                    allow_ffi: false,
+                    ..limits
+                };
+                let started = workers.start(WORKER_STACK, move |link| {
+                    let mut out = WorkerOutput;
+                    let run =
+                        interpret(&module, &mut out, limits, &mut Nobody, function, Some(link));
+                    run.map_err(|e| match e.kind {
+                        RuntimeErrorKind::Exit(code) => format!("it called exit({code})"),
+                        _ => e.to_string(),
+                    })
+                });
+                top.stack.push(library::result(started));
+            }
             Exit::Call(index) | Exit::Attempt(index) => {
                 let at = top.pc - 1; // instruction index
                 let problem = if depth >= limits.max_call_depth {
@@ -515,6 +576,8 @@ enum Exit {
     Yield,
     /// A function that waits is called with `await`.
     IoStart(brique_bytecode::IoFn),
+    /// `start_worker`, with the number of its function on the stack.
+    StartWorker,
 }
 
 /// A function's code decoded once: one `Op` per instruction, with jump
@@ -961,6 +1024,7 @@ impl Frame<'_> {
                 Op::Math(f) => self.library(at, bounds, |s| s.math_call(f))?,
                 Op::Json(f, def) => self.library(at, bounds, |s| s.json_call(f, def))?,
                 Op::CallExtern(i) => self.extern_call(module, i, at, limits, ffi)?,
+                Op::Io(brique_bytecode::IoFn::StartWorker) => return Ok(Exit::StartWorker),
                 Op::Io(f) => self.library(at, bounds, |s| s.io_call(f, out))?,
                 Op::IoStart(f) => return Ok(Exit::IoStart(f)),
                 Op::AssertFail(i) => {

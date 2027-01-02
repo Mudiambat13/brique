@@ -1,0 +1,19 @@
+// a task waits for a worker while another task goes on
+fn echo(link: Worker) {
+    let text = unwrap(receive_message(link));
+    unwrap(send_message(link, "back {text}"));
+}
+async fn listen(w: Worker) -> String {
+    return unwrap(await receive_message(w));
+}
+async fn main() -> Result<Unit, String> {
+    let w = start_worker(echo)?;
+    let waiting = listen(w);
+    await sleep(100);
+    print("still going");
+    send_message(w, "x")?;
+    print(await waiting);
+    await wait_worker(w)?;
+    return Ok();
+}
+unwrap(await main());

@@ -66,15 +66,18 @@ pub enum SocketKind {
     Sqlite,
     /// A running program.
     Process,
+    /// A link with a worker.
+    Worker,
 }
 
 impl SocketKind {
-    pub const ALL: [SocketKind; 5] = [
+    pub const ALL: [SocketKind; 6] = [
         SocketKind::Connection,
         SocketKind::Listener,
         SocketKind::Udp,
         SocketKind::Sqlite,
         SocketKind::Process,
+        SocketKind::Worker,
     ];
 
     /// The name of its type in source code.
@@ -85,6 +88,7 @@ impl SocketKind {
             SocketKind::Udp => "UdpSocket",
             SocketKind::Sqlite => "Sqlite",
             SocketKind::Process => "Process",
+            SocketKind::Worker => "Worker",
         }
     }
 
@@ -701,6 +705,10 @@ pub enum IoFn {
     ZoneOffset = 69,
     LocalZone = 70,
     FormatDateIn = 71,
+    StartWorker = 72,
+    SendMessage = 73,
+    ReceiveMessage = 74,
+    WaitWorker = 75,
 }
 
 /// What a program may do only if the person who runs it agrees.
@@ -717,7 +725,7 @@ pub enum Permission {
 }
 
 impl IoFn {
-    pub const ALL: [IoFn; 72] = [
+    pub const ALL: [IoFn; 76] = [
         IoFn::ReadLine,
         IoFn::ReadFile,
         IoFn::WriteFile,
@@ -790,6 +798,10 @@ impl IoFn {
         IoFn::ZoneOffset,
         IoFn::LocalZone,
         IoFn::FormatDateIn,
+        IoFn::StartWorker,
+        IoFn::SendMessage,
+        IoFn::ReceiveMessage,
+        IoFn::WaitWorker,
     ];
 
     pub fn code(self) -> u8 {
@@ -817,6 +829,10 @@ impl IoFn {
                 | IoFn::FileSize
                 | IoFn::RunCommand
                 | IoFn::RunCommandInput
+                | IoFn::StartWorker
+                | IoFn::SendMessage
+                | IoFn::ReceiveMessage
+                | IoFn::WaitWorker
                 | IoFn::StartCommand
                 | IoFn::WriteInput
                 | IoFn::ReadOutput
@@ -875,6 +891,7 @@ impl IoFn {
             | IoFn::RandomInt
             | IoFn::StartCommand
             | IoFn::WriteInput
+            | IoFn::SendMessage
             | IoFn::ZoneOffset
             | IoFn::FormatDateIn
             | IoFn::TcpConnect
@@ -904,6 +921,9 @@ impl IoFn {
                 | IoFn::WriteInput
                 | IoFn::ReadOutput
                 | IoFn::WaitCommand
+                | IoFn::SendMessage
+                | IoFn::ReceiveMessage
+                | IoFn::WaitWorker
                 | IoFn::Sleep
                 | IoFn::TcpConnect
                 | IoFn::TcpAccept
@@ -960,6 +980,11 @@ impl IoFn {
             IoFn::TcpConnect => "tcp_connect",
             IoFn::TcpListen => "tcp_listen",
             IoFn::TlsListen => "tls_listen",
+            IoFn::StartWorker => "start_worker",
+            IoFn::SendMessage => "send_message",
+            IoFn::ReceiveMessage => "receive_message",
+            IoFn::WaitWorker => "wait_worker",
+
             IoFn::RunCommandInput => "run_command_input",
             IoFn::StartCommand => "start_command",
             IoFn::WriteInput => "write_input",
@@ -1170,7 +1195,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(IoFn::from_code(72), None);
+        assert_eq!(IoFn::from_code(76), None);
     }
 
     #[test]

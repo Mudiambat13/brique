@@ -53,6 +53,7 @@ pub(crate) const HIGHER_ORDER: &[&str] = &[
     "first_where",
     "sort_by",
     "attempt",
+    "start_worker",
 ];
 
 /// The other built-in functions, to explain why they are not values.
@@ -161,6 +162,9 @@ pub(crate) const LIBRARY: &[&str] = &[
     "tan",
     "tcp_accept",
     "tls_listen",
+    "send_message",
+    "receive_message",
+    "wait_worker",
     "run_command_input",
     "start_command",
     "write_input",
@@ -775,6 +779,49 @@ impl Checker {
         })
     }
 
+    /// `start_worker(work)`: the function is given by its name, as it runs with
+    /// nothing of what is around the call.
+    fn start_worker(&mut self, args: &[ast::Expr], span: Span) -> Option<hir::Expr> {
+        let link = Type::Socket(brique_types::SocketKind::Worker);
+        let named = match args {
+            [ast::Expr {
+                kind: ast::ExprKind::Ident(name),
+                ..
+            }] if self.variable_type(name).is_none() => {
+                let key = self.resolve_item(name, args[0].span);
+                self.fns.get(&key).map(|s| {
+                    let fits = s.params == [link.clone()] && s.ret == Type::Unit && !s.is_async;
+                    (s.index, fits)
+                })
+            }
+            _ => None,
+        };
+        let Some((index, true)) = named else {
+            self.error(
+                Diagnostic::error(
+                    "`start_worker` takes the name of a function `fn(Worker)` of the program",
+                    span,
+                )
+                .with_note("write `fn work(link: Worker) { .. }`, then `start_worker(work)`"),
+            );
+            return None;
+        };
+        self.workers.push((index, span));
+        let function = hir::Expr {
+            kind: hir::ExprKind::Int(i64::from(index)),
+            ty: Type::Int,
+            span,
+        };
+        Some(hir::Expr {
+            kind: hir::ExprKind::IoCall {
+                f: brique_types::IoFn::StartWorker,
+                args: vec![function],
+            },
+            ty: Type::Result(Box::new(link), Box::new(Type::String)),
+            span,
+        })
+    }
+
     /// `map`, `filter`, `fold`, `any` and `all`, written out as a loop.
     pub(crate) fn higher_order(
         &mut self,
@@ -783,6 +830,9 @@ impl Checker {
         expected: Option<&Type>,
         span: Span,
     ) -> Option<hir::Expr> {
+        if name == "start_worker" {
+            return self.start_worker(args, span);
+        }
         if name == "attempt" {
             return self.attempt(args, expected, span);
         }

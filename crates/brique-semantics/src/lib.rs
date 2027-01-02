@@ -147,6 +147,7 @@ fn check_with(
         main_decl_end: HashMap::new(),
         cur_fn: 0,
         global_uses: Vec::new(),
+        workers: Vec::new(),
         calls: Vec::new(),
         structs: HashMap::new(),
         struct_list: Vec::new(),
@@ -210,6 +211,7 @@ fn check_with(
     functions.append(&mut c.synthetic);
 
     c.check_initialization(&funcs);
+    c.check_workers(&funcs);
     let mut globals: Vec<u32> = c.global_uses.iter().map(|&(_, slot)| slot).collect();
     globals.sort_unstable();
     globals.dedup();
@@ -360,6 +362,8 @@ struct Checker {
     cur_fn: u32,
     /// `(function, slot in main)` for each use of a top-level variable.
     global_uses: Vec<(u32, u32)>,
+    /// The functions given to `start_worker`, and where.
+    workers: Vec<(u32, Span)>,
     /// `(caller, callee, where)` for each call of a user function.
     calls: Vec<(u32, u32, Span)>,
     structs: HashMap<String, StructInfo>,
@@ -2510,6 +2514,49 @@ impl Checker {
             );
         }
         self.diags.extend(early);
+    }
+
+    /// A worker has values of its own: its function, and what it calls, can use
+    /// no top-level variable, and no function written in C.
+    fn check_workers(&mut self, funcs: &[ast::FnDecl]) {
+        let foreign: HashSet<u32> = (funcs.iter())
+            .zip(&self.decl_sigs)
+            .filter(|(f, _)| f.ext.is_some())
+            .filter_map(|(_, s)| s.as_ref().map(|s| s.index))
+            .collect();
+        let mut errors = Vec::new();
+        for &(function, span) in &self.workers {
+            let mut reached = HashSet::from([function]);
+            let mut todo = vec![function];
+            while let Some(f) = todo.pop() {
+                for &(caller, callee, _) in &self.calls {
+                    if caller == f && reached.insert(callee) {
+                        todo.push(callee);
+                    }
+                }
+            }
+            let variable = (self.global_uses.iter())
+                .find(|(f, _)| reached.contains(f))
+                .and_then(|(_, slot)| self.main_vars.iter().find(|(_, v)| v.slot == *slot));
+            if let Some((name, _)) = variable {
+                errors.push(
+                    Diagnostic::error(
+                        format!("a worker cannot use the top-level variable `{name}`"),
+                        span,
+                    )
+                    .with_note(
+                        "it has values of its own: send it what it needs with `send_message`",
+                    ),
+                );
+            }
+            if reached.iter().any(|f| foreign.contains(f)) {
+                errors.push(Diagnostic::error(
+                    "a worker cannot call a function written in C",
+                    span,
+                ));
+            }
+        }
+        self.diags.extend(errors);
     }
 
     fn error(&mut self, mut d: Diagnostic) {
@@ -7129,6 +7176,21 @@ impl Checker {
             "zone_offset" => (F::ZoneOffset, vec![s, Type::Int], result(Type::Int)),
             "local_zone" => (F::LocalZone, vec![], Type::String),
             "format_date_in" => (F::FormatDateIn, vec![Type::Int, s], result(Type::String)),
+            "send_message" => (
+                F::SendMessage,
+                vec![Type::Socket(K::Worker), s],
+                result(Type::Unit),
+            ),
+            "receive_message" => (
+                F::ReceiveMessage,
+                vec![Type::Socket(K::Worker)],
+                result(Type::String),
+            ),
+            "wait_worker" => (
+                F::WaitWorker,
+                vec![Type::Socket(K::Worker)],
+                result(Type::Unit),
+            ),
             "tls_listen" => (
                 F::TlsListen,
                 vec![Type::String, Type::Int, Type::String, Type::String],

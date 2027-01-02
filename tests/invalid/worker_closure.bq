@@ -1,0 +1,2 @@
+// error: takes the name of a function
+let w = start_worker(|link: Worker| {});

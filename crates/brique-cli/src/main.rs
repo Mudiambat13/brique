@@ -381,8 +381,8 @@ fn cmd_run(path: &Path, limits: Limits) -> u8 {
         }
     };
 
-    let stdout = std::io::stdout();
-    let mut out = BufWriter::new(stdout.lock());
+    // not locked: workers write to it from their own threads
+    let mut out = BufWriter::new(std::io::stdout());
     let result = run(&module, &mut out, limits);
     // Flush program output before any error text so the order is sensible.
     let flushed = out.flush();

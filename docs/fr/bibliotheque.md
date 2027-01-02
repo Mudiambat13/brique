@@ -175,7 +175,7 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 | `udp_open(host: String, port: Int) -> Result<UdpSocket, String>` | Une prise pour des messages UDP ; le port 0 en prend un libre. Demande `--allow-net`. |
 | `udp_send(socket: UdpSocket, host: String, port: Int, text: String) -> Result<Unit, String>` | Envoie un message UDP. |
 | `udp_receive(socket: UdpSocket) -> Result<(String, String, Int), String>` | Attend un message UDP : son texte, et l'hôte et le port d'où il vient. |
-| `close(socket: Socket) -> Unit` | Ferme une `Connection`, un `Listener`, un `UdpSocket`, un `Sqlite` ou un `Process`, qui est alors arrêté. |
+| `close(socket: Socket) -> Unit` | Ferme une `Connection`, un `Listener`, un `UdpSocket`, un `Sqlite`, un `Worker` ou un `Process`, qui est alors arrêté. |
 | `local_port(socket: Socket) -> Int` | Le port utilisé de ce côté ; 0 une fois fermé. |
 | `set_timeout(socket: Socket, milliseconds: Int) -> Unit` | Combien de temps attendre l'autre côté ; 0 est sans fin. C'est 30 secondes au départ. |
 | `remote_address(connection: Connection) -> String` | L'adresse de l'autre bout, comme `203.0.113.7` ; `""` une fois fermé. |
@@ -192,10 +192,16 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 
 ## Concurrence
 
+`start_worker` lance une fonction sur un autre fil. Un travailleur a ses propres valeurs : pas de mémoire partagée ni de verrous, seuls des textes circulent. Sa fonction ne peut utiliser aucune variable globale (les constantes, oui) ni de fonction C. Le programme attend la fin de ses travailleurs, même après `exit` ; une attente de message s'arrête alors par une `Err`. Avec `brique test`, ce qu'ils affichent n'est pas comparé.
+
 | Fonction | Rôle |
 |---|---|
 | `sleep(milliseconds: Int) -> Unit` | Attend. `await sleep(..)` laisse les autres tâches avancer. |
 | `yield_now()` | Laisse avancer les autres tâches prêtes. |
+| `start_worker(work: fn(Worker) -> Unit) -> Result<Worker, String>` | Lance une fonction du programme sur son propre fil, avec ses propres valeurs. `work` est son nom ; elle reçoit son bout de la liaison. |
+| `send_message(worker: Worker, text: String) -> Result<Unit, String>` | Envoie un texte à l’autre côté, sans attendre. |
+| `receive_message(worker: Worker) -> Result<String, String>` | Attend le prochain texte de l’autre côté ; `Err` quand plus aucun ne peut venir. |
+| `wait_worker(worker: Worker) -> Result<Unit, String>` | Annonce qu’il n’y a plus rien à envoyer et attend la fin du travailleur : `Err` s’il a échoué. |
 
 ## Système
 
@@ -243,6 +249,3 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 | `password_check(password: String, kept: String) -> Result<Bool, String>` | Est-ce le mot de passe pour lequel `password_hash` a donné `kept` ? |
 | `secret_token() -> Result<String, String>` | 64 lettres et chiffres que personne ne peut deviner, pour une session ou une clé. |
 
-## Pas encore là
-
-- Threads et synchronisation : les tâches `async` partagent un seul fil.

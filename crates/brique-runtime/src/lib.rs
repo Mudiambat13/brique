@@ -31,13 +31,14 @@ mod tasks;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use brique_types::{IoFn, JsonFn, ListFn, MathFn, NumFn, StrFn};
 use brique_values::library::{self, Fault};
 pub use tasks::{rt_await, rt_yield};
 
 pub use brique_values::{Bounds, Defs, EnumDef, RuntimeError, RuntimeErrorKind, StructDef};
-use brique_values::{ClosureVal, EnumVal, Key, Stack, StructVal, Value};
+use brique_values::{ClosureVal, EnumVal, Key, Stack, StructVal, Value, WorkerOutput, Workers};
 
 /// Error codes passed from generated code to [`rt_fail`].
 pub mod code {
@@ -143,6 +144,11 @@ pub struct Ctx<'a> {
     addresses: Vec<Option<usize>>,
     find: &'a mut Find,
     failure: Option<RuntimeError>,
+    /// What the threads of workers need to run this program.
+    program: Arc<Program>,
+    limits: Limits,
+    /// Waited for before the program ends.
+    workers: Workers,
 }
 
 /// Byte offsets of the fields of [`Ctx`] that compiled code uses.
@@ -227,6 +233,27 @@ fn run(
     find: &mut Find,
     out: &mut (dyn Write + Send),
 ) -> Result<(), RuntimeError> {
+    let program = Arc::new(program);
+    run_from(Start::Entry(entry), program, limits, find, out)
+}
+
+/// Where a thread starts: the program, or the function of a worker with its end
+/// of the link.
+enum Start {
+    Entry(Entry),
+    Worker(usize, Value),
+}
+
+/// Stack of the thread of a worker.
+const WORKER_STACK: usize = 64 * 1024 * 1024;
+
+fn run_from(
+    start: Start,
+    program: Arc<Program>,
+    limits: Limits,
+    find: &mut Find,
+    out: &mut (dyn Write + Send),
+) -> Result<(), RuntimeError> {
     let literals: Vec<Value> = program
         .texts
         .iter()
@@ -245,9 +272,9 @@ fn run(
         stack_limit: 0,
         max_steps: limits.max_steps,
         bounds: limits.bounds,
-        texts: program.texts,
-        func_names: program.func_names,
-        defs: program.defs,
+        texts: program.texts.clone(),
+        func_names: program.func_names.clone(),
+        defs: program.defs.clone(),
         out,
         tasks: tasks::Tasks::new(),
         call_limit,
@@ -256,14 +283,33 @@ fn run(
         largest_frame: program.largest_frame,
         allow_ffi: limits.allow_ffi,
         addresses: vec![None; program.externs.len()],
-        externs: program.externs,
+        externs: program.externs.clone(),
+        program: program.clone(),
+        limits,
+        workers: Workers::default(),
         find,
         failure: None,
     };
     // SAFETY: `start`'s caller vouches for `entry`; the context and what it
     // points to live until it returns, and the lifetime is erased only for
     // that long.
-    unsafe { entry(std::ptr::from_mut(&mut ctx).cast::<Ctx<'static>>()) };
+    unsafe {
+        let context = std::ptr::from_mut(&mut ctx).cast::<Ctx<'static>>();
+        match start {
+            Start::Entry(entry) => entry(context),
+            Start::Worker(code, link) => {
+                // the function of a worker takes its link and returns nothing
+                let code = std::mem::transmute::<
+                    usize,
+                    unsafe extern "C" fn(*mut Ctx<'static>, *const u64) -> u64,
+                >(code);
+                let args = [give(link)];
+                code(context, args.as_ptr());
+            }
+        }
+    }
+    // the code must stay where it is until they have ended
+    drop(std::mem::take(&mut ctx.workers));
     let failure = ctx.failure.take();
     for cell in globals.iter().skip(1).step_by(2) {
         // SAFETY: the second cell of a global is null or a box it owns.
@@ -640,12 +686,43 @@ pub unsafe extern "C" fn rt_op(
     give(ctx.check(r, Value::Unit, line, func))
 }
 
+/// `start_worker`: `args` holds the address of the code of its function.
+fn start_worker(ctx: &mut Ctx<'_>, args: &[Value]) -> Result<Value, Fault> {
+    let [Value::Int(code)] = args else {
+        return Err(library::mismatch("unknown operation"));
+    };
+    let code = *code as usize;
+    // what was printed comes before what the worker prints
+    ctx.out.flush().map_err(|e| {
+        let why = format!("cannot write output: {e}");
+        (RuntimeErrorKind::Io, why)
+    })?;
+    let program = ctx.program.clone();
+    let mut limits = ctx.limits;
+    // its calls are on its own stack, which is smaller
+    let frame = program.largest_frame.max(1024);
+    limits.max_depth = limits.max_depth.min((WORKER_STACK / 2 / frame).max(1));
+    limits.allow_ffi = false;
+    let started = ctx.workers.start(WORKER_STACK, move |link| {
+        let mut out = WorkerOutput;
+        // C functions are refused when the program is checked
+        let mut find = |_: &Extern| Err("a worker cannot call C".to_string());
+        let start = Start::Worker(code, link);
+        run_from(start, program, limits, &mut find, &mut out).map_err(|e| match e.kind {
+            RuntimeErrorKind::Exit(code) => format!("it called exit({code})"),
+            _ => e.to_string(),
+        })
+    });
+    Ok(library::result(started))
+}
+
 fn operation(ctx: &mut Ctx<'_>, what: i64, mut stack: Vec<Value>) -> Result<Value, Fault> {
     let family = what & ((1 << op::MEMBER_SHIFT) - 1);
     let member = what >> op::MEMBER_SHIFT;
     let code = member as u8;
     let unknown = || library::mismatch("unknown operation");
     match family {
+        op::IO if code == IoFn::StartWorker.code() => start_worker(ctx, &stack),
         op::STRING | op::LIST | op::MATH | op::IO | op::NUM | op::JSON => {
             let mut s = Stack {
                 stack: &mut stack,

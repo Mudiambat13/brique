@@ -132,7 +132,7 @@ cahier, marchent aussi.
 | IO | ✅ | |
 | Filesystem | ✅ | |
 | Networking | ✅ | |
-| Concurrency | 🟡 | threads, synchronisation |
+| Concurrency | ✅ | threads sous forme de travailleurs isolés qui s’échangent des textes ; ni mémoire partagée ni verrous |
 | System | ✅ | |
 
 ## Section 15 : outils

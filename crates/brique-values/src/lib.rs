@@ -9,6 +9,8 @@ pub mod json;
 pub mod library;
 mod net;
 mod process;
+mod worker;
+pub use worker::{set_worker_output, WorkerOutput, Workers};
 mod secret;
 mod system;
 mod upload;

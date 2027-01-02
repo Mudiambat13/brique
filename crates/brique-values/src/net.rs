@@ -19,6 +19,7 @@ use brique_types::{IoFn, SocketKind};
 use crate::database::Database;
 use crate::library::{fault, mismatch, Fault, Stack};
 use crate::process::Process;
+use crate::worker::Link;
 use crate::{upload, Key, RuntimeErrorKind, Value};
 
 /// An encrypted connection.
@@ -69,6 +70,7 @@ pub(crate) enum Open {
     Udp(Arc<Messages>),
     Database(Arc<Mutex<Box<dyn Database>>>),
     Process(Arc<Process>),
+    Worker(Arc<Link>),
 }
 
 pub(crate) struct Listening {
@@ -147,6 +149,7 @@ impl Open {
         match self {
             // no task waits for one
             Open::Database(_) => {}
+            Open::Worker(w) => w.close(),
             Open::Process(p) => {
                 if Arc::strong_count(p) > 1 {
                     p.kill();
@@ -1048,6 +1051,16 @@ impl Stack<'_> {
             })
     }
 
+    /// The link with a worker on top of the stack, unless it is closed.
+    pub(crate) fn pop_link(&mut self) -> Result<Result<Arc<Link>, String>, Fault> {
+        let s = self.pop_socket()?;
+        let open = s.open.borrow();
+        Ok(match &*open {
+            Some(Open::Worker(w)) => Ok(w.clone()),
+            _ => Err("the link with the worker is closed".into()),
+        })
+    }
+
     /// The running program on top of the stack, unless it is closed.
     pub(crate) fn pop_process(&mut self) -> Result<Result<Arc<Process>, String>, Fault> {
         let s = self.pop_socket()?;
@@ -1337,7 +1350,7 @@ impl Stack<'_> {
                     Some(Open::Listener(l)) => l.listener.local_addr(),
                     Some(Open::Connection(c)) => c.stream.local_addr(),
                     Some(Open::Udp(u)) => u.socket.local_addr(),
-                    Some(Open::Database(_) | Open::Process(_)) | None => {
+                    Some(Open::Database(_) | Open::Process(_) | Open::Worker(_)) | None => {
                         Err(ErrorKind::NotConnected.into())
                     }
                 };

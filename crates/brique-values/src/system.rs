@@ -344,6 +344,19 @@ impl Stack<'_> {
                 let process = self.pop_process()?;
                 Box::new(move || process?.read_line().map(Answer::Text))
             }
+            IoFn::SendMessage => {
+                let text = self.pop_str()?.to_string();
+                let link = self.pop_link()?;
+                Box::new(move || link?.send(text).map(|()| Answer::Unit))
+            }
+            IoFn::ReceiveMessage => {
+                let link = self.pop_link()?;
+                Box::new(move || link?.receive().map(Answer::Text))
+            }
+            IoFn::WaitWorker => {
+                let link = self.pop_link()?;
+                Box::new(move || link?.wait().map(|()| Answer::Unit))
+            }
             IoFn::WaitCommand => {
                 let process = self.pop_process()?;
                 Box::new(move || process?.wait().map(finished))
@@ -533,6 +546,9 @@ impl Stack<'_> {
             | IoFn::WriteInput
             | IoFn::ReadOutput
             | IoFn::WaitCommand
+            | IoFn::SendMessage
+            | IoFn::ReceiveMessage
+            | IoFn::WaitWorker
             | IoFn::PasswordHash
             | IoFn::PasswordCheck
             | IoFn::ImageResize => {

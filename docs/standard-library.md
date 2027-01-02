@@ -175,7 +175,7 @@ Everything is there without any import. A function of your program with the same
 | `udp_open(host: String, port: Int) -> Result<UdpSocket, String>` | A socket for UDP messages; port 0 takes a free one. Needs `--allow-net`. |
 | `udp_send(socket: UdpSocket, host: String, port: Int, text: String) -> Result<Unit, String>` | Sends one UDP message. |
 | `udp_receive(socket: UdpSocket) -> Result<(String, String, Int), String>` | Waits for a UDP message: its text, and the host and port it comes from. |
-| `close(socket: Socket) -> Unit` | Closes a `Connection`, a `Listener`, a `UdpSocket`, a `Sqlite` or a `Process`, which is then stopped. |
+| `close(socket: Socket) -> Unit` | Closes a `Connection`, a `Listener`, a `UdpSocket`, a `Sqlite`, a `Worker` or a `Process`, which is then stopped. |
 | `local_port(socket: Socket) -> Int` | The port used on this side; 0 once closed. |
 | `set_timeout(socket: Socket, milliseconds: Int) -> Unit` | How long to wait for the other side; 0 is without end. It is 30 seconds at first. |
 | `remote_address(connection: Connection) -> String` | The address of who is at the other end, as `203.0.113.7`; `""` once closed. |
@@ -192,10 +192,16 @@ Everything is there without any import. A function of your program with the same
 
 ## Concurrency
 
+`start_worker` runs a function on another thread. A worker has values of its own: there is no shared memory and there are no locks, only texts go from one to another. Its function can use no top-level variable (constants, yes) and no C function. A program waits for its workers to end, even after `exit`; one that waits for a message then gets an `Err`. With `brique test`, what they print is not compared.
+
 | Function | What it does |
 |---|---|
 | `sleep(milliseconds: Int) -> Unit` | Waits. `await sleep(..)` lets the other tasks run. |
 | `yield_now()` | Lets the other tasks that are ready run. |
+| `start_worker(work: fn(Worker) -> Unit) -> Result<Worker, String>` | Runs a function of the program on a thread of its own, with values of its own. `work` is its name, and it is given its end of the link. |
+| `send_message(worker: Worker, text: String) -> Result<Unit, String>` | Sends a text to the other side, without waiting. |
+| `receive_message(worker: Worker) -> Result<String, String>` | Waits for the next text from the other side; an `Err` once none can come. |
+| `wait_worker(worker: Worker) -> Result<Unit, String>` | Says that nothing more will be sent, and waits for the worker to end: an `Err` if it failed. |
 
 ## System
 
@@ -243,6 +249,3 @@ Everything is there without any import. A function of your program with the same
 | `password_check(password: String, kept: String) -> Result<Bool, String>` | Is it the password for which `password_hash` gave `kept`? |
 | `secret_token() -> Result<String, String>` | 64 letters and digits that nobody can guess, for a session or a key. |
 
-## Not there yet
-
-- Threads and synchronisation: `async` tasks share one thread.

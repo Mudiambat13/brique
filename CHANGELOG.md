@@ -12,6 +12,9 @@ The bytecode format is now version 27: `.bbc` files from 0.21.0 must be recompil
 - `fixed`, `pad_left`, `pad_right` and `repeat`, to lay out prices and tables.
 - Lazy sequences, `Iter<T>`: `iter`, `iter_from`, `iter_repeat`, `iter_map`, `iter_filter`,
   `iter_take`, `iter_take_while`, `iter_skip`, `iter_next`, `iter_list`, and `for x in values`.
+- Workers: `start_worker` runs a function of the program on a thread of its own, with values
+  of its own; `send_message`, `receive_message` and `wait_worker` pass texts between them.
+  There is no shared memory and there are no locks.
 - Running programs: `start_command` with `write_input`, `close_input`, `read_output`,
   `wait_command`, `kill_command` and `is_running`, and `run_command_input` (`--allow-run`).
 - Time zones: `zone_offset`, `local_zone` and `format_date_in`.

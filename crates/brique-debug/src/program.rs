@@ -168,6 +168,11 @@ pub(crate) fn run(launch: Launch, shared: Arc<Shared>, questions: Receiver<Json>
         references: Vec::new(),
         error: None,
     };
+    // what workers print goes to the editor too; they are not paused
+    let console = Arc::clone(&shared);
+    brique_vm::set_worker_output(move |bytes| {
+        console.console("stdout", &String::from_utf8_lossy(bytes));
+    });
     let mut out = output.clone();
     let result = brique_vm::run_watched(&launch.module, &mut out, launch.limits, &mut debugger);
     output.0.borrow_mut().send();

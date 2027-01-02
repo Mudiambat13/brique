@@ -1419,6 +1419,20 @@ impl Gen<'_, '_> {
                 let what = op::MATH | i64::from(f.code()) << op::MEMBER_SHIFT;
                 return self.library(what, args, &e.ty, line);
             }
+            ExprKind::IoCall {
+                f: brique_types::IoFn::StartWorker,
+                args,
+            } => {
+                // the function is given by its number; what runs it is needed
+                let Some(ExprKind::Int(func)) = args.first().map(|a| &a.kind) else {
+                    return Err(backend("`start_worker` without a function"));
+                };
+                let func = u32::try_from(*func).map_err(backend)?;
+                let code = self.starter(func)?;
+                let what =
+                    op::IO | i64::from(brique_types::IoFn::StartWorker.code()) << op::MEMBER_SHIFT;
+                return self.op(what, &[Operand::Number(code, Kind::Int)], &e.ty, line);
+            }
             ExprKind::IoCall { f, args } => {
                 self.prepare(*f);
                 let what = op::IO | i64::from(f.code()) << op::MEMBER_SHIFT;
@@ -1795,6 +1809,18 @@ impl Gen<'_, '_> {
     /// Call of an `async fn`: a new task.
     fn spawn(&mut self, func: u32, args: &[Expr], ty: &Type, line: usize) -> Res<Operand> {
         let values = self.exprs(args)?;
+        let code = self.starter(func)?;
+        let returns = self.iconst(code_of(self.sh.rets[func as usize]));
+        let mut all = vec![
+            Operand::Number(code, Kind::Int),
+            Operand::Number(returns, Kind::Int),
+        ];
+        all.extend(values);
+        self.op(op::SPAWN, &all, ty, line)
+    }
+
+    /// The address of the code that calls `func` with arguments read from memory.
+    fn starter(&mut self, func: u32) -> Res<Value> {
         let id = match self.sh.starters.get(&func) {
             Some(id) => *id,
             None => {
@@ -1808,14 +1834,7 @@ impl Gen<'_, '_> {
             }
         };
         let starter = self.module.declare_func_in_func(id, self.b.func);
-        let code = self.b.ins().func_addr(types::I64, starter);
-        let returns = self.iconst(code_of(self.sh.rets[func as usize]));
-        let mut all = vec![
-            Operand::Number(code, Kind::Int),
-            Operand::Number(returns, Kind::Int),
-        ];
-        all.extend(values);
-        self.op(op::SPAWN, &all, ty, line)
+        Ok(self.b.ins().func_addr(types::I64, starter))
     }
 
     fn after_call(

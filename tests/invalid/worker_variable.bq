@@ -1,0 +1,5 @@
+// error: a worker cannot use the top-level variable `greeting`
+let greeting = "hi";
+fn helper() { print(greeting); }
+fn work(link: Worker) { helper(); }
+let w = start_worker(work);
