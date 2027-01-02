@@ -473,6 +473,8 @@ complète les noms, et donne les types et les définitions. [Guide d'installatio
 - **[Apprendre BRIQUE pas à pas](docs/fr/tutoriel.md)**, sans rien connaître à la programmation
 - [Installer BRIQUE](docs/fr/installation.md)
 - [Installer l'extension VS Code](docs/fr/vscode.md)
+- [La philosophie du langage](docs/fr/philosophie.md)
+- [Les exemples](examples/README.md)
 - [Référence du langage](docs/fr/langage.md)
 - [Bibliothèque standard](docs/fr/bibliotheque.md)
 - [Stone, le gestionnaire de paquets](docs/fr/stone.md)

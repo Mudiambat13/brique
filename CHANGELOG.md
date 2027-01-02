@@ -9,6 +9,8 @@ release may change the language.
 The bytecode format is now version 28: `.bbc` files from 0.22.0 must be recompiled.
 
 ### Added
+- The philosophy of the language, in English and French, and four new examples:
+  `bank.bq`, `library.bq`, `deadline.bq` and `workers.bq`.
 - Seven benchmarks in `benchmarks/`, and tests that try random programs against a plain
   interpreter, on the VM and compiled.
 - `cancel`, `is_done` and `is_cancelled` for `async` tasks. A cancelled task never runs

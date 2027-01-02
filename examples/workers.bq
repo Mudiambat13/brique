@@ -1,0 +1,51 @@
+//! Work shared between threads. A worker shares no memory: only texts travel.
+//!
+//!     brique run examples/workers.bq
+
+fn is_prime(n: Int) -> Bool {
+    if n < 2 {
+        return false;
+    }
+    var d = 2;
+    while d * d <= n {
+        if n % d == 0 {
+            return false;
+        }
+        d += 1;
+    }
+    return true;
+}
+
+// Receives "start end" and answers with the number of primes between them.
+fn counter(link: Worker) {
+    let words = split(unwrap(receive_message(link)), " ");
+    var found = 0;
+    for n in unwrap(parse_int(words[0]))..unwrap(parse_int(words[1])) {
+        if is_prime(n) {
+            found += 1;
+        }
+    }
+    unwrap(send_message(link, to_string(found)));
+}
+
+fn run() -> Result<Unit, String> {
+    let size = 50_000;
+    var workers: List<Worker> = [];
+    for i in 0..4 {
+        let w = start_worker(counter)?;
+        send_message(w, "{i * size} {(i + 1) * size}")?;
+        push(workers, w);
+    }
+    var total = 0;
+    for w in workers {
+        total += parse_int(receive_message(w)?)?;
+        wait_worker(w)?;
+    }
+    print("{total} primes below {4 * size}");
+    return Ok();
+}
+
+match run() {
+    Ok(_) => {}
+    Err(why) => { print(why); }
+}

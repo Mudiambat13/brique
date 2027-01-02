@@ -1296,6 +1296,22 @@ fn build_makes_an_executable_that_runs_alone() {
 }
 
 #[test]
+fn the_examples_print_what_is_expected() {
+    let dir = std::env::temp_dir().join(format!("brique-examples-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    for name in ["bank", "library", "deadline", "workers"] {
+        let src = fs::read_to_string(root().join(format!("examples/{name}.bq"))).unwrap();
+        let want = fs::read_to_string(root().join(format!("tests/examples/{name}.expected")))
+            .unwrap()
+            .replace("\r\n", "\n");
+        let (out, err, code) = three_ways(&dir, &src, &[], &[]);
+        assert_eq!((out, code), (want, 0), "{name}: {err}");
+        assert_eq!(err, "", "{name}: no warning expected");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_examples_of_the_readme_run() {
     let dir = std::env::temp_dir().join(format!("brique-readme-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();

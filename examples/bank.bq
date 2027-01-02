@@ -1,0 +1,54 @@
+//! Bank accounts: a failure is a value, and the compiler makes us look at it.
+//!
+//!     brique run examples/bank.bq
+
+enum Refusal {
+    Unknown(String),
+    NotEnough(Int),
+}
+
+fn explain(why: Refusal) -> String {
+    return match why {
+        Refusal::Unknown(name) => "there is no account for {name}",
+        Refusal::NotEnough(missing) => "{missing} francs are missing",
+    };
+}
+
+fn withdraw(accounts: Map<String, Int>, name: String, amount: Int) -> Result<Map<String, Int>, Refusal> {
+    if !contains(accounts, name) {
+        return Err(Refusal::Unknown(name));
+    }
+    if accounts[name] < amount {
+        return Err(Refusal::NotEnough(amount - accounts[name]));
+    }
+    var after = accounts;
+    after[name] -= amount;
+    return Ok(after);
+}
+
+// A transfer either happens completely or not at all: `?` leaves at the first refusal.
+fn transfer(accounts: Map<String, Int>, from: String, to: String, amount: Int) -> Result<Map<String, Int>, Refusal> {
+    if !contains(accounts, to) {
+        return Err(Refusal::Unknown(to));
+    }
+    var after = withdraw(accounts, from, amount)?;
+    after[to] += amount;
+    return Ok(after);
+}
+
+var accounts = { "Alice": 5000, "Jonathan": 1200 };
+let orders = [("Alice", "Jonathan", 2000), ("Jonathan", "Alice", 9000), ("Alice", "Marie", 10)];
+
+for order in orders {
+    match transfer(accounts, order.0, order.1, order.2) {
+        Ok(after) => {
+            accounts = after;
+            print("{order.0} sent {order.2} to {order.1}");
+        }
+        Err(why) => { print("refused: {explain(why)}"); }
+    }
+}
+
+for name in keys(accounts) {
+    print("{name}: {accounts[name]}");
+}

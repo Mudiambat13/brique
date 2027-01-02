@@ -6,6 +6,7 @@
 | [Apprendre BRIQUE pas à pas](tutoriel.md) | de zéro à une application avec une page web |
 | [Installer BRIQUE](installation.md) | Linux, macOS et Windows, pas à pas |
 | [L'extension VS Code](vscode.md) | construire, installer, régler, dépanner |
+| [La philosophie](philosophie.md) | les choix qui guident le langage |
 | [Référence du langage](langage.md) | tout ce que le langage accepte |
 | [Bibliothèque standard](bibliotheque.md) | toutes les fonctions, par module |
 | [Stone](stone.md) | projets, dépendances, `brique.toml` et `brique.lock` |

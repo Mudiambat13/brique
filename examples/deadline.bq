@@ -1,0 +1,28 @@
+//! Waiting for several things at once, and giving up on the slow ones.
+//!
+//!     brique run examples/deadline.bq
+
+async fn fetch(name: String, milliseconds: Int) -> String {
+    await sleep(milliseconds);
+    return "{name} answered";
+}
+
+let servers = ["north", "south", "east"];
+let delays = [60, 5000, 20];
+
+var tasks: List<Task<String>> = [];
+for i in 0..len(servers) {
+    push(tasks, fetch(servers[i], delays[i]));
+}
+// A task starts when the running one waits: this wait lets all of them go on.
+await sleep(400);
+
+for i in 0..len(tasks) {
+    let task = tasks[i];
+    if is_done(task) {
+        print(await task);
+    } else {
+        cancel(task);
+        print("{servers[i]} was too slow: cancelled");
+    }
+}

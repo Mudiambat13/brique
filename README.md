@@ -640,6 +640,8 @@ Next: more examples.
 - [Grammar (EBNF)](docs/specification/grammar.ebnf)
 - [Stone, the package manager](docs/stone.md)
 - [Native code](docs/native.md)
+- [Philosophy](docs/philosophy.md)
+- [Examples](examples/README.md)
 - [Architecture](docs/architecture/overview.md)
 - [Bytecode and virtual machine](docs/runtime/bytecode.md)
 - [Security](SECURITY.md)

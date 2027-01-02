@@ -1,0 +1,56 @@
+//! A small library: structs, traits, generic functions and functions as values.
+//!
+//!     brique run examples/library.bq
+
+trait Item {
+    fn title(self) -> String;
+    fn days(self) -> Int;
+    fn card(self) -> String {
+        return "{self.title()}, for {self.days()} days";
+    }
+}
+
+struct Book { name: String, pages: Int }
+struct Film { name: String, minutes: Int }
+
+impl Item for Book {
+    fn title(self) -> String { return self.name; }
+    fn days(self) -> Int { return 21; }
+}
+
+impl Item for Film {
+    fn title(self) -> String { return "{self.name} (film)"; }
+    fn days(self) -> Int { return 7; }
+}
+
+// Works for any list of things that are an `Item`.
+fn longest<T: Item>(items: List<T>) -> Option<T> {
+    var best: Option<T> = None;
+    for item in items {
+        match best {
+            Some(b) => {
+                if item.days() > b.days() {
+                    best = Some(item);
+                }
+            }
+            None => { best = Some(item); }
+        }
+    }
+    return best;
+}
+
+let books = [Book { name: "Rivers", pages: 310 }, Book { name: "Copper", pages: 96 }];
+let shelf: List<Item> = [books[0], Film { name: "Night train", minutes: 94 }, books[1]];
+
+for item in sort_by(shelf, |item: Item| item.title()) {
+    print(item.card());
+}
+
+match longest(shelf) {
+    Some(item) => { print("longest loan: {item.title()}"); }
+    None => { print("the shelf is empty"); }
+}
+
+let thick = filter(books, |b: Book| b.pages > 100);
+print("thick books: {join(map(thick, |b: Book| b.name), ", ")}");
+print("pages in all: {fold(books, 0, |total: Int, b: Book| total + b.pages)}");
