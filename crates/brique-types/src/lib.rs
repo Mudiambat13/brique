@@ -683,6 +683,9 @@ pub enum IoFn {
     ImageClean = 58,
     /// `image_resize(String, String, Int) -> Result<(String, Int, Int), String>`
     ImageResize = 59,
+    /// `tls_listen(String, Int, String, String) -> Result<Listener, String>`: as
+    /// `tcp_listen`, encrypted with this certificate and key (PEM texts)
+    TlsListen = 60,
 }
 
 /// What a program may do only if the person who runs it agrees.
@@ -699,7 +702,7 @@ pub enum Permission {
 }
 
 impl IoFn {
-    pub const ALL: [IoFn; 60] = [
+    pub const ALL: [IoFn; 61] = [
         IoFn::ReadLine,
         IoFn::ReadFile,
         IoFn::WriteFile,
@@ -760,6 +763,7 @@ impl IoFn {
         IoFn::HttpReceive,
         IoFn::ImageClean,
         IoFn::ImageResize,
+        IoFn::TlsListen,
     ];
 
     pub fn code(self) -> u8 {
@@ -788,6 +792,7 @@ impl IoFn {
                 | IoFn::RunCommand
                 | IoFn::TcpConnect
                 | IoFn::TcpListen
+                | IoFn::TlsListen
                 | IoFn::TcpAccept
                 | IoFn::TcpRead
                 | IoFn::TcpReadLine
@@ -842,7 +847,11 @@ impl IoFn {
             | IoFn::ImageClean
             | IoFn::PasswordCheck => 2,
             IoFn::HttpReceive | IoFn::ImageResize => 3,
-            IoFn::UdpSend | IoFn::HttpRequest | IoFn::HttpReply | IoFn::HttpSendFile => 4,
+            IoFn::UdpSend
+            | IoFn::HttpRequest
+            | IoFn::HttpReply
+            | IoFn::HttpSendFile
+            | IoFn::TlsListen => 4,
             _ => 1,
         }
     }
@@ -908,6 +917,7 @@ impl IoFn {
             IoFn::RandomInt => "random_int",
             IoFn::TcpConnect => "tcp_connect",
             IoFn::TcpListen => "tcp_listen",
+            IoFn::TlsListen => "tls_listen",
             IoFn::TcpAccept => "tcp_accept",
             IoFn::TcpRead => "tcp_read",
             IoFn::TcpReadLine => "tcp_read_line",
@@ -965,6 +975,7 @@ impl IoFn {
             // the others need a socket, which only these give
             IoFn::TcpConnect
             | IoFn::TcpListen
+            | IoFn::TlsListen
             | IoFn::UdpOpen
             | IoFn::HttpGet
             | IoFn::HttpRequest => Some(Permission::Net),
@@ -1105,7 +1116,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(IoFn::from_code(60), None);
+        assert_eq!(IoFn::from_code(61), None);
     }
 
     #[test]

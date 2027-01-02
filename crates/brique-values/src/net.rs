@@ -31,9 +31,19 @@ pub type Encrypt = fn(&str, TcpStream) -> Result<Box<dyn Encrypted>, String>;
 /// carry what it needs.
 static ENCRYPT: OnceLock<Encrypt> = OnceLock::new();
 
-/// Makes `https` addresses work, for the whole process.
-pub fn set_encryption(f: Encrypt) {
-    let _ = ENCRYPT.set(f);
+/// An encrypted connection that a server keeps: tasks may share it.
+pub type Secured = Box<dyn Encrypted + Send>;
+/// Encrypts what a visitor sends and receives. Dropping the result says goodbye.
+pub type Acceptor = Arc<dyn Fn(TcpStream) -> Result<Secured, String> + Send + Sync>;
+/// Makes an [`Acceptor`] from a certificate and its key, both in PEM.
+pub type Secure = fn(&str, &str) -> Result<Acceptor, String>;
+
+static SECURE: OnceLock<Secure> = OnceLock::new();
+
+/// Makes `https` work, for the whole process: addresses and `tls_listen`.
+pub fn set_encryption(connect: Encrypt, listen: Secure) {
+    let _ = ENCRYPT.set(connect);
+    let _ = SECURE.set(listen);
 }
 
 /// How long to wait for the other side, unless the program says otherwise.
@@ -64,6 +74,8 @@ pub(crate) struct Listening {
     /// Closed by the program while a thread was waiting.
     closed: AtomicBool,
     waiting: AtomicUsize,
+    /// For `tls_listen`.
+    secure: Option<Acceptor>,
 }
 
 pub(crate) struct Messages {
@@ -75,6 +87,9 @@ pub(crate) struct Messages {
 /// A connection can be read and written at the same time, by two tasks.
 pub(crate) struct Connection {
     stream: TcpStream,
+    /// For a visitor of `tls_listen`: everything goes through it. `None` inside
+    /// once the answer is finished.
+    secure: Option<Mutex<Option<Secured>>>,
     /// Received, not given to the program yet.
     received: Mutex<Vec<u8>>,
     writing: Mutex<()>,
@@ -176,12 +191,35 @@ impl Listening {
         } else {
             match self.listener.accept() {
                 _ if self.closed.load(Ordering::SeqCst) => closed(),
-                Ok((s, _)) => Connection::new(s),
+                Ok((s, _)) => self.connection(s),
                 Err(e) => Err(format!("cannot accept a connection: {e}")),
             }
         };
         self.waiting.fetch_sub(1, Ordering::SeqCst);
         r
+    }
+
+    fn connection(&self, stream: TcpStream) -> Result<Connection, String> {
+        let Some(secure) = &self.secure else {
+            return Connection::new(stream);
+        };
+        let kept = stream.try_clone().map_err(|e| problem(&e))?;
+        let mut connection = Connection::new(kept)?;
+        // the handshake waits for the first read: a slow visitor delays nobody
+        connection.secure = Some(Mutex::new(Some(secure(stream)?)));
+        Ok(connection)
+    }
+}
+
+/// Reads an encrypted connection, holding it only for one read.
+struct Locked<'a>(&'a Mutex<Option<Secured>>);
+
+impl Read for Locked<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        match &mut *lock(self.0) {
+            Some(secured) => secured.read(buffer),
+            None => Ok(0),
+        }
     }
 }
 
@@ -264,6 +302,7 @@ impl Connection {
         ready.map_err(|e| problem(&e))?;
         Ok(Connection {
             stream,
+            secure: None,
             received: Mutex::new(Vec::new()),
             writing: Mutex::new(()),
             head: AtomicBool::new(false),
@@ -271,17 +310,38 @@ impl Connection {
     }
 
     fn reader(&self) -> Reader<'_> {
+        let stream: Box<dyn Read + '_> = match &self.secure {
+            Some(secure) => Box::new(Locked(secure)),
+            None => Box::new(&self.stream),
+        };
         Reader {
-            stream: Box::new(&self.stream),
+            stream,
             buffer: lock(&self.received),
         }
     }
 
+    /// Nothing more will be written.
+    fn finish(&self) {
+        if let Some(secure) = &self.secure {
+            // the goodbye of the encryption leaves first
+            lock(secure).take();
+        }
+        let _ = self.stream.shutdown(Shutdown::Write);
+    }
+
     fn send(&self, bytes: &[u8]) -> Result<(), String> {
         let _one = lock(&self.writing);
-        (&self.stream)
-            .write_all(bytes)
-            .map_err(|e| format!("cannot write: {}", problem(&e)))
+        let failed = |e: std::io::Error| format!("cannot write: {}", problem(&e));
+        let Some(secure) = &self.secure else {
+            return (&self.stream).write_all(bytes).map_err(failed);
+        };
+        match &mut *lock(secure) {
+            Some(secured) => secured
+                .write_all(bytes)
+                .and_then(|()| secured.flush())
+                .map_err(failed),
+            None => Err("the connection is closed".into()),
+        }
     }
 }
 
@@ -1020,6 +1080,27 @@ impl Stack<'_> {
                         listener,
                         closed: AtomicBool::new(false),
                         waiting: AtomicUsize::new(0),
+                        secure: None,
+                    };
+                    let open = Open::Listener(Arc::new(open));
+                    Ok(Answer::Open(SocketKind::Listener, open))
+                })
+            }
+            IoFn::TlsListen => {
+                let key = self.pop_str()?.to_string();
+                let certificate = self.pop_str()?.to_string();
+                let port = self.pop_port(f, 0)?;
+                let host = self.pop_str()?.to_string();
+                Box::new(move || {
+                    let make = SECURE.get().ok_or("`https` is not available here")?;
+                    let secure = make(&certificate, &key)?;
+                    let listener = TcpListener::bind((&*host, port))
+                        .map_err(|e| format!("cannot listen on {host}:{port}: {e}"))?;
+                    let open = Listening {
+                        listener,
+                        closed: AtomicBool::new(false),
+                        waiting: AtomicUsize::new(0),
+                        secure: Some(secure),
                     };
                     let open = Open::Listener(Arc::new(open));
                     Ok(Answer::Open(SocketKind::Listener, open))
@@ -1167,7 +1248,7 @@ impl Stack<'_> {
                     let (message, c) = message?;
                     c.send(message.as_bytes())?;
                     // lets the other side read everything before the end
-                    let _ = c.stream.shutdown(Shutdown::Write);
+                    c.finish();
                     Ok(Answer::Unit)
                 })
             }
@@ -1211,7 +1292,7 @@ impl Stack<'_> {
                             c.send(&chunk[..n])?;
                         }
                     }
-                    let _ = c.stream.shutdown(Shutdown::Write);
+                    c.finish();
                     Ok(Answer::Unit)
                 })
             }

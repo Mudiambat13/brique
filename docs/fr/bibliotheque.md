@@ -157,6 +157,7 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 |---|---|
 | `tcp_connect(host: String, port: Int) -> Result<Connection, String>` | Se connecte à un programme qui écoute. Demande `--allow-net`. |
 | `tcp_listen(host: String, port: Int) -> Result<Listener, String>` | Attend des connexions sur un port ; 0 en prend un libre. Demande `--allow-net`. |
+| `tls_listen(host: String, port: Int, certificate: String, key: String) -> Result<Listener, String>` | Comme `tcp_listen`, pour un serveur `https` : le certificat et sa clé privée sont des textes PEM. Demande `--allow-net`. |
 | `tcp_accept(listener: Listener) -> Result<Connection, String>` | Attend la connexion suivante. |
 | `tcp_read(connection: Connection) -> Result<String, String>` | Le texte arrivé, dès qu'il y en a. |
 | `tcp_read_line(connection: Connection) -> Result<String, String>` | La ligne suivante, sans sa fin. |
@@ -224,6 +225,5 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 ## Pas encore là
 
 - Itérateurs paresseux.
-- Serveur `https`.
 - Threads et synchronisation : les tâches `async` partagent un seul fil.
 - Processus en arrière-plan ou avec une entrée, fuseaux horaires.

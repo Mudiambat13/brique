@@ -157,6 +157,7 @@ Everything is there without any import. A function of your program with the same
 |---|---|
 | `tcp_connect(host: String, port: Int) -> Result<Connection, String>` | Connects to a program that listens. Needs `--allow-net`. |
 | `tcp_listen(host: String, port: Int) -> Result<Listener, String>` | Waits for connections on a port; 0 takes a free one. Needs `--allow-net`. |
+| `tls_listen(host: String, port: Int, certificate: String, key: String) -> Result<Listener, String>` | As `tcp_listen`, for an `https` server: the certificate and its private key are PEM texts. Needs `--allow-net`. |
 | `tcp_accept(listener: Listener) -> Result<Connection, String>` | Waits for the next connection. |
 | `tcp_read(connection: Connection) -> Result<String, String>` | The text that arrived, as soon as there is some. |
 | `tcp_read_line(connection: Connection) -> Result<String, String>` | The next line, without its end. |
@@ -224,6 +225,5 @@ Everything is there without any import. A function of your program with the same
 ## Not there yet
 
 - Lazy iterators.
-- An `https` server.
 - Threads and synchronisation: `async` tasks share one thread.
 - Processes in the background or with an input, time zones.

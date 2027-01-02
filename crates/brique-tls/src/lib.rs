@@ -7,8 +7,12 @@ use std::net::TcpStream;
 use std::sync::{Arc, OnceLock};
 
 use rustls::crypto::CryptoProvider;
-use rustls::pki_types::ServerName;
-use rustls::{CertificateError, ClientConfig, ClientConnection, Error, RootCertStore, StreamOwned};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::{
+    CertificateError, ClientConfig, ClientConnection, Error, RootCertStore, ServerConfig,
+    ServerConnection, StreamOwned,
+};
 
 /// An encrypted connection to a server that proved its name.
 pub struct Connection(StreamOwned<ClientConnection, TcpStream>);
@@ -109,5 +113,65 @@ fn explain(e: &Error) -> String {
         }
         Error::InvalidMessage(_) => "the server does not speak `https` on this port".into(),
         e => format!("the encrypted connection failed: {e}"),
+    }
+}
+
+/// The certificate of a server and its key.
+pub struct Identity(Arc<ServerConfig>);
+
+/// An encrypted connection with a visitor. Dropping it says goodbye.
+pub struct Visitor(StreamOwned<ServerConnection, TcpStream>);
+
+impl Identity {
+    /// From the PEM texts of the certificate, with those that sign it, and of
+    /// its private key.
+    pub fn new(certificate: &str, key: &str) -> Result<Identity, String> {
+        let chain = CertificateDer::pem_slice_iter(certificate.as_bytes())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("the certificate cannot be read: {e}"))?;
+        if chain.is_empty() {
+            return Err("there is no certificate: a PEM text begins with `-----BEGIN`".into());
+        }
+        let key = PrivateKeyDer::from_pem_slice(key.as_bytes())
+            .map_err(|e| format!("the private key cannot be read: {e}"))?;
+        let config = ServerConfig::builder_with_provider(ciphers())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .map_err(|e| format!("the certificate and the key are refused: {e}"))?;
+        Ok(Identity(Arc::new(config)))
+    }
+
+    /// Encrypts what a visitor sends and receives; the handshake happens at the
+    /// first read or write.
+    pub fn accept(&self, stream: TcpStream) -> Result<Visitor, String> {
+        let tls = ServerConnection::new(self.0.clone()).map_err(|e| explain(&e))?;
+        Ok(Visitor(StreamOwned::new(tls, stream)))
+    }
+}
+
+impl Read for Visitor {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buffer)
+    }
+}
+
+impl Write for Visitor {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for Visitor {
+    fn drop(&mut self) {
+        if !self.0.conn.is_handshaking() {
+            self.0.conn.send_close_notify();
+            let _ = self.0.flush();
+        }
     }
 }

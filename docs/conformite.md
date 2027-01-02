@@ -130,7 +130,7 @@ cahier, marchent aussi.
 | Strings | ✅ | |
 | IO | ✅ | |
 | Filesystem | ✅ | |
-| Networking | 🟡 | serveur `https` |
+| Networking | ✅ | |
 | Concurrency | 🟡 | threads, synchronisation |
 | System | 🟡 | processus en arrière-plan ou avec une entrée, fuseaux horaires |
 

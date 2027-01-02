@@ -809,7 +809,15 @@ pub unsafe extern "C" fn rt_fail_conv(ctx: *mut Ctx<'static>, v: f64, line: i64,
 /// need it, and only this call makes the linker keep the encryption.
 #[no_mangle]
 pub extern "C" fn rt_https() {
-    library::set_encryption(|host, stream| Ok(Box::new(brique_tls::connect(host, stream)?)));
+    library::set_encryption(
+        |host, stream| Ok(Box::new(brique_tls::connect(host, stream)?)),
+        |certificate, key| {
+            let identity = brique_tls::Identity::new(certificate, key)?;
+            Ok(std::sync::Arc::new(move |stream| {
+                Ok(Box::new(identity.accept(stream)?) as Box<_>)
+            }))
+        },
+    );
 }
 
 /// As `rt_https`, for `image_resize`.

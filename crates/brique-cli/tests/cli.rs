@@ -2309,3 +2309,83 @@ fn https() {
     assert!(stdout(&o).starts_with(&format!("{refused}nobody")), "{o:?}");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// `tls_listen`: a visitor who checks the certificate is answered, and told that the
+/// answer is complete; one who does not speak `https` does not stop the server.
+#[test]
+fn https_server_of_a_program() {
+    use rustls::pki_types::{pem::PemObject, CertificateDer, ServerName};
+    use std::io::{BufRead, Read, Write};
+    let dir = new_dir("tls_listen");
+    let file = |name: &str| {
+        let path = root().join("tests/tls").join(name);
+        path.to_str().unwrap().replace('\\', "/")
+    };
+    let source = "fn serve() -> Result<Unit, String> {\n\
+             let certificate = read_file(args()[0])?;\n\
+             let key = read_file(args()[1])?;\n\
+             print(is_err(tls_listen(\"127.0.0.1\", 0, \"nothing\", key)));\n\
+             let listener = tls_listen(\"127.0.0.1\", 0, certificate, key)?;\n\
+             print(local_port(listener));\n\
+             for _ in 0..2 {\n\
+                 let visitor = tcp_accept(listener)?;\n\
+                 match http_read(visitor) {\n\
+                     Ok((method, path, query, headers, body)) => {\n\
+                         http_reply(visitor, 200, {}, \"{method} {path} {body}\")?;\n\
+                     }\n\
+                     Err(why) => { close(visitor); print(\"refused\"); }\n\
+                 }\n\
+             }\n\
+             return Ok();\n\
+         }\n\
+         unwrap(serve());\n";
+    fs::write(dir.join("server.bq"), source).unwrap();
+    for native in [false, true] {
+        let mut command = brique();
+        command.args(["run", "--allow-fs", "--allow-net"]);
+        if native {
+            command.arg("--native");
+        }
+        let mut server = command
+            .arg(dir.join("server.bq"))
+            .args([file("good.pem"), file("server.key")])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(server.stdout.take().unwrap()).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "true");
+        let port: u16 = lines.next().unwrap().unwrap().parse().unwrap();
+
+        // plain text where encryption is expected
+        let mut plain = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        plain.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        let _ = plain.read_to_end(&mut Vec::new());
+        assert_eq!(lines.next().unwrap().unwrap(), "refused");
+
+        let mut authorities = rustls::RootCertStore::empty();
+        authorities
+            .add(CertificateDer::from_pem_file(file("ca.pem")).unwrap())
+            .unwrap();
+        #[allow(deprecated)] // as in `brique-tls`
+        let ciphers = rustls::crypto::ring::default_provider();
+        let config = rustls::ClientConfig::builder_with_provider(ciphers.into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(authorities)
+            .with_no_client_auth();
+        let name = ServerName::try_from("localhost").unwrap();
+        let tls = rustls::ClientConnection::new(config.into(), name).unwrap();
+        let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut visitor = rustls::StreamOwned::new(tls, stream);
+        visitor
+            .write_all(b"POST /hello HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\nabc")
+            .unwrap();
+        let mut answer = String::new();
+        // an end without the goodbye of the encryption would be an error
+        visitor.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+        assert!(answer.ends_with("POST /hello abc"), "{answer}");
+        assert!(server.wait().unwrap().success());
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

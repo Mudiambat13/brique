@@ -94,7 +94,15 @@ pub fn run_watched<W: Write, D: Watch>(
     limits: Limits,
     watch: &mut D,
 ) -> Result<(), RuntimeError> {
-    library::set_encryption(|host, stream| Ok(Box::new(brique_tls::connect(host, stream)?)));
+    library::set_encryption(
+        |host, stream| Ok(Box::new(brique_tls::connect(host, stream)?)),
+        |certificate, key| {
+            let identity = brique_tls::Identity::new(certificate, key)?;
+            Ok(std::sync::Arc::new(move |stream| {
+                Ok(Box::new(identity.accept(stream)?) as Box<_>)
+            }))
+        },
+    );
     library::set_sqlite(brique_sqlite::open);
     library::set_resize(brique_image::resize);
     let m = module.module();

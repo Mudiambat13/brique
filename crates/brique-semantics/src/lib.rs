@@ -6972,6 +6972,11 @@ impl Checker {
                 vec![Type::String, Type::Int],
                 result(Type::Socket(K::Listener)),
             ),
+            "tls_listen" => (
+                F::TlsListen,
+                vec![Type::String, Type::Int, Type::String, Type::String],
+                result(Type::Socket(K::Listener)),
+            ),
             "tcp_accept" => (
                 F::TcpAccept,
                 vec![Type::Socket(K::Listener)],

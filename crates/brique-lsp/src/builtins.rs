@@ -173,6 +173,7 @@ pub const FUNCTIONS: &[Builtin] = &[
     b("pad_left", "pad_left(text: String, width: Int, fill: String) -> String", "Adds `fill`, one character, before the text up to `width` characters."),
     b("pad_right", "pad_right(text: String, width: Int, fill: String) -> String", "Adds `fill`, one character, after the text up to `width` characters."),
     b("repeat", "repeat(text: String, times: Int) -> String", "The text, this many times."),
+    b("tls_listen", "tls_listen(host: String, port: Int, certificate: String, key: String) -> Result<Listener, String>", "As `tcp_listen`, for an `https` server: the certificate and its private key are PEM texts. Needs `--allow-net`."),
     b("pow", "pow(x: Float, y: Float) -> Float", "`x` to the power `y`."),
     b("asin", "asin(x: Float) -> Float", "Angle, in radians, whose sine is `x`."),
     b("acos", "acos(x: Float) -> Float", "Angle, in radians, whose cosine is `x`."),

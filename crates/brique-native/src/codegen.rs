@@ -849,7 +849,7 @@ impl Gen<'_, '_> {
     fn prepare(&mut self, f: brique_types::IoFn) {
         use brique_types::IoFn;
         let needed = match f {
-            IoFn::HttpGet | IoFn::HttpRequest => self.h.https,
+            IoFn::HttpGet | IoFn::HttpRequest | IoFn::TlsListen => self.h.https,
             IoFn::SqliteOpen => self.h.sqlite,
             IoFn::ImageResize => self.h.images,
             _ => return,

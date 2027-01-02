@@ -160,6 +160,7 @@ pub(crate) const LIBRARY: &[&str] = &[
     "sum",
     "tan",
     "tcp_accept",
+    "tls_listen",
     "tcp_connect",
     "tcp_listen",
     "tcp_read",

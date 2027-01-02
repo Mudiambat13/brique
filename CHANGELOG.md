@@ -10,6 +10,8 @@ The bytecode format is now version 27: `.bbc` files from 0.21.0 must be recompil
 
 ### Added
 - `fixed`, `pad_left`, `pad_right` and `repeat`, to lay out prices and tables.
+- `tls_listen`, for an `https` server: `http_read`, `http_reply` and the others work with
+  its visitors.
 
 ## [0.21.0] - 2027-01-02
 
