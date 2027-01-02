@@ -6,6 +6,10 @@ release may change the language.
 
 ## [Unreleased]
 
+### Added
+- Windows programs made on Linux and macOS: `brique target add windows`, then
+  `brique build --target windows`.
+
 ## [0.24.0] - 2027-01-02
 
 A program that takes too much memory now stops instead of filling the computer.

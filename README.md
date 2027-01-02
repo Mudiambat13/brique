@@ -125,7 +125,7 @@ cargo install --path crates/brique-cli
 | Cooperative `async` tasks | ✅ one thread; `sleep` and functions that wait |
 | C calls | ✅ numbers only |
 | Standard library | 🟡 strings, lists, math, files, folders, processes, time zones, TCP, UDP, HTTP and `https`, iterators |
-| Native code and executables | 🟡 the whole language; no cross-compilation |
+| Native code and executables | 🟡 the whole language; cross-compilation to Windows only |
 | Packages (Stone) | ✅ local, git, and by name with an index |
 | Language server | ✅ errors, completion, hover, definitions, references, renaming, outline, formatting |
 | Closures and functions as values | ✅ `map`, `filter`, `fold`, `any`, `all` |
@@ -527,6 +527,7 @@ needs a C compiler (`gcc` or `clang`); Windows needs nothing. More in
 | `brique run [file]` | Compile and run a program; `--native` uses machine code |
 | `brique check [file]` | Type-check without running |
 | `brique build [file]` | Make an executable; `--release` optimizes it |
+| `brique target add windows` | On Linux and macOS, allow `build --target windows` |
 | `brique clean` | Delete the executable of the project |
 | `brique compile [file]` | Write verified bytecode (`.bbc`) |
 | `brique test [paths]` | Run tests: `test_NAME` functions and expected outputs |

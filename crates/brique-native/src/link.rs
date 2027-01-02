@@ -44,13 +44,17 @@ fn remove(output: &Path) -> Result<(), NativeError> {
     Ok(())
 }
 
+/// A Windows program: the object added to a copy of the runtime.
+pub fn windows(object: &[u8], runtime: &[u8], output: &Path) -> Result<(), NativeError> {
+    let exe = crate::pe::link(runtime, object).map_err(NativeError::Backend)?;
+    remove(output)?;
+    std::fs::write(output, exe)
+        .map_err(|e| failed(&format!("cannot write `{}`", output.display()), &e))
+}
+
 pub fn executable(object: &[u8], output: &Path, release: bool) -> Result<(), NativeError> {
     if cfg!(windows) {
-        let exe = crate::pe::link(brique_runtime::archive::BYTES, object)
-            .map_err(NativeError::Backend)?;
-        remove(output)?;
-        return std::fs::write(output, exe)
-            .map_err(|e| failed(&format!("cannot write `{}`", output.display()), &e));
+        return windows(object, brique_runtime::archive::BYTES, output);
     }
     let scratch = Scratch::new().map_err(|e| failed("cannot create a temporary directory", &e))?;
     let file = |name: &str| scratch.0.join(name);

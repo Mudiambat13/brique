@@ -51,6 +51,9 @@ impl std::error::Error for NativeError {}
 
 /// The system `build` makes executables for.
 pub const TARGET: &str = brique_runtime::archive::TARGET;
+/// The one system an executable can be made for from another one: Windows needs
+/// no linker, only the runtime made there (see `pe.rs`).
+pub const WINDOWS: &str = "x86_64-pc-windows-msvc";
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
@@ -78,8 +81,21 @@ pub fn build(
     output: &Path,
     options: Options,
 ) -> Result<(), NativeError> {
-    let object = codegen::object(program, file, options)?;
+    let object = codegen::object(program, file, options, TARGET)?;
     link::executable(&object, output, options.release)
+}
+
+/// As [`build`], for Windows from any system, with the runtime of the same
+/// version of BRIQUE made on Windows.
+pub fn build_windows(
+    program: &hir::Program,
+    file: &SourceFile,
+    output: &Path,
+    options: Options,
+    runtime: &[u8],
+) -> Result<(), NativeError> {
+    let object = codegen::object(program, file, options, WINDOWS)?;
+    link::windows(&object, runtime, output)
 }
 
 /// Compile `program` to machine code and run it, writing output to `out`.

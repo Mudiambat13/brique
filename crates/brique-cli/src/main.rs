@@ -11,6 +11,8 @@
 
 #[macro_use]
 mod output;
+#[cfg(feature = "native")]
+mod cross;
 mod packages;
 mod repl;
 mod testrun;
@@ -71,6 +73,7 @@ COMMANDS:
                                    the first line expect that failure instead
     doc [file.bq] [-o <out.md>]    Write Markdown documentation from `///` comments (and `//!`
                                    module comments) of the entry file and its modules
+    target add windows             Get what `build --target windows` needs on Linux or macOS
     lsp                            Language server for editors (LSP over stdin/stdout)
     debug                          Debugger for editors (DAP over stdin/stdout)
     repl                           Interactive session (statements, declarations, expressions)
@@ -142,6 +145,7 @@ fn dispatch(args: &[String]) -> u8 {
         },
         "compile" => cmd_compile(rest),
         "build" => cmd_build(rest),
+        "target" => cmd_target(rest),
         "clean" => match rest {
             [] => cmd_clean(),
             _ => usage_error("`brique clean` takes no arguments"),
@@ -425,8 +429,45 @@ fn runtime_error(e: &brique_vm::RuntimeError) -> u8 {
 /// Where `brique build` puts the executable of a project.
 const BUILD_DIR: &str = "build";
 
-fn project_output(m: &manifest::Manifest) -> PathBuf {
-    Path::new(BUILD_DIR).join(format!("{}{}", m.name, std::env::consts::EXE_SUFFIX))
+fn project_output(m: &manifest::Manifest, suffix: &str) -> PathBuf {
+    Path::new(BUILD_DIR).join(format!("{}{suffix}", m.name))
+}
+
+/// How an executable for `target` ends its name.
+fn suffix(target: Option<&str>) -> &'static str {
+    match target {
+        Some("windows" | "x86_64-pc-windows-msvc") => ".exe",
+        _ => std::env::consts::EXE_SUFFIX,
+    }
+}
+
+#[cfg(not(feature = "native"))]
+fn cmd_target(_args: &[String]) -> u8 {
+    usage_error("this build of brique has no native backend (built without the `native` feature)")
+}
+
+/// `brique target add windows`.
+#[cfg(feature = "native")]
+fn cmd_target(args: &[String]) -> u8 {
+    match args {
+        [add, name] if add == "add" && cross::is_windows(name) => {
+            if brique_native::TARGET == brique_native::WINDOWS {
+                outln!("nothing to add: this brique already makes Windows programs");
+                return EXIT_OK;
+            }
+            match cross::add() {
+                Ok(path) => {
+                    outln!("added {}", path.display());
+                    EXIT_OK
+                }
+                Err(m) => {
+                    errln!("error: {m}");
+                    EXIT_IO
+                }
+            }
+        }
+        _ => usage_error("the only target to add is Windows: `brique target add windows`"),
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -480,14 +521,14 @@ fn cmd_build(args: &[String]) -> u8 {
             if p.extension().is_none_or(|e| e != "bq") {
                 return usage_error("`brique build` needs a .bq source file");
             }
-            let out = p.with_extension(std::env::consts::EXE_EXTENSION);
+            let out = p.with_extension(suffix(target).trim_start_matches('.'));
             (p, out)
         }
         None => match manifest::load(Path::new(".")) {
             Ok((_, p)) if p.ends_with(manifest::LIB_FILE) => {
                 return usage_error("this package is a library: it has no program to build")
             }
-            Ok((m, p)) => (p, project_output(&m)),
+            Ok((m, p)) => (p, project_output(&m, suffix(target))),
             Err(m) => return usage_error(&m),
         },
     };
@@ -501,13 +542,26 @@ fn build(_input: &Path, _output: &Path, _options: BuildOptions, _target: Option<
 
 #[cfg(feature = "native")]
 fn build(input: &Path, output: &Path, options: BuildOptions, target: Option<&str>) -> u8 {
-    if let Some(t) = target.filter(|t| *t != brique_native::TARGET) {
-        errln!(
-            "error: cannot build for `{t}`: this brique only makes executables for `{}`",
-            brique_native::TARGET
-        );
-        return EXIT_UNSUPPORTED;
-    }
+    // the runtime of another system, when building for one
+    let windows = match target.filter(|t| *t != brique_native::TARGET) {
+        None => None,
+        // on Windows itself, `windows` is the usual build
+        Some(t) if cross::is_windows(t) && brique_native::TARGET == brique_native::WINDOWS => None,
+        Some(t) if cross::is_windows(t) => match cross::runtime() {
+            Ok(r) => Some(r),
+            Err(m) => {
+                errln!("error: {m}");
+                return EXIT_IO;
+            }
+        },
+        Some(t) => {
+            errln!(
+                "error: cannot build for `{t}`: this brique makes executables for `{}` and for Windows",
+                brique_native::TARGET
+            );
+            return EXIT_UNSUPPORTED;
+        }
+    };
     if output.is_dir() || output.extension().is_some_and(|e| e == "bq") {
         return usage_error(&format!(
             "`{}` cannot be the executable; choose a file with `-o`",
@@ -543,7 +597,11 @@ fn build(input: &Path, output: &Path, options: BuildOptions, target: Option<&str
         allow_run: options.allow_run,
         allow_net: options.allow_net,
     };
-    match brique_native::build(&hir, &file, output, options) {
+    let built = match &windows {
+        None => brique_native::build(&hir, &file, output, options),
+        Some(runtime) => brique_native::build_windows(&hir, &file, output, options, runtime),
+    };
+    match built {
         Ok(()) => {
             outln!("built {}", output.display());
             EXIT_OK
@@ -561,17 +619,32 @@ fn build(input: &Path, output: &Path, options: BuildOptions, target: Option<&str
 }
 
 fn cmd_clean() -> u8 {
-    let output = match manifest::load(Path::new(".")) {
-        Ok((m, _)) => project_output(&m),
+    let project = match manifest::load(Path::new(".")) {
+        Ok((m, _)) => m,
         Err(m) => return usage_error(&m),
     };
-    match std::fs::remove_file(&output) {
-        Ok(()) => outln!("deleted {}", output.display()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => outln!("nothing to delete"),
-        Err(e) => {
-            errln!("error: cannot delete `{}`: {e}", output.display());
-            return EXIT_IO;
+    // the executable of this system, and the one made for Windows
+    let mut outputs = vec![project_output(&project, std::env::consts::EXE_SUFFIX)];
+    let windows = project_output(&project, ".exe");
+    if !outputs.contains(&windows) {
+        outputs.push(windows);
+    }
+    let mut deleted = false;
+    for output in outputs {
+        match std::fs::remove_file(&output) {
+            Ok(()) => {
+                outln!("deleted {}", output.display());
+                deleted = true;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                errln!("error: cannot delete `{}`: {e}", output.display());
+                return EXIT_IO;
+            }
         }
+    }
+    if !deleted {
+        outln!("nothing to delete");
     }
     // only if nothing else is in it
     let _ = std::fs::remove_dir(BUILD_DIR);

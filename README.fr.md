@@ -99,7 +99,7 @@ Pas à pas pour Linux, macOS et Windows : [Installer BRIQUE](docs/fr/installatio
 | Tâches `async` coopératives | ✅ un seul fil ; ni minuteurs ni canaux |
 | Appels C | ✅ nombres seulement |
 | Bibliothèque standard | 🟡 textes, listes, maths, fichiers, dossiers, processus, temps, TCP, UDP, HTTP, JSON, SQLite, et `https` pour interroger |
-| Code natif et exécutables | 🟡 tout le langage ; pas de compilation croisée |
+| Code natif et exécutables | 🟡 tout le langage ; compilation croisée vers Windows seulement |
 | Paquets (Stone) | ✅ locaux, git, et par leur nom grâce à un index |
 | Serveur de langage | ✅ erreurs, complétion, survol, définitions, utilisations, renommage, plan, mise en forme |
 | Parallélisme | ❌ prévu |
@@ -430,6 +430,7 @@ un compilateur C (`gcc` ou `clang`) ; sous Windows, rien de plus. Plus de détai
 | `brique run [fichier]` | compile et exécute ; `--native` utilise le code machine |
 | `brique check [fichier]` | vérifie sans exécuter |
 | `brique build [fichier]` | fait un exécutable ; `--release` l'optimise |
+| `brique target add windows` | sur Linux et macOS, permet `build --target windows` |
 | `brique clean` | supprime l'exécutable du projet |
 | `brique compile [fichier]` | écrit le bytecode vérifié (`.bbc`) |
 | `brique test [chemins]` | lance les tests |

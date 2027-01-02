@@ -51,12 +51,31 @@ contient. Le résultat n'a besoin ni de BRIQUE ni des sources.
   leurs licences avec lui : elles sont dans `THIRD-PARTY.txt`, dans les archives de
   BRIQUE. Une bibliothèque
   est cherchée au premier appel d'une de ses fonctions.
-* `--target` n'accepte que le système pour lequel `brique` a été construit : pas
-  de compilation croisée. Pas non plus d'informations de débogage.
+* `--target` accepte le système pour lequel `brique` a été construit, et
+  `windows` (voir plus bas). Il n'y a pas d'informations de débogage.
 * Sous Windows, il ne faut rien de plus : `brique` contient un programme complet, et
   ajoute le code machine à une copie. Le `.exe` ne dépend que de Windows. Comme il
   n'est pas signé, Windows peut afficher un avertissement s'il a été téléchargé.
 * Testé sous Linux, macOS et Windows.
+
+## Des programmes Windows depuis Linux ou macOS
+
+```text
+brique target add windows                 # une fois par version de brique
+brique build hello.bq --target windows    # hello.exe
+```
+
+`target add` télécharge, avec `curl`, la partie des programmes Windows que seul
+Windows peut compiler, depuis la publication de la même version, et vérifie sa
+somme SHA-256. Elle est rangée dans `~/.brique/targets`. Sans Internet, copiez-y
+le fichier, ou indiquez-le dans la variable `BRIQUE_WINDOWS_RUNTIME`.
+
+* Les programmes sont pour les processeurs Intel et AMD 64 bits (x86-64).
+* Aucun éditeur de liens ni outil Windows n'est nécessaire.
+* Une fonction C (`extern fn`) est cherchée quand le programme tourne, sur
+  Windows.
+* Les autres sens n'existent pas encore : un programme Linux ou macOS se fait
+  sur Linux ou macOS.
 
 ## Construire brique sans le code natif
 

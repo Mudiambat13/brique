@@ -63,6 +63,18 @@ jobs:
           name: brique-${{ matrix.name }}
           path: brique-${{ matrix.name }}.*
           if-no-files-found: error
+      # what `brique target add windows` downloads on Linux and macOS
+      - name: The runtime for Windows
+        if: runner.os == 'Windows'
+        run: |
+          runtime=$(ls -t target/release/build/brique-runtime-*/out/runtime.bin | head -1)
+          cp "$runtime" brique-runtime-x86_64-windows.exe
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: brique-runtime-windows
+          path: brique-runtime-x86_64-windows.exe
+          if-no-files-found: error
 
   extension:
     name: VS Code extension
@@ -151,10 +163,67 @@ jobs:
         shell: bash
         run: ONLINE=1 scripts/smoke.sh "$(cygpath "$USERPROFILE")/.brique/bin"
 
+  # Windows programs made on the other systems, then run on Windows.
+  cross:
+    name: Build for Windows (${{ matrix.os }})
+    needs: gather
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - name: Serve the files
+        run: |
+          (cd dist && nohup python3 -m http.server 8765 --bind 127.0.0.1 > /dev/null 2>&1 &)
+          for i in $(seq 30); do curl -sf http://127.0.0.1:8765/SHA256SUMS > /dev/null && exit 0; sleep 1; done
+          exit 1
+      - name: Build
+        env:
+          BRIQUE_DOWNLOAD: http://127.0.0.1:8765
+        run: |
+          sh dist/install.sh
+          brique="$HOME/.brique/bin/brique"
+          "$brique" target add windows
+          mkdir windows
+          for name in bank library deadline workers; do
+            "$brique" build examples/$name.bq --target windows --release -o windows/$name.exe
+            cp tests/examples/$name.expected windows
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-from-${{ matrix.os }}
+          path: windows
+
+  cross-run:
+    name: Run on Windows what ${{ matrix.os }} built
+    needs: cross
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-from-${{ matrix.os }}
+      - name: Run
+        shell: bash
+        run: |
+          for name in bank library deadline workers; do
+            ./$name.exe | tr -d '\r' > $name.out
+            diff <(tr -d '\r' < $name.expected) $name.out
+            echo "ok: $name"
+          done
+
   publish:
     name: Publish
     if: github.ref_type == 'tag'
-    needs: install
+    needs: [install, cross-run]
     runs-on: ubuntu-latest
     permissions:
       contents: write

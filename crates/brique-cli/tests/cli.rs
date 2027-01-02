@@ -1348,6 +1348,37 @@ fn memory_is_capped() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Without the file that only Windows can compile, cross-compiling says how to
+/// get it. The build itself is tried by the release workflow, and run there.
+#[test]
+fn building_for_windows_needs_its_runtime() {
+    if !cfg!(feature = "native") || cfg!(windows) {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("brique-cross-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("a.bq"), "print(1);\n").unwrap();
+    let go = |args: &[&str], runtime: &str| {
+        let o = brique()
+            .current_dir(&dir)
+            .args(args)
+            .env("HOME", &dir)
+            .env("BRIQUE_WINDOWS_RUNTIME", runtime)
+            .output()
+            .unwrap();
+        (stderr(&o), o.status.code().unwrap())
+    };
+    let (err, code) = go(&["build", "a.bq", "--target", "windows"], "");
+    assert_eq!(code, 4, "{err}");
+    assert!(err.contains("brique target add windows"), "{err}");
+    // a file that is not a runtime makes no executable
+    let (err, code) = go(&["build", "a.bq", "--target", "windows"], "a.bq");
+    assert_ne!(code, 0, "{err}");
+    assert!(!dir.join("a.exe").exists());
+    assert_eq!(go(&["target", "add", "plan9"], "").1, 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_examples_of_the_readme_run() {
     let dir = std::env::temp_dir().join(format!("brique-readme-{}", std::process::id()));

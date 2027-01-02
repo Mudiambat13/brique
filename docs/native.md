@@ -47,12 +47,30 @@ Cranelift writes an object file, which is linked with a small runtime that
   1.5 MB more. The libraries in an executable ask for their licenses to be given along:
   they are in `THIRD-PARTY.txt`, in the archives of BRIQUE. Libraries are looked for when the first
   function of theirs is called.
-* `--target` accepts only the system `brique` itself was built for: there is no
-  cross-compilation. There is no debug information either.
+* `--target` accepts the system `brique` itself was built for, and `windows`
+  (see below). There is no debug information.
 * On Windows nothing else is needed: `brique` carries a complete program and adds
   the machine code to a copy of it. The `.exe` depends only on Windows itself. As
   it is not signed, Windows may warn about one downloaded from the web.
 * Tested on Linux, macOS and Windows.
+
+## Windows programs from Linux or macOS
+
+```text
+brique target add windows                 # once for each version of brique
+brique build hello.bq --target windows    # hello.exe
+```
+
+`target add` downloads, with `curl`, the part of Windows programs that only
+Windows can compile, from the release of the same version, and checks its
+SHA-256. It is kept in `~/.brique/targets`. Without Internet, copy the file
+there, or name it in the variable `BRIQUE_WINDOWS_RUNTIME`.
+
+* The programs are for 64-bit Intel and AMD processors (x86-64).
+* No linker or Windows tool is needed.
+* A C function (`extern fn`) is looked for when the program runs, on Windows.
+* The other directions are not there yet: a Linux or macOS program is made on
+  Linux or macOS.
 
 ## Building brique without it
 

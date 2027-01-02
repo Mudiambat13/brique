@@ -40,7 +40,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 |---|---|---|
 | Rust, Cargo, monorepo, `.bq`, `.bbc`, CLI `brique` | ✅ | |
 | Typage statique avec inférence, VM, UTF-8 | ✅ | |
-| Cranelift | 🟡 | JIT et exécutables ; pas de compilation croisée |
+| Cranelift | 🟡 | JIT et exécutables ; compilation croisée vers Windows seulement |
 | BRIQUE IR | ❌ | HIR typé → bytecode directement ; l'optimiseur travaille sur le bytecode |
 | Crates demandées | 🟡 | manquent `ir`, `codegen` (remplacé par `native`), `stdlib` (dans `values`), `project` et `package` (dans `stone`), `test` ; en plus : `native`, `values`, `ffi`, `doc`, `lsp` |
 | Dossiers `compiler/`, `stdlib/`, `benchmarks/`, `tools/` | 🟡 | `benchmarks/` seulement |
@@ -100,7 +100,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | Cranelift, appels de fonctions, fonctions du runtime | ✅ | tout le langage |
 | Fichiers objets, édition de liens, exécutables | ✅ | testés en les lançant, sous Linux, macOS et Windows ; il faut `cc`, sauf sous Windows |
 | `brique build`, `--release` | ✅ | `--allow-fs` donne accès aux fichiers |
-| `--target` | 🟡 | seulement le système où tourne `brique` |
+| `--target` | 🟡 | le système où tourne `brique`, ou Windows |
 | Niveaux d'optimisation | ✅ | deux : sans, et `--release` |
 | Informations de débogage | 🟡 | dans la VM (`brique debug`), pas dans le code natif |
 
@@ -177,7 +177,7 @@ passent. Les tags 0.5.0 à 0.24.0 couvrent des périmètres réduits.
 | 0.1.0 à 0.4.0 | ✅ | les tags v0.1.0 à v0.3.0 |
 | 0.5.0 Modules | ✅ | |
 | 0.6.0 IR typée | 🟡 | BRIQUE IR |
-| 0.7.0 Natif | 🟡 | autres cibles |
+| 0.7.0 Natif | 🟡 | cibles autres que Windows et le système courant |
 | 0.8.0 Outils | ✅ | |
 | 0.9.0 Runtime | ✅ | |
 | 1.0.0 Stable | ❌ | spécification figée, politique de compatibilité |
@@ -188,5 +188,5 @@ passent. Les tags 0.5.0 à 0.24.0 couvrent des périmètres réduits.
 ## Ordre proposé
 
 1. 0.24.0 : plafond de mémoire.
-2. Avant la 1.0.0 : BRIQUE IR, compilation croisée, spécification figée et
+2. Avant la 1.0.0 : BRIQUE IR, spécification figée et
    politique de compatibilité.

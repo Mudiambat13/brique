@@ -221,14 +221,18 @@ fn isa(builder: cranelift_codegen::isa::Builder, pic: bool, optimize: bool) -> R
 
 /// Compile to an object file that defines what `brique-runtime` asks for:
 /// `brique_entry` and the data of the program.
-pub fn object(program: &hir::Program, file: &SourceFile, options: crate::Options) -> Res<Vec<u8>> {
+pub fn object(
+    program: &hir::Program,
+    file: &SourceFile,
+    options: crate::Options,
+    target: &str,
+) -> Res<Vec<u8>> {
     // the architecture without the extras of this processor, so that the
     // executable also runs on another computer
-    let builder =
-        cranelift_codegen::isa::lookup_by_name(runtime::archive::TARGET).map_err(backend)?;
+    let builder = cranelift_codegen::isa::lookup_by_name(target).map_err(backend)?;
     // For Windows, `pe.rs` puts the code and the runtime side by side: every
     // address is near, and is written relative to where it is used.
-    let near = runtime::archive::TARGET.contains("windows");
+    let near = target.contains("windows");
     let isa = isa(builder, !near, options.release)?;
     let ob = ObjectBuilder::new(isa, "brique", default_libcall_names()).map_err(backend)?;
     let mut module = ObjectModule::new(ob);
