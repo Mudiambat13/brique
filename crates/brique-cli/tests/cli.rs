@@ -547,6 +547,30 @@ fn warnings_are_printed_but_do_not_fail_the_run() {
 }
 
 #[test]
+fn code_that_does_nothing_is_warned_about() {
+    let o = brique()
+        .args(["run"])
+        .arg(root().join("tests/warnings/unused.bq"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(stdout(&o), "2\n2\n");
+    let said = stderr(&o);
+    for what in [
+        "function `forgotten` is never used",
+        "function `also_forgotten` is never used",
+        "unreachable code",
+        "variable `spare` is never read",
+        "variable `counter` is never read",
+        "variable `dropped` is never read",
+        "variable `i` is never read",
+    ] {
+        assert!(said.contains(what), "{what}: {said}");
+    }
+    assert_eq!(said.matches("warning:").count(), 7, "{said}");
+}
+
+#[test]
 fn a_test_returning_err_fails() {
     let dir = std::env::temp_dir().join(format!("brique_result_test_{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -2272,7 +2296,7 @@ fn https() {
          ask(ports[0], \"/cut\");\n\
          print(is_ok(http_get(\"https://127.0.0.1:{ports[0]}/\")));\n\
          match await http_request(\"POST\", \"https://localhost:{ports[0]}/p\", {}, \"x\") {\n\
-             Ok((status, headers, body)) => { print(body); }\n\
+             Ok((_status, _headers, body)) => { print(body); }\n\
              Err(why) => { print(why); }\n\
          }\n\
          for port in slice(ports, 1, 4) { ask(port, \"/\"); }\n";

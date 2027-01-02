@@ -724,10 +724,19 @@ See [Stone, the package manager](../stone.md), for `brique.toml` and `brique.loc
 
 ### Warnings
 
-The compiler prints warnings to standard error and still compiles. Currently
-it warns about a `match` arm that can never run because earlier arms already
-cover every value (for example any arm after `_`), and about a `Result` that is
-not used.
+The compiler prints warnings to standard error and still compiles. It warns
+about:
+
+* a variable that is never read, even if it is assigned;
+* a private function that nothing reaches from the top-level code, a `pub`
+  function, a method, `main` or a `test_` function;
+* the statement that follows a `return`, a `break` or a `continue`;
+* a `match` arm that can never run because earlier arms already cover every
+  value (for example any arm after `_`);
+* a `Result` that is not used.
+
+A variable or a function whose name starts with `_` is not reported. Parameters
+are never reported, and nothing is said about the files of packages.
 
 ### Structs
 

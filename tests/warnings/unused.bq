@@ -1,0 +1,26 @@
+// Everything here that does nothing is warned about, and the program still runs.
+fn used(n: Int) -> Int {
+    return n * 2;
+}
+
+fn forgotten() -> Int {
+    return also_forgotten();
+}
+
+fn also_forgotten() -> Int {
+    return 1;
+}
+
+fn early(n: Int) -> Int {
+    return n;
+    print("never");
+}
+
+let spare = 1;
+var counter = 0;
+counter += 1;
+let (kept, dropped) = (used(1), 2);
+let _on_purpose = 3;
+for i in 0..2 {
+    print(early(kept));
+}

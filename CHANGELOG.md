@@ -6,6 +6,10 @@ release may change the language.
 
 ## [Unreleased]
 
+### Added
+- Warnings for a variable that is never read, a private function that nothing reaches and
+  code after `return`, `break` or `continue`. Name a variable `_name` to keep it silently.
+
 ## [0.22.0] - 2027-01-02
 
 The rest of the standard library: work in parallel, lazy sequences, running programs,

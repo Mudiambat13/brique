@@ -756,8 +756,19 @@ Voir [Stone](stone.md) pour `brique.toml` et `brique.lock`.
 ### Les avertissements
 
 Le compilateur les écrit sur la sortie d'erreur et compile quand même. Il
-prévient d'une branche de `match` qui ne peut jamais servir parce que les
-précédentes couvrent tout (par exemple après `_`), et d'un `Result` oublié.
+prévient de :
+
+* une variable qui n'est jamais lue, même si on lui donne des valeurs ;
+* une fonction privée que rien n'atteint depuis le code principal, une fonction
+  `pub`, une méthode, `main` ou une fonction `test_` ;
+* l'instruction placée après `return`, `break` ou `continue` ;
+* une branche de `match` qui ne peut jamais servir parce que les précédentes
+  couvrent tout (par exemple après `_`) ;
+* un `Result` oublié.
+
+Une variable ou une fonction dont le nom commence par `_` n'est pas signalée.
+Les paramètres ne le sont jamais, et rien n'est dit sur les fichiers des
+paquets.
 
 ### Les structures
 

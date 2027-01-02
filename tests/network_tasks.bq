@@ -4,7 +4,7 @@ let port = local_port(listener);
 
 async fn serve(visitor: Connection) {
     match await http_read(visitor) {
-        Ok((method, path, query, headers, body)) => {
+        Ok((_method, path, _query, _headers, _body)) => {
             await sleep(100);
             let _ = await http_reply(visitor, 200, {}, "hello {path}");
         }
@@ -12,7 +12,7 @@ async fn serve(visitor: Connection) {
     }
 }
 async fn server(n: Int) {
-    for i in 0..n {
+    for _i in 0..n {
         serve(unwrap(await tcp_accept(listener)));
     }
 }

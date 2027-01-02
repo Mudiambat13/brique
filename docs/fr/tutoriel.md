@@ -808,7 +808,7 @@ Le navigateur demande une page avec `GET`, et envoie un formulaire avec `POST` :
 
 ```rust
 async fn repondre(visiteur: Connection) -> Result<Unit, String> {
-    let (methode, chemin, parametres, en_tetes, corps) = await http_read(visiteur)?;
+    let (methode, chemin, _parametres, _en_tetes, corps) = await http_read(visiteur)?;
     var message = "";
     if methode == "POST" {
         match action(chemin, corps) {

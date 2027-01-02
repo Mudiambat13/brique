@@ -4,6 +4,7 @@
 
 pub mod debug;
 mod emit;
+mod lint;
 mod opt;
 
 use brique_ast::ImportDecl;
@@ -434,6 +435,10 @@ pub struct Analysis {
 pub fn analyze(file: &SourceFile) -> Analysis {
     let (mut program, syntax) = merge(file);
     let (result, types) = brique_semantics::check_and_note(&program);
+    let useless = match &result {
+        Ok(_) if syntax.is_empty() => lint::lint(&program, file),
+        _ => Vec::new(),
+    };
     // it is nowhere in the text
     program.enums.retain(|e| !brique_semantics::is_json_type(e));
     // nor are these in a file of the program: to an editor they are built in
@@ -446,7 +451,7 @@ pub fn analyze(file: &SourceFile) -> Analysis {
         syntax // what follows from a missing part is noise
     } else {
         match result {
-            Ok(program) => program.warnings,
+            Ok(program) => in_order(program.warnings, useless),
             Err(errors) => errors,
         }
     };
@@ -461,7 +466,16 @@ pub fn analyze(file: &SourceFile) -> Analysis {
 /// Parse and type-check without generating code.
 pub fn check(file: &SourceFile) -> Result<hir::Program, Vec<Diagnostic>> {
     let ast = parse_all(file)?;
-    brique_semantics::check(&ast)
+    let mut program = brique_semantics::check(&ast)?;
+    let warnings = std::mem::take(&mut program.warnings);
+    program.warnings = in_order(warnings, lint::lint(&ast, file));
+    Ok(program)
+}
+
+fn in_order(mut warnings: Vec<Diagnostic>, more: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    warnings.extend(more);
+    warnings.sort_by_key(|d| d.span.start);
+    warnings
 }
 
 /// Warnings the front end produces for a program that otherwise compiles

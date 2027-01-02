@@ -48,13 +48,13 @@ let t = unwrap(tcp_accept(listener));
 print(http_read(t));
 print(http_reply(t, 200, { "content-type": "text/html" }, "hidden"));
 print(rest(d));
-let e = ask("nonsense\r\n\r\n");
+let _e = ask("nonsense\r\n\r\n");
 print(http_read(unwrap(tcp_accept(listener))));
 
 // nothing refers to it after the call: it closes by itself
 fn forget() -> Connection {
     let a = unwrap(tcp_connect("127.0.0.1", port));
-    let b = unwrap(tcp_accept(listener));
+    let _b = unwrap(tcp_accept(listener));
     return a;
 }
 print(tcp_read(forget()));

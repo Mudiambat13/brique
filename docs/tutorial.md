@@ -801,7 +801,7 @@ The browser asks for a page with `GET`, and sends a form with `POST`:
 
 ```rust
 async fn answer(visitor: Connection) -> Result<Unit, String> {
-    let (method, path, query, headers, body) = await http_read(visitor)?;
+    let (method, path, _query, _headers, body) = await http_read(visitor)?;
     var message = "";
     if method == "POST" {
         match action(path, body) {
