@@ -5,6 +5,7 @@
 //! in it, so it can grow later without losing the passwords already there.
 
 use pbkdf2::pbkdf2_hmac;
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
 const KIND: &str = "pbkdf2-sha256";
@@ -50,6 +51,84 @@ pub(crate) fn token() -> Result<String, String> {
 /// The SHA-256 of a text, in hexadecimal.
 pub(crate) fn sha256(text: &str) -> String {
     hex(&Sha256::digest(text.as_bytes()))
+}
+
+/// The bytes of a text in base 32 (RFC 4648), as authentication applications write
+/// their keys. Spaces, small letters and the final `=` are accepted.
+fn base32(text: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let (mut bits, mut count) = (0u32, 0u32);
+    for c in text.trim_end_matches('=').chars().filter(|c| *c != ' ') {
+        let value = match c.to_ascii_uppercase() {
+            c @ 'A'..='Z' => u32::from(c) - u32::from('A'),
+            c @ '2'..='7' => u32::from(c) - u32::from('2') + 26,
+            _ => return None,
+        };
+        bits = ((bits << 5) | value) & 0xfff;
+        count += 5;
+        if count >= 8 {
+            count -= 8;
+            bytes.push(u8::try_from((bits >> count) & 0xff).ok()?);
+        }
+    }
+    Some(bytes)
+}
+
+fn hmac_sha1(key: &[u8], message: &[u8]) -> [u8; 20] {
+    let mut block = [0; 64];
+    if key.len() > block.len() {
+        block[..20].copy_from_slice(&Sha1::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let inner = Sha1::new()
+        .chain_update(block.map(|b| b ^ 0x36))
+        .chain_update(message)
+        .finalize();
+    Sha1::new()
+        .chain_update(block.map(|b| b ^ 0x5c))
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
+/// The code of an authentication application at this time, in milliseconds since 1970:
+/// RFC 6238 with SHA-1, 30 seconds and six digits, which they all understand.
+pub(crate) fn totp(secret: &str, time: i64) -> Result<String, String> {
+    let key = base32(secret).ok_or("a key is written with the letters A to Z and 2 to 7")?;
+    // 80 bits at least: a shorter key can be found by trying
+    if key.len() < 10 {
+        return Err("a key has at least 16 characters".to_string());
+    }
+    let step = u64::try_from(time).map_err(|_| "a time before 1970 has no code")? / 30_000;
+    let digest = hmac_sha1(&key, &step.to_be_bytes());
+    let start = usize::from(digest[19] & 0x0f);
+    let mut four = [0; 4];
+    four.copy_from_slice(&digest[start..start + 4]);
+    let number = (u32::from_be_bytes(four) & 0x7fff_ffff) % 1_000_000;
+    Ok(format!("{number:06}"))
+}
+
+#[cfg(test)]
+mod totp_tests {
+    use super::totp;
+
+    /// The values of RFC 6238, cut to six digits.
+    #[test]
+    fn the_codes_of_the_rfc() {
+        let key = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        for (seconds, code) in [
+            (59, "287082"),
+            (1_111_111_109, "081804"),
+            (1_234_567_890, "005924"),
+            (2_000_000_000, "279037"),
+        ] {
+            assert_eq!(totp(key, seconds * 1000).unwrap(), code);
+        }
+        assert!(totp("ABC", 0).is_err());
+        assert!(totp("not a key !", 0).is_err());
+        assert!(totp(key, -1).is_err());
+    }
 }
 
 pub(crate) fn hash(password: &str) -> Result<String, String> {

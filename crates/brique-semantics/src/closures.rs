@@ -182,6 +182,7 @@ pub(crate) const LIBRARY: &[&str] = &[
     "tcp_read_line",
     "tcp_write",
     "to_lower",
+    "totp_code",
     "to_string",
     "to_upper",
     "trim",

@@ -7331,6 +7331,11 @@ impl Checker {
             ),
             "secret_token" => (F::SecretToken, vec![], result(Type::String)),
             "sha256" => (F::Sha256, vec![Type::String], Type::String),
+            "totp_code" => (
+                F::TotpCode,
+                vec![Type::String, Type::Int],
+                result(Type::String),
+            ),
             "remote_address" => (
                 F::RemoteAddress,
                 vec![Type::Socket(K::Connection)],

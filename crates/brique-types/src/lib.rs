@@ -740,6 +740,9 @@ pub enum IoFn {
     SendMessage = 73,
     ReceiveMessage = 74,
     WaitWorker = 75,
+    /// `totp_code(String, Int) -> Result<String, String>`: the six digits of an
+    /// authentication application (RFC 6238)
+    TotpCode = 76,
 }
 
 /// What a program may do only if the person who runs it agrees.
@@ -756,7 +759,7 @@ pub enum Permission {
 }
 
 impl IoFn {
-    pub const ALL: [IoFn; 76] = [
+    pub const ALL: [IoFn; 77] = [
         IoFn::ReadLine,
         IoFn::ReadFile,
         IoFn::WriteFile,
@@ -833,6 +836,7 @@ impl IoFn {
         IoFn::SendMessage,
         IoFn::ReceiveMessage,
         IoFn::WaitWorker,
+        IoFn::TotpCode,
     ];
 
     pub fn code(self) -> u8 {
@@ -895,6 +899,7 @@ impl IoFn {
                 | IoFn::HttpReceive
                 | IoFn::ImageClean
                 | IoFn::ImageResize
+                | IoFn::TotpCode
         )
     }
 
@@ -931,7 +936,8 @@ impl IoFn {
             | IoFn::UdpOpen
             | IoFn::SetTimeout
             | IoFn::ImageClean
-            | IoFn::PasswordCheck => 2,
+            | IoFn::PasswordCheck
+            | IoFn::TotpCode => 2,
             IoFn::HttpReceive | IoFn::ImageResize | IoFn::RunCommandInput => 3,
             IoFn::UdpSend
             | IoFn::HttpRequest
@@ -1051,6 +1057,7 @@ impl IoFn {
             IoFn::SecretToken => "secret_token",
             IoFn::HttpSendFile => "http_send_file",
             IoFn::Sha256 => "sha256",
+            IoFn::TotpCode => "totp_code",
             IoFn::RemoteAddress => "remote_address",
             IoFn::SqliteOpen => "sqlite_open",
             IoFn::HttpReceive => "http_receive",
@@ -1226,7 +1233,7 @@ mod tests {
             assert_eq!(usize::from(f.code()), i);
             assert_eq!(IoFn::from_code(f.code()), Some(*f));
         }
-        assert_eq!(IoFn::from_code(76), None);
+        assert_eq!(IoFn::from_code(77), None);
     }
 
     #[test]

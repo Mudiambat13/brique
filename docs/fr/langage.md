@@ -507,6 +507,7 @@ travaillent pas pendant un appel.
 | `password_check(mot_de_passe, gardé)` | String, String → Result<Bool, String> | `Err` si `gardé` ne vient pas de `password_hash` |
 | `secret_token()` | → Result<String, String> | 64 lettres et chiffres impossibles à deviner, venus du système |
 | `sha256(texte)` | String → String | le SHA-256 d'un texte, en hexadécimal ; rapide, donc pas pour les mots de passe |
+| `totp_code(cle, instant)` | String, Int → Result | le code à six chiffres d'une application d'authentification |
 
 Ne gardez jamais un mot de passe lui-même. `password_hash` utilise PBKDF2-HMAC-SHA256,
 avec 600 000 tours et un sel au hasard : deux résultats pour le même mot de passe sont

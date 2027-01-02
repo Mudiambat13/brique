@@ -16,4 +16,5 @@ brique-types.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 getrandom = { version = "0.2", default-features = false }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha1 = { version = "0.10", default-features = false }
 sha2 = { version = "0.10", default-features = false }
