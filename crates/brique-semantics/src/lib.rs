@@ -7874,6 +7874,39 @@ impl Checker {
                 span,
             });
         }
+        if let Some(f) = brique_types::TaskFn::ALL
+            .into_iter()
+            .find(|f| f.name() == callee.name && sig.is_none())
+        {
+            if checked.len() != 1 {
+                self.error(Diagnostic::error(
+                    format!(
+                        "`{}` takes 1 argument, but {} {} supplied",
+                        f.name(),
+                        checked.len(),
+                        if checked.len() == 1 { "was" } else { "were" }
+                    ),
+                    span,
+                ));
+                return None;
+            }
+            let task = checked.pop()??;
+            if !matches!(task.ty, Type::Task(_)) {
+                self.error(Diagnostic::error(
+                    format!("`{}` takes a task, but found `{}`", f.name(), task.ty),
+                    task.span,
+                ));
+                return None;
+            }
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Task {
+                    f,
+                    task: Box::new(task),
+                },
+                ty: Type::Bool,
+                span,
+            });
+        }
         match callee.name.as_str() {
             "print" => {
                 self.error(

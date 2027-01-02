@@ -144,6 +144,7 @@ struct Helpers {
     fail_assert: FuncRef,
     r#await: FuncRef,
     r#yield: FuncRef,
+    task: FuncRef,
     r#extern: FuncRef,
     fmod: FuncRef,
     https: FuncRef,
@@ -605,6 +606,7 @@ fn declare_helpers(
         fail_assert: import("rt_fail_assert", &[p, i, i, i], None)?,
         r#await: import("rt_await", &[p, i, i, i], Some(i))?,
         r#yield: import("rt_yield", &[p], None)?,
+        task: import("rt_task", &[p, i, i, i, i], Some(i))?,
         r#extern: import("rt_extern", &[p, i, i], Some(i))?,
         fmod: import("rt_fmod", &[f, f], Some(f))?,
         https: import("rt_https", &[], None)?,
@@ -862,15 +864,22 @@ impl Gen<'_, '_> {
         self.op(what, &args, ty, line)
     }
 
-    /// Leave the function after an error.
+    /// Leave the function after an error, freeing what it holds: `attempt`
+    /// goes on after it, and so does a program whose task was cancelled.
     fn leave(&mut self) {
+        for v in self.temporaries.clone() {
+            self.release(Operand::Owned(v));
+        }
         let zero = match self.ret {
             None => None,
             Some(Kind::Float) => Some(self.b.ins().f64const(0.0)),
             Some(Kind::Float32) => Some(self.b.ins().f32const(0.0)),
             Some(k) => Some(self.b.ins().iconst(k.ir(), 0)),
         };
-        self.b.ins().return_(zero.as_slice());
+        match zero {
+            Some(v) => self.b.ins().jump(self.exit, &[v.into()]),
+            None => self.b.ins().jump(self.exit, &[]),
+        };
     }
 
     /// Record error `code` and leave the current function at once.
@@ -1332,16 +1341,17 @@ impl Gen<'_, '_> {
                     self.temporaries.push(v);
                 }
                 let i = self.value(index)?;
-                if let Operand::Owned(_) = base {
-                    self.temporaries.pop();
-                }
                 let [line, func] = self.at(line);
                 let call = self
                     .b
                     .ins()
                     .call(self.h.index, &[self.ctx, at, i, line, func]);
                 let inside = self.b.inst_results(call)[0];
+                // an index out of range leaves with `base` still ours
                 self.propagate_error();
+                if let Operand::Owned(_) = base {
+                    self.temporaries.pop();
+                }
                 return Ok(self.part(inside, k, base));
             }
             ExprKind::Unwrap(base) => {
@@ -1352,7 +1362,13 @@ impl Gen<'_, '_> {
                     .ins()
                     .call(self.h.unwrap, &[self.ctx, at, line, func]);
                 let bits = self.b.inst_results(call)[0];
+                if let Operand::Owned(v) = base {
+                    self.temporaries.push(v);
+                }
                 self.propagate_error();
+                if let Operand::Owned(_) = base {
+                    self.temporaries.pop();
+                }
                 self.release(base);
                 return Ok(self.given(bits, k));
             }
@@ -1451,6 +1467,18 @@ impl Gen<'_, '_> {
                     .b
                     .ins()
                     .call(self.h.r#await, &[self.ctx, task, line, func]);
+                let bits = self.b.inst_results(call)[0];
+                self.propagate_error();
+                return Ok(self.given(bits, k));
+            }
+            ExprKind::Task { f, task } => {
+                let task = self.value(task)?;
+                let what = self.iconst(i64::from(f.code()));
+                let [line, func] = self.at(line);
+                let call = self
+                    .b
+                    .ins()
+                    .call(self.h.task, &[self.ctx, what, task, line, func]);
                 let bits = self.b.inst_results(call)[0];
                 self.propagate_error();
                 return Ok(self.given(bits, k));

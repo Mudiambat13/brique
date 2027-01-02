@@ -463,6 +463,37 @@ impl JsonFn {
     }
 }
 
+/// What a program asks about a task, one bytecode family (`TASK <code>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TaskFn {
+    /// `cancel(task) -> Bool`: stop it; `false` if it had already ended.
+    Cancel = 0,
+    /// `is_done(task) -> Bool`: has it a result?
+    IsDone = 1,
+    /// `is_cancelled(task) -> Bool`
+    IsCancelled = 2,
+}
+
+impl TaskFn {
+    pub const ALL: [TaskFn; 3] = [TaskFn::Cancel, TaskFn::IsDone, TaskFn::IsCancelled];
+
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_code(code: u8) -> Option<TaskFn> {
+        TaskFn::ALL.into_iter().find(|f| f.code() == code)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TaskFn::Cancel => "cancel",
+            TaskFn::IsDone => "is_done",
+            TaskFn::IsCancelled => "is_cancelled",
+        }
+    }
+}
+
 /// Math functions, one bytecode family (`MATH <code>`). Floats follow IEEE 754;
 /// two-argument `min`/`max` on floats use the IEEE total order like the list
 /// versions.

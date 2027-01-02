@@ -325,6 +325,11 @@ pub enum ExprKind {
     },
     /// `await t`: suspend until the task finishes, then produce its result.
     Await(Box<Expr>),
+    /// `cancel(t)`, `is_done(t)`, `is_cancelled(t)`; produces `Bool`.
+    Task {
+        f: brique_types::TaskFn,
+        task: Box<Expr>,
+    },
     /// `yield_now()`: let other tasks run; produces `Unit`.
     Yield,
     Call {

@@ -56,6 +56,10 @@ pub enum RuntimeErrorKind {
     TooManyTasks,
     /// Every task is waiting for another task.
     Deadlock,
+    /// `await` of a cancelled task, or a task that cancels itself.
+    TaskCancelled,
+    /// Not an error: unwinds the stack of a compiled task that was cancelled.
+    Unwinding,
     /// Not an error: `exit(code)` ended the program.
     Exit(u8),
 }
@@ -87,7 +91,9 @@ impl RuntimeErrorKind {
     pub fn can_be_taken(&self) -> bool {
         !matches!(
             self,
-            RuntimeErrorKind::Exit(_) | RuntimeErrorKind::StepLimitExceeded
+            RuntimeErrorKind::Exit(_)
+                | RuntimeErrorKind::StepLimitExceeded
+                | RuntimeErrorKind::Unwinding
         )
     }
 }

@@ -197,6 +197,9 @@ Tout est disponible sans rien importer. Une fonction de votre programme qui port
 | Fonction | Rôle |
 |---|---|
 | `sleep(milliseconds: Int) -> Unit` | Attend. `await sleep(..)` laisse les autres tâches avancer. |
+| `cancel(task: Task<T>) -> Bool` | Arrête une tâche : elle ne repart jamais. `false` si elle avait déjà fini. |
+| `is_done(task: Task<T>) -> Bool` | La tâche a-t-elle un résultat ? |
+| `is_cancelled(task: Task<T>) -> Bool` | La tâche a-t-elle été annulée ? |
 | `yield_now()` | Laisse avancer les autres tâches prêtes. |
 | `start_worker(work: fn(Worker) -> Unit) -> Result<Worker, String>` | Lance une fonction du programme sur son propre fil, avec ses propres valeurs. `work` est son nom ; elle reçoit son bout de la liaison. |
 | `send_message(worker: Worker, text: String) -> Result<Unit, String>` | Envoie un texte à l’autre côté, sans attendre. |

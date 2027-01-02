@@ -89,6 +89,7 @@ remaining input are rejected.
 | MAKE_CLOSURE | B5 | u32 function index, u8 n | v₁ … vₙ → closure |
 | IO_START | B7 | u8 function | like `IO`, for a function that waits: a₀ … aₙ₋₁ → task handle, which ends with the result. Only functions for which `IoFn::can_wait` is true |
 | JSON | B8 | u8 function · u32 enum index | like STR for JSON: Parse 0, Text 1, Pretty 2, Get 3, Bool 4, Int 5, Float 6, String 7, List 8, SqliteQuery 9, SqliteRun 10 (both take 3 arguments and push a `Result`). The enum is `Json`, and the verifier checks its variants |
+| TASK | BA | function | task → `Bool`: 0 `cancel`, 1 `is_done`, 2 `is_cancelled` |
 | ATTEMPT | B9 | | closure → `Ok` of its value, or `Err` with the message of the run-time error that stopped it. Neither `exit` nor the instruction limit is an error for it |
 | CALL_VALUE | B6 | u8 n | closure, a₀ … aₙ₋₁ → result |
 | LIST | AC | u8 function | like STR for lists: Sort 0, Reverse 1, SumInt 2, SumFloat 3, MinInt 4, MaxInt 5, MinFloat 6, MaxFloat 7, Range 8, Slice 9, SortBy 10 (the list, then the keys), Unique 11, Flatten 12, Zip 13 |

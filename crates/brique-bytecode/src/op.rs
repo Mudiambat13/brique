@@ -102,6 +102,7 @@ pub mod opcode {
     pub const IO_START: u8 = 0xB7;
     pub const JSON: u8 = 0xB8;
     pub const ATTEMPT: u8 = 0xB9;
+    pub const TASK: u8 = 0xBA;
     pub const HALT: u8 = 0xFF;
 }
 
@@ -292,6 +293,8 @@ pub enum Op {
     Spawn(u32),
     /// Pop a task handle; suspend until it finishes; push its result.
     Await,
+    /// Pop a task handle; push what the function says of it.
+    Task(brique_types::TaskFn),
     /// Pop a closure that takes nothing and call it; push its value in an `Ok`, or
     /// the message of the run-time error that stopped it in an `Err`.
     Attempt,
@@ -308,6 +311,7 @@ pub enum DecodeOpError {
     BadStrFn(u8),
     BadListFn(u8),
     BadMathFn(u8),
+    BadTaskFn(u8),
     BadJsonFn(u8),
     BadNumFn(u8),
     BadIoFn(u8),
@@ -323,6 +327,7 @@ impl fmt::Display for DecodeOpError {
             DecodeOpError::BadListFn(b) => write!(f, "invalid list function code {b}"),
             DecodeOpError::BadJsonFn(b) => write!(f, "invalid JSON function code {b}"),
             DecodeOpError::BadMathFn(b) => write!(f, "invalid math function code {b}"),
+            DecodeOpError::BadTaskFn(b) => write!(f, "invalid task function code {b}"),
             DecodeOpError::BadNumFn(b) => write!(f, "invalid numeric function code {b}"),
             DecodeOpError::BadIoFn(b) => write!(f, "invalid io function code {b}"),
         }
@@ -386,6 +391,7 @@ impl Op {
             | Op::Str(_)
             | Op::ListFn(_)
             | Op::Math(_)
+            | Op::Task(_)
             | Op::Num(_)
             | Op::Io(_)
             | Op::IoStart(_) => 2,
@@ -446,6 +452,10 @@ impl Op {
             Op::CallExtern(i) => with_u32(out, CALL_EXTERN, i),
             Op::Spawn(i) => with_u32(out, SPAWN, i),
             Op::Await => out.push(AWAIT),
+            Op::Task(f) => {
+                out.push(TASK);
+                out.push(f.code());
+            }
             Op::Yield => out.push(YIELD),
             Op::Attempt => out.push(ATTEMPT),
             Op::ListPush(i) => with_u32(out, LIST_PUSH, i),
@@ -615,6 +625,10 @@ impl Op {
             CALL_EXTERN => Op::CallExtern(u32_at(code, pc + 1)?),
             SPAWN => Op::Spawn(u32_at(code, pc + 1)?),
             AWAIT => Op::Await,
+            TASK => {
+                let c = *code.get(pc + 1).ok_or(DecodeOpError::Truncated)?;
+                Op::Task(brique_types::TaskFn::from_code(c).ok_or(DecodeOpError::BadTaskFn(c))?)
+            }
             YIELD => Op::Yield,
             ATTEMPT => Op::Attempt,
             LIST_PUSH => Op::ListPush(u32_at(code, pc + 1)?),
@@ -761,7 +775,7 @@ impl Op {
             | Op::Spawn(_)
             | Op::Yield => (0, 1),
             Op::Attempt => (1, 1),
-            Op::Await => (1, 1),
+            Op::Await | Op::Task(_) => (1, 1),
             Op::StoreLocal(_)
             | Op::StoreGlobal(_)
             | Op::Pop
@@ -899,6 +913,8 @@ mod tests {
             Op::CallExtern(1),
             Op::Spawn(3),
             Op::Await,
+            Op::Task(brique_types::TaskFn::Cancel),
+            Op::Task(brique_types::TaskFn::IsCancelled),
             Op::Yield,
             Op::Attempt,
             Op::Return,

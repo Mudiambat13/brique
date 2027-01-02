@@ -5,7 +5,7 @@
 //! thread of the program makes the values. Sleeping needs no thread.
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashSet};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -21,8 +21,8 @@ type Arrival = (usize, Result<Answer, String>);
 pub struct Waits {
     sender: Sender<Arrival>,
     receiver: Receiver<Arrival>,
-    /// Waits done by threads.
-    pending: usize,
+    /// The tasks whose wait is done by a thread.
+    pending: HashSet<usize>,
     /// When to wake those that sleep.
     sleeping: BinaryHeap<Reverse<(Instant, usize)>>,
 }
@@ -33,7 +33,7 @@ impl Default for Waits {
         Waits {
             sender,
             receiver,
-            pending: 0,
+            pending: HashSet::new(),
             sleeping: BinaryHeap::new(),
         }
     }
@@ -41,7 +41,14 @@ impl Default for Waits {
 
 impl Waits {
     pub fn is_empty(&self) -> bool {
-        self.pending == 0 && self.sleeping.is_empty()
+        self.pending.is_empty() && self.sleeping.is_empty()
+    }
+
+    /// Nobody wants what `task` waits for. What a thread already does for it
+    /// still happens, and what it brings is thrown away.
+    pub fn cancel(&mut self, task: usize) {
+        self.pending.remove(&task);
+        self.sleeping.retain(|Reverse((_, t))| *t != task);
     }
 
     pub(crate) fn sleep(&mut self, task: usize, time: Duration) {
@@ -65,7 +72,7 @@ impl Waits {
             let why = "too many operations are waiting at once".to_string();
             let _ = self.sender.send((task, Err(why)));
         }
-        self.pending += 1;
+        self.pending.insert(task);
     }
 
     /// The next wait that is over, and what it gave. With `block`, waits for
@@ -80,7 +87,10 @@ impl Waits {
                 }
             }
             if let Ok(a) = self.receiver.try_recv() {
-                return Some(self.arrived(a));
+                match self.arrived(a) {
+                    Some(done) => return Some(done),
+                    None => continue,
+                }
             }
             if !block || self.is_empty() {
                 return None;
@@ -93,15 +103,18 @@ impl Waits {
                     .recv()
                     .map_err(|_| RecvTimeoutError::Disconnected),
             };
-            if let Ok(a) = arrival {
-                return Some(self.arrived(a));
+            if let Some(done) = arrival.ok().and_then(|a| self.arrived(a)) {
+                return Some(done);
             }
         }
     }
 
-    fn arrived(&mut self, (task, answer): Arrival) -> (usize, Value) {
-        self.pending -= 1;
-        (task, crate::library::result(answer.map(Answer::into_value)))
+    /// `None` when the wait was cancelled: what it brings is dropped.
+    fn arrived(&mut self, (task, answer): Arrival) -> Option<(usize, Value)> {
+        self.pending.remove(&task).then(|| {
+            let answer = answer.map(Answer::into_value);
+            (task, crate::library::result(answer))
+        })
     }
 }
 

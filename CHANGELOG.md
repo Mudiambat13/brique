@@ -6,9 +6,17 @@ release may change the language.
 
 ## [Unreleased]
 
+The bytecode format is now version 28: `.bbc` files from 0.22.0 must be recompiled.
+
 ### Added
+- `cancel`, `is_done` and `is_cancelled` for `async` tasks. A cancelled task never runs
+  again and `await` on it is a run-time error.
 - Warnings for a variable that is never read, a private function that nothing reaches and
   code after `return`, `break` or `continue`. Name a variable `_name` to keep it silently.
+
+### Fixed
+- Compiled programs kept the variables of a function that an error left, so a program
+  that goes on after `attempt` used more and more memory.
 
 ## [0.22.0] - 2027-01-02
 

@@ -197,6 +197,9 @@ Everything is there without any import. A function of your program with the same
 | Function | What it does |
 |---|---|
 | `sleep(milliseconds: Int) -> Unit` | Waits. `await sleep(..)` lets the other tasks run. |
+| `cancel(task: Task<T>) -> Bool` | Stops a task: it never runs again. `false` if it had already ended. |
+| `is_done(task: Task<T>) -> Bool` | Has the task a result? |
+| `is_cancelled(task: Task<T>) -> Bool` | Was the task cancelled? |
 | `yield_now()` | Lets the other tasks that are ready run. |
 | `start_worker(work: fn(Worker) -> Unit) -> Result<Worker, String>` | Runs a function of the program on a thread of its own, with values of its own. `work` is its name, and it is given its end of the link. |
 | `send_message(worker: Worker, text: String) -> Result<Unit, String>` | Sends a text to the other side, without waiting. |

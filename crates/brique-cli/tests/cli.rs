@@ -571,6 +571,43 @@ fn code_that_does_nothing_is_warned_about() {
 }
 
 #[test]
+fn cancelled_tasks() {
+    let dir = new_dir("cancel");
+    let slow = "async fn slow() -> Int { yield_now(); return 1; }\n";
+    let awaited = format!(
+        "{slow}async fn waiter(t: Task<Int>) -> Int {{ return await t; }}\n\
+         let t = slow();\nlet w = waiter(t);\nyield_now();\n\
+         print(cancel(t));\nprint(await w);\n"
+    );
+    let (out, err, code) = three_ways(&dir, &awaited, &[], &[]);
+    assert_eq!((out.as_str(), code), ("true\n", 3));
+    assert!(err.contains("the task was cancelled (in `waiter`"), "{err}");
+
+    let itself = "var me: List<Task<Int>> = [];\n\
+         async fn own() -> Int { print(\"in\"); cancel(me[0]); return 1; }\n\
+         push(me, own());\nprint(await me[0]);\n";
+    let (out, err, code) = three_ways(&dir, itself, &[], &[]);
+    assert_eq!((out.as_str(), code), ("in\n", 3));
+    assert!(err.contains("a task cannot cancel itself"), "{err}");
+
+    // `attempt` can take the `await`, and holds nothing back afterwards
+    let taken = format!(
+        "var tasks: List<Task<Int>> = [];\n{slow}\
+         for i in 0..200 {{\n\
+             push(tasks, slow());\n\
+             cancel(tasks[i]);\n\
+             let got = attempt(|| await tasks[i]);\n\
+             if is_ok(got) {{ print(got); }}\n\
+         }}\n\
+         print(attempt(|| await tasks[0]));\n"
+    );
+    let (out, err, code) = three_ways(&dir, &taken, &[], &[]);
+    assert_eq!((err.as_str(), code), ("", 0));
+    assert!(out.starts_with("Err(\"the task was cancelled"), "{out}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_test_returning_err_fails() {
     let dir = std::env::temp_dir().join(format!("brique_result_test_{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();

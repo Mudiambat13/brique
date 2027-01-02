@@ -428,6 +428,21 @@ pub const FUNCTIONS: &[Builtin] = &[
         "The value inside, or `other` when there is none.",
     ),
     b(
+        "cancel",
+        "cancel(task: Task<T>) -> Bool",
+        "Stops a task: it never runs again. `false` if it had already ended.",
+    ),
+    b(
+        "is_done",
+        "is_done(task: Task<T>) -> Bool",
+        "Has the task a result?",
+    ),
+    b(
+        "is_cancelled",
+        "is_cancelled(task: Task<T>) -> Bool",
+        "Was the task cancelled?",
+    ),
+    b(
         "yield_now",
         "yield_now()",
         "Lets the other tasks that are ready run.",

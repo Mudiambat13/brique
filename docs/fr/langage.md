@@ -620,6 +620,27 @@ une copie de son résultat ; on peut donc l'attendre plusieurs fois.
 - En code natif, chaque tâche a une pile de 64 Mo, dont seule la partie utilisée
   occupe de la mémoire ; voir [Le code natif](natif.md).
 
+#### Annuler une tâche
+
+```
+let page = telecharger();       // une tâche
+await sleep(2000);
+if !is_done(page) { cancel(page); }
+```
+
+* `cancel(tache)` arrête une tâche qui n'a pas fini et donne `true` ; sur une
+  tâche qui a son résultat, ou déjà annulée, elle ne fait rien et donne `false`.
+  `is_done(tache)` et `is_cancelled(tache)` disent où elle en est.
+* Une tâche annulée ne repart jamais : rien de ce qui suit l'`await` ou le
+  `yield_now()` où elle se trouve n'est exécuté, et un `attempt` autour n'en
+  voit rien. Ce qu'elle tient est libéré.
+* Elle n'a pas de résultat : un `await` sur elle, avant ou après, est une erreur
+  à l'exécution, qu'`attempt` peut rattraper.
+* Les tâches qu'elle a créées continuent : annulez-les aussi s'il le faut.
+* Ce qu'elle attendait peut encore arriver : une connexion qui arrive pour un
+  `tcp_accept` annulé est fermée, et ce qu'une lecture annulée reçoit est perdu.
+* Une tâche ne peut pas s'annuler elle-même : elle retourne.
+
 #### Attendre sans arrêter les autres
 
 `await` s'écrit aussi devant les fonctions de BRIQUE qui attendent quelque chose de

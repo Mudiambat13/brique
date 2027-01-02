@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use brique_types::IoFn;
+use brique_types::{IoFn, TaskFn};
 use brique_values::library::Fault;
 use brique_values::{RuntimeErrorKind, Stack, Value, Waits};
 
@@ -40,12 +40,16 @@ enum State {
     Waiting,
     /// The result is kept for later `await`s.
     Done(Value),
+    /// Cancelled, and nothing of it is left.
+    Gone,
 }
 
 struct Task {
     state: State,
     /// Tasks blocked in `await` on this one, in the order they blocked.
     waiters: Vec<usize>,
+    /// It gets no result. A parked one still has its stack to unwind.
+    cancelled: bool,
 }
 
 /// Task 0 is the entry function.
@@ -73,6 +77,7 @@ impl Tasks {
             tasks: vec![Task {
                 state: State::Running,
                 waiters: Vec::new(),
+                cancelled: false,
             }],
             ready: VecDeque::new(),
             current: 0,
@@ -97,11 +102,59 @@ impl Tasks {
         self.live -= 1;
         let t = &mut self.tasks[task];
         t.state = State::Done(value);
-        self.ready.extend(std::mem::take(&mut t.waiters));
+        let waiters = std::mem::take(&mut t.waiters);
+        self.wake(waiters);
+    }
+
+    /// Those among `waiters` that were not cancelled meanwhile run again.
+    fn wake(&mut self, waiters: Vec<usize>) {
+        let tasks = &self.tasks;
+        self.ready
+            .extend(waiters.into_iter().filter(|&w| !tasks[w].cancelled));
+    }
+
+    /// Stop an unfinished task that is not running.
+    fn cancel(&mut self, task: usize) {
+        self.ready.retain(|&t| t != task);
+        let t = &mut self.tasks[task];
+        t.cancelled = true;
+        let waiters = std::mem::take(&mut t.waiters);
+        match t.state {
+            // its stack runs once more, to drop what it holds
+            State::Parked { .. } => self.ready.push_back(task),
+            State::New(_) => {
+                t.state = State::Gone;
+                self.parked_calls -= 1;
+                self.live -= 1;
+            }
+            _ => {
+                t.state = State::Gone;
+                self.waits.cancel(task);
+                self.live -= 1;
+            }
+        }
+        self.wake(waiters);
     }
 }
 
 impl Ctx<'_> {
+    fn cancelled_task(&mut self, line: i64, func: i64) -> u64 {
+        let why = "the task was cancelled".to_string();
+        self.record(RuntimeErrorKind::TaskCancelled, why, line, func);
+        0
+    }
+
+    /// Called by a task that runs again: if it was cancelled meanwhile, make
+    /// its code return at once, dropping what it holds.
+    fn unwind_if_cancelled(&mut self) -> bool {
+        let cancelled = self.tasks.tasks[self.tasks.current].cancelled;
+        if cancelled && self.error == 0 {
+            let why = String::new();
+            self.record(RuntimeErrorKind::Unwinding, why, 0, 0);
+        }
+        cancelled
+    }
+
     /// How deep the running task may call, given what the others hold.
     fn update_max_depth(&mut self) {
         self.max_depth = self
@@ -143,6 +196,7 @@ impl Ctx<'_> {
         t.tasks.push(Task {
             state: value.map_or(State::Waiting, State::Done),
             waiters: Vec::new(),
+            cancelled: false,
         });
         Ok(Value::Task(handle))
     }
@@ -166,6 +220,7 @@ impl Ctx<'_> {
                 returns,
             }),
             waiters: Vec::new(),
+            cancelled: false,
         });
         t.ready.push_back(handle);
         t.live += 1;
@@ -322,7 +377,18 @@ unsafe extern "C" fn run_tasks(data: *mut u8) -> ! {
         drop(args);
         let (from, to) = {
             let c = unsafe { &mut *ctx };
-            if c.error == 0 {
+            if c.tasks.tasks[task].cancelled {
+                // it has unwound; what it returned means nothing
+                if c.failure
+                    .as_ref()
+                    .is_some_and(|f| f.kind == RuntimeErrorKind::Unwinding)
+                {
+                    c.failure = None;
+                    c.error = 0;
+                }
+                c.tasks.tasks[task].state = State::Gone;
+                c.tasks.live -= 1;
+            } else if c.error == 0 {
                 // SAFETY: the compiler gave the kind of what the code returns.
                 let value = unsafe { take(bits, launch.returns) };
                 c.tasks.end(task, value);
@@ -358,6 +424,7 @@ pub unsafe extern "C" fn rt_await(
         let c = unsafe { &mut *ctx };
         let current = c.tasks.current;
         match c.tasks.tasks.get_mut(handle as usize) {
+            Some(t) if t.cancelled => return c.cancelled_task(line, func),
             Some(t) => match &t.state {
                 State::Done(v) => return give(v.clone()),
                 _ => t.waiters.push(current),
@@ -370,6 +437,12 @@ pub unsafe extern "C" fn rt_await(
     }
     unsafe { suspend(ctx) };
     let c = unsafe { &mut *ctx };
+    if c.unwind_if_cancelled() {
+        return 0;
+    }
+    if c.tasks.tasks[handle as usize].cancelled {
+        return c.cancelled_task(line, func);
+    }
     match &c.tasks.tasks[handle as usize].state {
         State::Done(v) if c.error == 0 => give(v.clone()),
         _ => 0,
@@ -391,4 +464,43 @@ pub unsafe extern "C" fn rt_yield(ctx: *mut Ctx<'static>) {
         c.tasks.ready.push_back(current);
     }
     unsafe { suspend(ctx) };
+    unsafe { &mut *ctx }.unwind_if_cancelled();
+}
+
+/// `cancel`, `is_done` and `is_cancelled` (see [`TaskFn`]).
+/// # Safety
+/// See the crate documentation.
+#[no_mangle]
+pub unsafe extern "C" fn rt_task(
+    ctx: *mut Ctx<'static>,
+    what: i64,
+    handle: i64,
+    line: i64,
+    func: i64,
+) -> u64 {
+    let c = unsafe { &mut *ctx };
+    let handle = handle as usize;
+    let f = u8::try_from(what).ok().and_then(TaskFn::from_code);
+    let (Some(f), Some(t)) = (f, c.tasks.tasks.get(handle)) else {
+        let e = brique_values::library::mismatch("unknown task");
+        return c.check(Err(e), 0, line, func);
+    };
+    let done = matches!(t.state, State::Done(_));
+    let cancelled = t.cancelled;
+    u64::from(match f {
+        TaskFn::IsDone => done,
+        TaskFn::IsCancelled => cancelled,
+        TaskFn::Cancel => {
+            if handle == c.tasks.current {
+                let why = "a task cannot cancel itself: return instead".to_string();
+                c.record(RuntimeErrorKind::TaskCancelled, why, line, func);
+                return 0;
+            }
+            let stops = !done && !cancelled;
+            if stops {
+                c.tasks.cancel(handle);
+            }
+            stops
+        }
+    })
 }

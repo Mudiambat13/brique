@@ -35,7 +35,7 @@ use std::sync::Arc;
 
 use brique_types::{IoFn, JsonFn, ListFn, MathFn, NumFn, StrFn};
 use brique_values::library::{self, Fault};
-pub use tasks::{rt_await, rt_yield};
+pub use tasks::{rt_await, rt_task, rt_yield};
 
 pub use brique_values::{Bounds, Defs, EnumDef, RuntimeError, RuntimeErrorKind, StructDef};
 use brique_values::{ClosureVal, EnumVal, Key, Stack, StructVal, Value, WorkerOutput, Workers};

@@ -802,6 +802,11 @@ impl Emitter<'_> {
                 self.mark(e.span);
                 self.op(Op::Await);
             }
+            ExprKind::Task { f, task } => {
+                self.expr(task);
+                self.mark(e.span);
+                self.op(Op::Task(*f));
+            }
             ExprKind::Yield => {
                 self.mark(e.span);
                 self.op(Op::Yield);

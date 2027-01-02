@@ -18,7 +18,7 @@ use std::io::Write;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use brique_bytecode::{Const, Function, Module, NumFn, Op, VerifiedModule};
+use brique_bytecode::{Const, Function, Module, NumFn, Op, TaskFn, VerifiedModule};
 use brique_values::library;
 pub use brique_values::library::{set_arguments, with_journal, Journal};
 pub use brique_values::set_worker_output;
@@ -326,6 +326,15 @@ fn interpret<W: Write, D: Watch>(
             }
             Exit::Await(handle) => match sched.tasks.get_mut(handle) {
                 Some(TaskSlot::Done(v)) => top.stack.push(v.clone()),
+                Some(TaskSlot::Cancelled) => {
+                    let at = top.pc - 1;
+                    let why = "the task was cancelled".to_string();
+                    let e = top.fail(at, RuntimeErrorKind::TaskCancelled, why);
+                    let Some(taken) = frames.iter().rposition(|f| f.guarded) else {
+                        return Err(e);
+                    };
+                    take_error(&mut frames, &mut globals, taken, &e);
+                }
                 Some(TaskSlot::Live { waiters, .. }) => {
                     waiters.push(sched.current);
                     sched.park(&mut frames);
@@ -335,6 +344,40 @@ fn interpret<W: Write, D: Watch>(
                 }
                 None => return Err(top.mismatch(top.pc - 1, "`await` of an unknown task")),
             },
+            Exit::Task(f, handle) => {
+                let at = top.pc - 1;
+                let Some(slot) = sched.tasks.get(handle) else {
+                    return Err(top.mismatch(at, "unknown task"));
+                };
+                let done = matches!(slot, TaskSlot::Done(_));
+                let cancelled = matches!(slot, TaskSlot::Cancelled);
+                let answer = match f {
+                    TaskFn::IsDone => done,
+                    TaskFn::IsCancelled => cancelled,
+                    TaskFn::Cancel => {
+                        if handle == sched.current {
+                            let why = "a task cannot cancel itself: return instead";
+                            let e = top.fail(at, RuntimeErrorKind::TaskCancelled, why.to_string());
+                            let Some(taken) = frames.iter().rposition(|f| f.guarded) else {
+                                return Err(e);
+                            };
+                            take_error(&mut frames, &mut globals, taken, &e);
+                            continue;
+                        }
+                        let stops = !done && !cancelled;
+                        if stops {
+                            if D::ON {
+                                watch.task_ended(handle);
+                            }
+                            sched.cancel(handle);
+                        }
+                        stops
+                    }
+                };
+                if let Some(top) = frames.last_mut() {
+                    top.stack.push(Value::Bool(answer));
+                }
+            }
             Exit::IoStart(f) => {
                 let at = top.pc - 1;
                 if sched.live >= limits.max_tasks || sched.tasks.len() >= limits.max_collection_len
@@ -442,6 +485,8 @@ enum TaskSlot<'a> {
     },
     /// Finished; the result is kept for later `await`s.
     Done(Value),
+    /// Stopped before it had a result.
+    Cancelled,
 }
 
 /// Cooperative scheduler. Task 0 is the entry function.
@@ -508,6 +553,28 @@ impl<'a> Scheduler<'a> {
         });
     }
 
+    /// Forget an unfinished task that is not running. Those that await it run
+    /// their `await` again, which now says that it was cancelled.
+    fn cancel(&mut self, task: usize) {
+        let slot = std::mem::replace(&mut self.tasks[task], TaskSlot::Cancelled);
+        let TaskSlot::Live { frames, waiters } = slot else {
+            return;
+        };
+        self.live -= 1;
+        self.parked_frames -= frames.len();
+        self.ready.retain(|&t| t != task);
+        self.waits.cancel(task);
+        for w in waiters {
+            if let TaskSlot::Live { frames, .. } = &mut self.tasks[w] {
+                if let Some(f) = frames.last_mut() {
+                    f.stack.push(Value::Task(task));
+                    f.pc -= 1;
+                    self.ready.push_back(w);
+                }
+            }
+        }
+    }
+
     /// Ends the tasks whose wait is over.
     fn arrivals(&mut self) {
         while let Some((task, value)) = self.waits.next(false) {
@@ -522,12 +589,13 @@ impl<'a> Scheduler<'a> {
             return;
         };
         for w in waiters {
+            // one that was cancelled meanwhile waits for nothing
             if let TaskSlot::Live { frames, .. } = &mut self.tasks[w] {
                 if let Some(f) = frames.last_mut() {
                     f.stack.push(value.clone());
                 }
+                self.ready.push_back(w);
             }
-            self.ready.push_back(w);
         }
     }
 
@@ -573,6 +641,7 @@ enum Exit {
     Return(Value),
     Spawn(u32),
     Await(usize),
+    Task(TaskFn, usize),
     Yield,
     /// A function that waits is called with `await`.
     IoStart(brique_bytecode::IoFn),
@@ -1010,6 +1079,10 @@ impl Frame<'_> {
                 Op::Await => match self.pop(at)? {
                     Value::Task(id) => return Ok(Exit::Await(id)),
                     _ => return Err(self.mismatch(at, "`await` needs a task")),
+                },
+                Op::Task(f) => match self.pop(at)? {
+                    Value::Task(t) => return Ok(Exit::Task(f, t)),
+                    _ => return Err(self.mismatch(at, "not a task")),
                 },
                 Op::Yield => return Ok(Exit::Yield),
                 Op::Return => {

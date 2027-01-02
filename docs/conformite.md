@@ -75,7 +75,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | `Result`, `Ok`, `Err`, `?` | ✅ | |
 | `Option`, `Some`, `None` | ✅ | |
 | Modules et visibilité `pub` | ✅ | les modules standard s'importent, mais leurs fonctions restent sans préfixe (`sqrt`, pas `math.sqrt`) |
-| `async`/`await` | 🟡 | tâches coopératives ; pas d'annulation explicite, les tâches inachevées sont abandonnées à la fin |
+| `async`/`await` | ✅ | tâches coopératives, annulation avec `cancel` ; les tâches inachevées sont abandonnées à la fin |
 
 ## Sections 7 à 10 : grammaire, types, mémoire, VM
 
@@ -187,8 +187,7 @@ passent. Les tags 0.5.0 à 0.22.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. 0.23.0 : annulation des tâches `async`,
-   benchmarks et tests de propriétés, philosophie du langage et exemples.
+1. 0.23.0 : benchmarks et tests de propriétés, philosophie du langage et exemples.
 2. Ensuite : variables globales lisibles depuis les modules, plafond de mémoire.
 3. Avant la 1.0.0 : BRIQUE IR, compilation croisée, spécification figée et
    politique de compatibilité.

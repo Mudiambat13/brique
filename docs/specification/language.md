@@ -590,6 +590,27 @@ task returns its (copied) result, so a task can be awaited more than once.
 - In native code each task has a stack of 64 MB, of which only the part used
   takes memory; see [native code](../native.md).
 
+#### Cancelling a task
+
+```
+let page = download();          // a task
+await sleep(2000);
+if !is_done(page) { cancel(page); }
+```
+
+* `cancel(task)` stops a task that has not ended and gives `true`; on a task
+  that has its result, or that is cancelled already, it does nothing and gives
+  `false`. `is_done(task)` and `is_cancelled(task)` tell which it is.
+* A cancelled task never runs again: nothing after the `await` or the
+  `yield_now()` where it stands is done, and an `attempt` around it does not
+  see it. What it holds is freed.
+* It has no result: `await` on it, before or after, is a run-time error, which
+  `attempt` can take.
+* The tasks it created go on: cancel them too if they must stop.
+* What it was waiting for may still happen: a connection that arrives for a
+  cancelled `tcp_accept` is closed, and what a cancelled read receives is lost.
+* A task cannot cancel itself: it returns.
+
 #### Waiting without stopping the others
 
 `await` also goes before the built-in functions that wait for something outside the

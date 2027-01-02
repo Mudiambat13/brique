@@ -1,0 +1,82 @@
+// Cancelled tasks: they never run again, and their results never exist.
+var log: List<String> = [];
+
+async fn count(name: String, turns: Int) -> Int {
+    for i in 0..turns {
+        push(log, "{name}{i}");
+        yield_now();
+    }
+    return turns;
+}
+
+// one that never started, and one stopped between two of its turns
+let never = count("n", 3);
+print((cancel(never), is_cancelled(never), is_done(never)));
+let long = count("l", 100);
+let short = count("s", 2);
+print(await short);
+print((cancel(long), is_cancelled(long), is_done(long)));
+print(cancel(long));
+yield_now();
+print(log);
+print((cancel(short), is_cancelled(short), is_done(short)));
+
+// stopped deep in calls, with values on its stack, and inside `attempt`
+fn deep(n: Int, held: List<String>) -> Int {
+    if n == 0 {
+        for _i in 0..1000 {
+            yield_now();
+        }
+        print("not here");
+        return len(held);
+    }
+    return deep(n - 1, [held[0] + "x", "y"]);
+}
+async fn deeply() -> Int {
+    let kept = { "a": [1, 2], "b": [3] };
+    let got = attempt(|| deep(50, ["z"]));
+    print("nor here {kept} {got}");
+    return 1;
+}
+let d = deeply();
+yield_now();
+print(cancel(d));
+yield_now();
+print((is_cancelled(d), "unwound"));
+
+// what it waits for is no longer waited for
+async fn sleepy() -> Int {
+    await sleep(20000);
+    print("not here either");
+    return 1;
+}
+let started = clock();
+let z = sleepy();
+yield_now();
+print(cancel(z));
+await sleep(20);
+print(clock() - started < 10000);
+
+// a task that was awaiting another goes without harm to the other
+async fn outer(inner: Task<Int>) -> Int {
+    let v = await inner;
+    print("outer got {v}");
+    return v;
+}
+let work = count("w", 5);
+let waiting = outer(work);
+yield_now();
+print(cancel(waiting));
+print(await work);
+print((is_done(work), is_cancelled(waiting)));
+
+// many, one after the other: nothing of them stays
+for _i in 0..3000 {
+    let t = count("m", 10);
+    yield_now();
+    if !cancel(t) {
+        print("ended early");
+    }
+}
+yield_now();
+print(len(log) > 3000);
