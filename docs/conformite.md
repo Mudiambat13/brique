@@ -43,7 +43,7 @@ et `trait` sont désormais des mots-clés actifs ; aucun mot ne reste réservé.
 | Cranelift | 🟡 | JIT et exécutables ; pas de compilation croisée |
 | BRIQUE IR | ❌ | HIR typé → bytecode directement ; l'optimiseur travaille sur le bytecode |
 | Crates demandées | 🟡 | manquent `ir`, `codegen` (remplacé par `native`), `stdlib` (dans `values`), `project` et `package` (dans `stone`), `test` ; en plus : `native`, `values`, `ffi`, `doc`, `lsp` |
-| Dossiers `compiler/`, `stdlib/`, `benchmarks/`, `tools/` | ❌ | |
+| Dossiers `compiler/`, `stdlib/`, `benchmarks/`, `tools/` | 🟡 | `benchmarks/` seulement |
 | `docs/` : compiler, standard-library, package-manager, tutorials, syntax | ❌ | |
 | `LICENSE-APACHE` | ❌ | licence MIT seule, à votre demande |
 | Dépendances entre crates (AST sans VM, lexer sans driver) | ✅ | |
@@ -151,7 +151,7 @@ cahier, marchent aussi.
 |---|---|---|
 | Unitaires, intégration, VM, natif, différentiels, régression | ✅ | |
 | `fmt`, `clippy -D warnings`, `cargo test` | ✅ | |
-| Tests de propriétés, benchmarks | ❌ | |
+| Tests de propriétés, benchmarks | ✅ | programmes au hasard comparés à un interpréteur de référence, VM et natif (`proptest`) ; `benchmarks/` |
 | CI Windows, Linux, macOS | ✅ | les trois passent depuis le 31 décembre |
 | Sources et bytecode malformés | ✅ | essai du 31 décembre : 16 000 sources mutées, aucun plantage |
 | Limites de ressources | 🟡 | mémoire totale non plafonnée |
@@ -187,7 +187,7 @@ passent. Les tags 0.5.0 à 0.22.0 couvrent des périmètres réduits.
 
 ## Ordre proposé
 
-1. 0.23.0 : benchmarks et tests de propriétés, philosophie du langage et exemples.
+1. 0.23.0 : philosophie du langage et exemples.
 2. Ensuite : variables globales lisibles depuis les modules, plafond de mémoire.
 3. Avant la 1.0.0 : BRIQUE IR, compilation croisée, spécification figée et
    politique de compatibilité.

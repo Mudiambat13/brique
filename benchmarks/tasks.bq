@@ -1,0 +1,21 @@
+// Many tasks that take turns.
+async fn worker(turns: Int) -> Int {
+    var done = 0;
+    for _i in 0..turns {
+        yield_now();
+        done += 1;
+    }
+    return done;
+}
+
+var total = 0;
+for _round in 0..200 {
+    var tasks: List<Task<Int>> = [];
+    for _i in 0..500 {
+        push(tasks, worker(40));
+    }
+    for t in tasks {
+        total += await t;
+    }
+}
+print(total);

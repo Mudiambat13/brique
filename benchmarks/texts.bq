@@ -1,0 +1,9 @@
+// Texts: build, cut and search.
+var length = 0;
+for i in 0..200000 {
+    let line = "name={i};city=Kolwezi;score={i % 100}";
+    for part in split(line, ";") {
+        length += len(to_upper(part));
+    }
+}
+print(length);

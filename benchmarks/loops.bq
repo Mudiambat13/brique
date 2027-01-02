@@ -1,0 +1,6 @@
+// Arithmetic in a loop.
+var total = 0;
+for i in 0..20000000 {
+    total = (total + i * 7) % 1000003;
+}
+print(total);

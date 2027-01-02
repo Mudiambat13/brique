@@ -1,0 +1,11 @@
+// Maps: count how often each key comes back.
+var counts: Map<String, Int> = {};
+for i in 0..1000000 {
+    let key = "item {i % 1000}";
+    if contains(counts, key) {
+        counts[key] += 1;
+    } else {
+        counts[key] = 1;
+    }
+}
+print((len(counts), counts["item 42"]));

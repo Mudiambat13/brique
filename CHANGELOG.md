@@ -9,6 +9,8 @@ release may change the language.
 The bytecode format is now version 28: `.bbc` files from 0.22.0 must be recompiled.
 
 ### Added
+- Seven benchmarks in `benchmarks/`, and tests that try random programs against a plain
+  interpreter, on the VM and compiled.
 - `cancel`, `is_done` and `is_cancelled` for `async` tasks. A cancelled task never runs
   again and `await` on it is a run-time error.
 - Warnings for a variable that is never read, a private function that nothing reaches and

@@ -18,3 +18,7 @@ brique-semantics.workspace = true
 brique-types.workspace = true
 brique-bytecode.workspace = true
 brique-vm.workspace = true
+
+[dev-dependencies]
+brique-formatter.workspace = true
+proptest = "1.9.0"

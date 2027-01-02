@@ -608,6 +608,23 @@ fn cancelled_tasks() {
 }
 
 #[test]
+fn the_benchmarks_still_compile() {
+    let mut seen = 0;
+    for entry in fs::read_dir(root().join("benchmarks")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "bq") {
+            continue;
+        }
+        assert!(path.with_extension("expected").exists(), "{path:?}");
+        let o = brique().arg("check").arg(&path).output().unwrap();
+        assert!(o.status.success(), "{}", stderr(&o));
+        assert!(!stderr(&o).contains("warning:"), "{}", stderr(&o));
+        seen += 1;
+    }
+    assert_eq!(seen, 7);
+}
+
+#[test]
 fn a_test_returning_err_fails() {
     let dir = std::env::temp_dir().join(format!("brique_result_test_{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();

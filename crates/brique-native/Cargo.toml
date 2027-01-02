@@ -30,3 +30,4 @@ object = { version = "0.40", default-features = false, features = ["read_core", 
 
 [dev-dependencies]
 brique-compiler.workspace = true
+proptest = "1.9.0"
