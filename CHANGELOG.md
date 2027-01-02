@@ -6,24 +6,31 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.22.0] - 2027-01-02
+
+The rest of the standard library: work in parallel, lazy sequences, running programs,
+time zones, formatting and an `https` server.
+
 The bytecode format is now version 27: `.bbc` files from 0.21.0 must be recompiled.
 
 ### Added
-- `fixed`, `pad_left`, `pad_right` and `repeat`, to lay out prices and tables.
-- Lazy sequences, `Iter<T>`: `iter`, `iter_from`, `iter_repeat`, `iter_map`, `iter_filter`,
-  `iter_take`, `iter_take_while`, `iter_skip`, `iter_next`, `iter_list`, and `for x in values`.
 - Workers: `start_worker` runs a function of the program on a thread of its own, with values
   of its own; `send_message`, `receive_message` and `wait_worker` pass texts between them.
   There is no shared memory and there are no locks.
+- Lazy sequences, `Iter<T>`: `iter`, `iter_from`, `iter_repeat`, `iter_map`, `iter_filter`,
+  `iter_take`, `iter_take_while`, `iter_skip`, `iter_next`, `iter_list`, and `for x in values`.
 - Running programs: `start_command` with `write_input`, `close_input`, `read_output`,
   `wait_command`, `kill_command` and `is_running`, and `run_command_input` (`--allow-run`).
 - Time zones: `zone_offset`, `local_zone` and `format_date_in`.
+- `tls_listen`, for an `https` server: `http_read`, `http_reply` and the others work with
+  its visitors.
+- `fixed`, `pad_left`, `pad_right` and `repeat`, to lay out prices and tables.
+
+### Fixed
 - Editor: renaming a library constant such as `PI` is refused as it should be when a
   program also has a variable of that name.
 - Compiled programs: writing to a pipe that nobody reads is an error and no longer ends the
   program, as with `brique run`.
-- `tls_listen`, for an `https` server: `http_read`, `http_reply` and the others work with
-  its visitors.
 
 ## [0.21.0] - 2027-01-02
 

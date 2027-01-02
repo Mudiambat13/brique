@@ -324,8 +324,8 @@ renvoyer une valeur a encore besoin d'un `return` après.
 | `random()` | → Float | de 0 à 1, 1 exclu |
 | `random_int(début, fin)` | Int, Int → Int | de `début` à `fin`, `fin` exclue ; une erreur s'il n'y en a pas |
 
-Les dates sont en temps universel ; il n'y a pas encore de fuseaux horaires. Pour
-une autre heure, ajoutez le décalage : `now() + 2 * 3600000` pour Lubumbashi.
+Les dates sont en temps universel. Pour l'heure d'un lieu, donnez son fuseau :
+`format_date_in(now(), "Africa/Lubumbashi")`, ou `zone_offset` pour le décalage.
 Les nombres au hasard conviennent aux jeux et aux échantillons, **pas** aux mots
 de passe ni aux clés.
 

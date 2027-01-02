@@ -11,7 +11,7 @@ predictable execution and a verified bytecode architecture. It has its own
 lexer, parser, type checker, bytecode format, verifier and virtual machine, a
 native backend powered by Cranelift, and its own package manager, Stone.
 
-> **Status:** 0.21.0, before the first stable release. Until 1.0.0, any version
+> **Status:** 0.22.0, before the first stable release. Until 1.0.0, any version
 > may change the language: see the [changelog](CHANGELOG.md).
 
 ```rust bq
@@ -122,14 +122,14 @@ cargo install --path crates/brique-cli
 | Traits and generics | ✅ no trait on a generic type yet |
 | Lists, maps, sets, tuples | ✅ |
 | `Result`, `Option` and `?` | ✅ |
-| Cooperative `async` tasks | ✅ one thread; no timers or channels |
+| Cooperative `async` tasks | ✅ one thread; `sleep` and functions that wait |
 | C calls | ✅ numbers only |
-| Standard library | 🟡 strings, lists, math, files, folders, processes, time, TCP, UDP, HTTP, and `https` to ask |
+| Standard library | 🟡 strings, lists, math, files, folders, processes, time zones, TCP, UDP, HTTP and `https`, iterators |
 | Native code and executables | 🟡 the whole language; no cross-compilation |
 | Packages (Stone) | ✅ local, git, and by name with an index |
 | Language server | ✅ errors, completion, hover, definitions, references, renaming, outline, formatting |
 | Closures and functions as values | ✅ `map`, `filter`, `fold`, `any`, `all` |
-| Parallelism | ❌ planned |
+| Parallelism | ✅ workers with messages; no shared memory |
 
 ## Language tour
 
@@ -314,7 +314,9 @@ Err("cannot parse \"two\" as Int")
 
 ### Asynchronous tasks
 
-`async fn`, `await` and `yield_now()`: cooperative, on one thread.
+`async fn`, `await` and `yield_now()`: cooperative, on one thread. To compute in
+parallel, `start_worker` runs a function on a thread of its own, and texts pass
+between them.
 
 ```rust bq
 async fn double(n: Int) -> Int {
@@ -625,6 +627,7 @@ examples of this page are run by the tests.
 | 0.19.0 | Files and images sent by visitors | ✅ |
 | 0.20.0 | Smaller copies of photos | ✅ |
 | 0.21.0 | Constants, angles and list algorithms; standard library page | ✅ |
+| 0.22.0 | Workers, lazy iterators, running programs, time zones, `https` server | ✅ |
 | 1.0.0 | Stable language | Planned |
 
 Next: more examples.
