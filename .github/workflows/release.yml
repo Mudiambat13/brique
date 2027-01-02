@@ -67,7 +67,9 @@ jobs:
       - name: The runtime for Windows
         if: runner.os == 'Windows'
         run: |
-          runtime=$(ls -t target/release/build/brique-runtime-*/out/runtime.bin | head -1)
+          # wherever this version of Cargo puts what build scripts make
+          runtime=$(find target -name runtime.bin -path '*brique-runtime*' -path '*release*' | head -1)
+          test -n "$runtime"
           cp "$runtime" brique-runtime-x86_64-windows.exe
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
