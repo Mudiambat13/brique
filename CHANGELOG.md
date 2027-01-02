@@ -6,6 +6,11 @@ release may change the language.
 
 ## [Unreleased]
 
+## [0.24.0] - 2027-01-02
+
+A program that takes too much memory now stops instead of filling the computer.
+The bytecode format does not change.
+
 ### Added
 - A memory cap: a program that needs more than 2048 MiB stops with a run-time error.
   `--max-memory` and `BRIQUE_MAX_MEMORY` change it; 0 removes it.

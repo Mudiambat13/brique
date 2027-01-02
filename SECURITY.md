@@ -1,6 +1,6 @@
 # Security
 
-BRIQUE is pre-release software (0.23.x). Please report suspected vulnerabilities
+BRIQUE is pre-release software (0.24.x). Please report suspected vulnerabilities
 privately to the maintainers rather than in a public issue.
 
 ## Running a program is running code you trust

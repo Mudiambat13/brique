@@ -11,7 +11,7 @@ exécution prévisible et d'un bytecode vérifié. Il a son propre analyseur, so
 vérificateur de types, son bytecode, sa machine virtuelle, un générateur de code
 natif fondé sur Cranelift, et son gestionnaire de paquets, Stone.
 
-> **État :** 0.23.0, avant la première version stable. Jusqu'à la 1.0.0, chaque
+> **État :** 0.24.0, avant la première version stable. Jusqu'à la 1.0.0, chaque
 > version peut changer le langage : voir le [journal des versions](CHANGELOG.md)
 > (en anglais).
 

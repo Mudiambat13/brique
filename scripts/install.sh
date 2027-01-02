@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://github.com/Mudiambat13/brique/releases/latest/download/install.sh | sh
 #
-# BRIQUE_VERSION=0.23.0  installs that version instead of the latest one
+# BRIQUE_VERSION=0.24.0  installs that version instead of the latest one
 # BRIQUE_HOME=/some/dir  installs in /some/dir/bin
 # BRIQUE_DOWNLOAD=URL    takes the files from there
 set -eu
